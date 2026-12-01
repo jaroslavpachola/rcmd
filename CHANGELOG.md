@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.70.11 - 2026-12-01
+
+- **The remote-control socket's directory is checked before it is
+  used.** Where there is no `$XDG_RUNTIME_DIR`, rcmd keeps its socket
+  in `/tmp/rcmd-<uid>`, a name anyone can take first. A directory
+  someone else made there would have been used as it was, and a
+  symlink planted under the name had rcmd make whatever it pointed at
+  private (0700). Either is refused now, and remote control says why.
+
 ## 4.70.10 - 2026-12-01
 
 - **Saving in the editor keeps the file the same file.** A save writes

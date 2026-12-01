@@ -2,7 +2,8 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C2.1.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C2.1. C1 is done but for
+C1.7's handling of special files.
 **Baseline:** 4.70.0 (4d831f2).
 
 No features. The defects the read-through found, then the checks that
@@ -124,7 +125,8 @@ release when it is ready; the round need not ship at once.
   and a hard-linked file is split. `fchown` the temp file to the
   original owner when running as root, and write in place when
   `nlink > 1`.
-- **C1.13 the remote socket directory** [read]. remote.rs:69-79 makes
+- **C1.13 the remote socket directory** [read] - DONE
+  (2026-12-01, 4.70.11). remote.rs:69-79 makes
   `/tmp/rcmd-<uid>` without checking an existing one's owner, and
   `set_permissions` follows a planted symlink. `symlink_metadata`, and
   refuse one that is not a directory owned by us.

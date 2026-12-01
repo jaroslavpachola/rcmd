@@ -73,9 +73,27 @@ pub fn socket_dir() -> Result<PathBuf> {
         // SAFETY: getuid cannot fail and touches no memory
         None => PathBuf::from(format!("/tmp/rcmd-{}", unsafe { libc::getuid() })),
     };
-    std::fs::create_dir_all(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    own_dir(&dir)?;
     Ok(dir)
+}
+
+/// Make `dir` (or take the one there) as a directory only we can enter.
+/// In /tmp anyone can be first to a name: a directory someone else made
+/// would hand them our socket, and a symlink planted there would have
+/// the chmod below land on whatever it points at. Both are refused.
+fn own_dir(dir: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot make {}", dir.display()))?;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() {
+        bail!("{} is not a directory", dir.display());
+    }
+    // SAFETY: getuid cannot fail and touches no memory
+    if meta.uid() != unsafe { libc::getuid() } {
+        bail!("{} belongs to someone else", dir.display());
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
 }
 
 /// Where this instance's socket is, whether or not it is listening
@@ -217,4 +235,28 @@ fn live_sockets(dir: &Path) -> Result<Vec<PathBuf>> {
     }
     out.sort();
     Ok(out)
+}
+
+#[cfg(test)]
+mod dir_tests {
+    use super::*;
+
+    #[test]
+    fn the_socket_directory_is_ours_or_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fresh = tmp.path().join("rcmd-fresh");
+        own_dir(&fresh).unwrap();
+        let mode = std::fs::metadata(&fresh).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        // a symlink planted under the name is refused, and what it
+        // points at keeps its mode
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let planted = tmp.path().join("rcmd-planted");
+        std::os::unix::fs::symlink(&elsewhere, &planted).unwrap();
+        assert!(own_dir(&planted).is_err());
+        let mode = std::fs::metadata(&elsewhere).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
 }
