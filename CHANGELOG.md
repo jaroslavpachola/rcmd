@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.70.8 - 2026-12-01
+
+- **Disk sizes follow `si_units`.** With `si_units = true` a panel's
+  file sizes count in thousands, but `disks://` and the volumes in the
+  Active VFS list (C-x a) still counted in 1024s, so the two disagreed
+  about the same bytes. They count as the panel does now.
+
 ## 4.70.7 - 2026-12-01
 
 - **Shell panels no longer depend on English.** A docker, k8s, adb,

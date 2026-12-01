@@ -371,11 +371,18 @@ pub fn describe(v: &Volume) -> String {
 /// A size to one decimal in the largest unit it fills: 913.8G, not
 /// 935681M. Seven characters at most, a panel column's width.
 pub fn human(n: u64) -> String {
+    human_in(n, 1024)
+}
+
+/// [`human`] in units of `base`: 1000 where the user asked for SI units
+/// (`si_units`), so a disk's size reads as the panel's file sizes do.
+pub fn human_in(n: u64, base: u64) -> String {
     const UNITS: [&str; 5] = ["", "K", "M", "G", "T"];
+    let base = base as f64;
     let mut size = n as f64;
     let mut unit = 0;
-    while size >= 1024.0 && unit < UNITS.len() - 1 {
-        size /= 1024.0;
+    while size >= base && unit < UNITS.len() - 1 {
+        size /= base;
         unit += 1;
     }
     match unit {
@@ -496,6 +503,9 @@ mod tests {
         assert!(text.contains("device:      /dev/x"), "{text}");
         assert!(text.contains("used:        800 bytes, 85%"), "{text}");
         assert_eq!(human(981_132_795_904), "913.8G");
+        // si_units counts in thousands, as the panel's own sizes then do
+        assert_eq!(human_in(981_132_795_904, 1000), "981.1G");
+        assert_eq!(human_in(999, 1000), "999");
         assert!(text.contains("5 used (50%)"), "{text}");
     }
 

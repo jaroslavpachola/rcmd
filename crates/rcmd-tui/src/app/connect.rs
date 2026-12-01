@@ -278,8 +278,8 @@ impl App {
                 (false, 0) => String::new(),
                 (false, total) => format!(
                     "{:>7} free of {:>7}",
-                    rcmd_core::disks::human(v.free),
-                    rcmd_core::disks::human(total)
+                    rcmd_core::disks::human_in(v.free, crate::ui::size_base()),
+                    rcmd_core::disks::human_in(total, crate::ui::size_base())
                 ),
             };
             rows.push(VfsRow {

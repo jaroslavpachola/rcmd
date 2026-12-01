@@ -1952,7 +1952,7 @@ fn disk_row(entry: &Entry, marked: bool, under_cursor: bool) -> Row<'static> {
     // by digit with the file above it
     let known = |bytes: u64| match v.stalled {
         true => "?".to_string(),
-        false => rcmd_core::disks::human(bytes),
+        false => rcmd_core::disks::human_in(bytes, size_base()),
     };
     let usage = v
         .used_percent()
@@ -2138,7 +2138,7 @@ pub fn set_formats(time: &str, time_old: &str, si_units: bool) {
 }
 
 /// 1000 with SI units on, 1024 without.
-fn size_base() -> u64 {
+pub fn size_base() -> u64 {
     match SI_UNITS.load(std::sync::atomic::Ordering::Relaxed) {
         true => 1000,
         false => 1024,
