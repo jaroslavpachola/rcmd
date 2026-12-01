@@ -65,8 +65,7 @@ pub fn members(path: &std::path::Path) -> io::Result<Vec<Member>> {
         let mut size = stored;
 
         let name = if raw == "//" {
-            names = vec![0u8; stored as usize];
-            file.read_exact(&mut names)?;
+            names = read_promised(&mut file, stored)?;
             String::new()
         } else if raw == "/" || raw == "__.SYMDEF" || raw == "__.SYMDEF SORTED" {
             String::new()
@@ -74,8 +73,7 @@ pub fn members(path: &std::path::Path) -> io::Result<Vec<Member>> {
             long_name(&names, index)
         } else if let Some(len) = raw.strip_prefix("#1/").and_then(|d| d.parse::<u64>().ok()) {
             // BSD keeps a long name in the first bytes of the data
-            let mut buf = vec![0u8; len.min(size) as usize];
-            file.read_exact(&mut buf)?;
+            let buf = read_promised(&mut file, len.min(size))?;
             start += buf.len() as u64;
             size -= buf.len() as u64;
             let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
@@ -118,6 +116,22 @@ fn long_name(names: &[u8], index: usize) -> String {
         .unwrap_or(rest.len());
     let name = String::from_utf8_lossy(&rest[..end]).into_owned();
     name.strip_suffix('/').unwrap_or(&name).to_string()
+}
+
+/// The `len` bytes a header promises, read as far as the file has them.
+/// The length is the file's word, and a buffer sized by it up front lets
+/// a forged header ask for gigabytes - which aborts the process where
+/// the kernel will not promise the memory, past any error handling.
+fn read_promised(file: &mut File, len: u64) -> io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    file.take(len).read_to_end(&mut buf)?;
+    if (buf.len() as u64) < len {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "ar member is cut short",
+        ));
+    }
+    Ok(buf)
 }
 
 /// `Ok(false)` when the archive ended cleanly at a member boundary.
@@ -219,6 +233,31 @@ mod tests {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].name, "a-very-long-member-name.o");
         assert_eq!(members[0].size, 5);
+    }
+
+    /// A header's size is the file's word. Ten digits say up to 10 GB,
+    /// and allocating that before reading aborts rcmd where the kernel
+    /// will not promise the memory: the name table and a BSD long name
+    /// are read as far as the file has bytes, and a short one is an
+    /// error that says so.
+    #[test]
+    fn a_name_bigger_than_the_file_is_an_error_not_an_allocation() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["//", "#1/9999999999"] {
+            let path = tmp.path().join("forged.a");
+            let mut file = File::create(&path).unwrap();
+            file.write_all(MAGIC).unwrap();
+            let header = format!(
+                "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}\x60\n",
+                name, 0, 0, 0, "100644", 9_999_999_999u64
+            );
+            file.write_all(header.as_bytes()).unwrap();
+            file.write_all(b"only a few bytes\n").unwrap();
+            drop(file);
+            let err = members(&path).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof, "{name}");
+            assert!(err.to_string().contains("cut short"), "{name}: {err}");
+        }
     }
 
     #[test]

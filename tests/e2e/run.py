@@ -803,6 +803,66 @@ def test_iso():
     shutil.rmtree(root)
 
 
+def test_hostilearchives():
+    """Archives whose headers lie: an rpm tag counting four billion
+    strings, an ar name table claiming 10 GB, and an ISO whose
+    directories point back at its root. Each used to abort rcmd (which
+    leaves the terminal raw), or to spin its listing thread for ever;
+    now each opens as far as it honestly can, and rcmd goes on."""
+    root, play, home = sandbox()
+    stream = write_newc([("./greedy.txt", 0o100644, 1, 1, b"inside\n")])
+    rpm = bytearray(write_rpm({1000: "greedy", 1004: "a summary", 1124: "cpio",
+                               1125: "gzip"}, gzip.compress(stream)))
+    main = rpm.rfind(b"\x8e\xad\xe8")
+    entry = main + 16 + 16                  # the second tag: the summary
+    rpm[entry + 4:entry + 8] = struct.pack(">I", 8)              # STRING_ARRAY
+    rpm[entry + 12:entry + 16] = struct.pack(">I", 0xFFFFFFFF)   # of 4G strings
+    open(os.path.join(play, "greedy-1.0-1.noarch.rpm"), "wb").write(bytes(rpm))
+    ar = bytearray(b"!<arch>\n")
+    ar += ("%-16s%-12d%-6d%-6d%-8s%-10d" % ("//", 0, 0, 0, "100644", 9999999999)).encode()
+    ar += b"\x60\nnot ten gigabytes\n"
+    open(os.path.join(play, "forged.a"), "wb").write(bytes(ar))
+    tool = next((t for t in ("xorriso", "genisoimage", "mkisofs") if shutil.which(t)), None)
+    if tool:
+        src = os.path.join(root, "src")
+        for d in ("a", "b"):
+            os.makedirs(os.path.join(src, d))
+            open(os.path.join(src, d, "f.txt"), "w").write("x\n")
+        iso = os.path.join(play, "loop.iso")
+        cmd = [tool] + (["-as", "mkisofs"] if tool == "xorriso" else [])
+        subprocess.run(cmd + ["--norock", "-o", iso, src], check=True, capture_output=True)
+        data = bytearray(open(iso, "rb").read())
+        rootrec = 16 * 2048 + 156
+        extent, size = struct.unpack_from("<I", data, rootrec + 2)[0], struct.unpack_from("<I", data, rootrec + 10)[0]
+        at = extent * 2048
+        while at < extent * 2048 + size and data[at]:
+            name = bytes(data[at + 33:at + 33 + data[at + 32]])
+            if name in (b"A", b"B"):        # both point back at the root
+                struct.pack_into("<I", data, at + 2, extent)
+                struct.pack_into(">I", data, at + 6, extent)
+                struct.pack_into("<I", data, at + 10, size)
+                struct.pack_into(">I", data, at + 14, size)
+            at += data[at]
+        open(iso, "wb").write(bytes(data))
+
+    def alive():
+        return os.waitpid(s.pid, os.WNOHANG) == (0, 0)
+
+    s = Session(play, home)
+    s.send(b"\x13greedy\r", wait=STEP * 2)
+    check("hostile: the greedy rpm opens", wait_for(s, "CONTROL") and alive(), s.screen())
+    s.send(BACKSPACE, wait=STEP * 2)
+    s.send(b"\x13forged\r", wait=STEP * 2)
+    check("hostile: the forged ar leaves rcmd running", alive(), s.screen())
+    s.send(b"\x1b", wait=STEP)
+    s.send(b"\x1b", wait=STEP)
+    if tool:
+        s.send(b"\x13loop\r", wait=STEP * 2)
+        check("hostile: the looping iso lists", wait_for(s, "/B") and alive(), s.screen())
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_patch():
     """A patch browses as the tree it would apply to, each entry holding
     that one file's hunks."""
@@ -8030,6 +8090,7 @@ TESTS = [
         test_deb,
         test_rpm,
         test_iso,
+        test_hostilearchives,
         test_patch,
         test_mbox,
         test_vfslist,

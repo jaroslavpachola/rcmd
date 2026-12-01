@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C2.1.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C2.1.
 **Baseline:** 4.70.0 (4d831f2).
 
 No features. The defects the read-through found, then the checks that
@@ -42,18 +42,21 @@ release when it is ready; the round need not ship at once.
   renames it, so a crash or a second instance cannot leave half a
   file; the same for rcmd-egui's settings.rs:110. Test: a state file
   with a syntax error survives an `update` byte for byte.
-- **C1.2 a crafted .rpm aborts rcmd** (B2) [run]. rpm.rs:202 takes
+- **C1.2 a crafted .rpm aborts rcmd** (B2) [run] - DONE
+  (2026-12-01, 4.70.2). rpm.rs:202 takes
   `count` from an index entry into `Vec::with_capacity`; count =
   0xFFFFFFFF asks for 103 GB, and the abort skips the panic hook, so
   the terminal stays raw. Cap the capacity by what is left of the
   store (each string is at least its NUL). Test with the crafted
   header.
-- **C1.3 ar's long-name table** (B3) [read]. ar.rs:67 allocates the
+- **C1.3 ar's long-name table** (B3) [read] - DONE
+  (2026-12-01, 4.70.2). ar.rs:67 allocates the
   `//` member at its header's size, up to 10 GB. Cap it (16 MB is far
   past any real archive) or read through `take()`. archive.rs:297's
   `with_capacity(member.size())` from a zip's central directory gets
   the same cap.
-- **C1.4 an ISO that loops** (B4) [read]. iso.rs:139 recurses with
+- **C1.4 an ISO that loops** (B4) [read] - DONE
+  (2026-12-01, 4.70.2). iso.rs:139 recurses with
   only `MAX_DEPTH = 32`; a directory record pointing back at an
   ancestor's extent is walked fan-out^32 times. A `HashSet<u32>` of
   extents visited. Test with a two-directory image whose child points

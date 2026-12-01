@@ -294,7 +294,9 @@ impl ArchiveFs {
             }
             _ => {
                 let mut member = zip.by_index(number).map_err(zip_err)?;
-                let mut buf = Vec::with_capacity(member.size() as usize);
+                // the size is the archive's word: a head start, not a
+                // promise to allocate whatever it claims
+                let mut buf = Vec::with_capacity(member.size().min(1 << 24) as usize);
                 member.read_to_end(&mut buf)?;
                 return Ok(Box::new(Cursor::new(buf)));
             }

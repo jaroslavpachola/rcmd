@@ -199,7 +199,9 @@ fn decode(kind: u32, store: &[u8], at: usize, count: usize) -> Option<Value> {
         // STRING, STRING_ARRAY, I18NSTRING: NUL-terminated, back to back
         6 | 8 | 9 => {
             let wanted = if kind == 6 { 1 } else { count };
-            let mut out = Vec::with_capacity(wanted);
+            // the count is the file's word: every string takes at least
+            // its NUL, so the store holds no more than its length of them
+            let mut out = Vec::with_capacity(wanted.min(rest.len()));
             let mut slice = rest;
             for _ in 0..wanted {
                 let end = slice.iter().position(|b| *b == 0)?;
@@ -420,6 +422,29 @@ mod tests {
         let path = tmp.path().join("bad.rpm");
         std::fs::write(&path, bytes).unwrap();
         assert!(open(&path).is_err());
+    }
+
+    /// A string array's count is the file's word: four billion strings
+    /// must not become a 100 GB allocation, which aborts the process
+    /// (an abort skips the panic hook and leaves the terminal raw).
+    #[test]
+    fn a_string_count_past_the_store_is_dropped_not_allocated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tags = vec![Tag::Str(NAME, "hello"), Tag::Str(SUMMARY, "fine")];
+        let mut bytes = build(&tags, b"");
+        let at = bytes
+            .windows(3)
+            .rposition(|w| w == HEADER_MAGIC)
+            .expect("main header");
+        // the second entry becomes a STRING_ARRAY of u32::MAX strings
+        let entry = at + 16 + 16;
+        bytes[entry + 4..entry + 8].copy_from_slice(&8u32.to_be_bytes());
+        bytes[entry + 12..entry + 16].copy_from_slice(&u32::MAX.to_be_bytes());
+        let path = tmp.path().join("greedy.rpm");
+        std::fs::write(&path, bytes).unwrap();
+        let pkg = open(&path).unwrap();
+        assert_eq!(pkg.text(NAME), Some("hello"));
+        assert_eq!(pkg.text(SUMMARY), None);
     }
 
     #[test]

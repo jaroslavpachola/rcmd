@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.70.2 - 2026-12-01
+
+- **Archives that lie in their headers no longer take rcmd down.** An
+  rpm whose tag claimed four billion strings, an `ar` archive (or a
+  `.deb`) whose name table claimed 10 GB, and an ISO whose directories
+  point back at its root were each enough: the first two made rcmd ask
+  for that much memory up front, and where the kernel refused, the
+  process aborted - past the code that restores the terminal, so the
+  shell was left raw on the alternate screen. The ISO walked the same
+  directories again and again, 2^32 times for two such records, and its
+  listing never arrived. Sizes from a header are now read only as far
+  as the file has bytes, and each directory of an image is walked once.
+
 ## 4.70.1 - 2026-12-01
 
 - **A state file that does not parse is no longer wiped.** When

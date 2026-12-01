@@ -9,7 +9,7 @@
 //! The image is a plain seekable file, so nothing is copied at open:
 //! each entry records the sector its data starts at and how long it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -100,7 +100,7 @@ impl Image {
             }
             (false, None) => (primary, false),
         };
-        image.walk(&mut file, root, Path::new(""), ucs2, 0)?;
+        image.walk(&mut file, root, Path::new(""), ucs2, 0, &mut HashSet::new())?;
         Ok(image)
     }
 
@@ -129,10 +129,19 @@ impl Image {
             .any(|(tag, _)| tag == b"RR" || tag == b"NM" || tag == b"PX"))
     }
 
+    /// `len` bytes from `extent`, read as far as the image has them: a
+    /// record's length is the image's word, up to 4 GB, and is not worth
+    /// allocating before the bytes are there.
     fn block(&self, file: &mut File, extent: u32, len: u64) -> io::Result<Vec<u8>> {
         file.seek(SeekFrom::Start(u64::from(extent) * SECTOR))?;
-        let mut buf = vec![0u8; len as usize];
-        file.read_exact(&mut buf)?;
+        let mut buf = Vec::new();
+        file.take(len).read_to_end(&mut buf)?;
+        if (buf.len() as u64) < len {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "ISO directory runs past the end of the image",
+            ));
+        }
         Ok(buf)
     }
 
@@ -143,8 +152,14 @@ impl Image {
         at: &Path,
         ucs2: bool,
         depth: usize,
+        walked: &mut HashSet<u32>,
     ) -> io::Result<()> {
-        if depth > MAX_DEPTH {
+        // a record pointing back at a directory already walked (its own
+        // ancestor, in a crafted image) would make the walk a cycle, and
+        // two such records in a directory make it exponential: no two
+        // directories of a real image share an extent, so each is
+        // walked once
+        if depth > MAX_DEPTH || !walked.insert(dir.0) {
             return Ok(());
         }
         let (extent, size) = dir;
@@ -172,7 +187,7 @@ impl Image {
                 let sub = at.join(&entry.name);
                 self.tree.entry(sub.clone()).or_default();
                 let dir = (entry.extent, entry.size);
-                self.walk(file, dir, &sub, ucs2, depth + 1)?;
+                self.walk(file, dir, &sub, ucs2, depth + 1, walked)?;
             }
         }
         self.tree.insert(at.to_path_buf(), entries);
@@ -493,6 +508,75 @@ mod tests {
             listed.iter().any(|n| n.eq_ignore_ascii_case("readme.txt")),
             "{listed:?}"
         );
+    }
+
+    /// A directory record that points back at an ancestor turns the
+    /// walk into a cycle. Two of them in the root, each pointing at the
+    /// root, made it 2^32 walks before the depth limit stopped it: the
+    /// image hung the panel that opened it. A directory is walked once.
+    #[test]
+    fn directories_that_point_back_at_the_root_are_walked_once() {
+        let Some(tool) = xorriso() else {
+            eprintln!("skipping: no ISO authoring tool");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        for dir in ["a", "b"] {
+            std::fs::create_dir_all(src.join(dir)).unwrap();
+            std::fs::write(src.join(dir).join("f.txt"), b"x\n").unwrap();
+        }
+        let path = tmp.path().join("loop.iso");
+        let mut cmd = std::process::Command::new(tool);
+        if tool == "xorriso" {
+            cmd.args(["-as", "mkisofs"]);
+        }
+        let built = cmd
+            .arg("--norock")
+            .arg("-o")
+            .arg(&path)
+            .arg(&src)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !built {
+            eprintln!("skipping: the tool refused to build the fixture");
+            return;
+        }
+        // the root directory record sits at byte 156 of the primary
+        // descriptor; A's and B's records in it are pointed at the root
+        let mut bytes = std::fs::read(&path).unwrap();
+        let pvd = (DESCRIPTORS_AT * SECTOR) as usize;
+        let root = pvd + 156;
+        let (extent, size) = (le32(&bytes[root + 2..]), le32(&bytes[root + 10..]));
+        let start = extent as usize * SECTOR as usize;
+        let mut at = start;
+        let mut patched = 0;
+        while at < start + size as usize && bytes[at] != 0 {
+            let len = bytes[at] as usize;
+            let name = &bytes[at + 33..at + 33 + bytes[at + 32] as usize];
+            if name == b"A" || name == b"B" {
+                bytes[at + 2..at + 6].copy_from_slice(&extent.to_le_bytes());
+                bytes[at + 6..at + 10].copy_from_slice(&extent.to_be_bytes());
+                bytes[at + 10..at + 14].copy_from_slice(&size.to_le_bytes());
+                bytes[at + 14..at + 18].copy_from_slice(&size.to_be_bytes());
+                patched += 1;
+            }
+            at += len;
+        }
+        assert_eq!(patched, 2, "the fixture's layout is not the one expected");
+        std::fs::write(&path, bytes).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(Image::open(&path).map(|image| names(&image, "")));
+        });
+        let listed = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("opening the image did not finish in 10 s")
+            .unwrap();
+        assert_eq!(listed, ["A", "B"]);
     }
 
     #[test]
