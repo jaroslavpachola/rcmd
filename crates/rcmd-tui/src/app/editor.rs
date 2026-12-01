@@ -873,21 +873,7 @@ impl App {
                             hl.invalidate_from(m.pos.line);
                         }
                         // one undo step for the lot, not one per match
-                        count += st.ed.batch(|ed| {
-                            let (mut m, mut done) = (m, 0);
-                            loop {
-                                ed.replace_match_with_groups(m, &re, &replacement);
-                                done += 1;
-                                if done > 1_000_000 {
-                                    break;
-                                }
-                                match ed.find_from(ed.cursor, &re) {
-                                    Some(next) if next.pos >= ed.cursor => m = next,
-                                    _ => break,
-                                }
-                            }
-                            done
-                        });
+                        count += st.ed.replace_all(m, &re, &replacement);
                         finish(st, count);
                     }
                 }

@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C2.1.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C2.1.
 **Baseline:** 4.70.0 (4d831f2).
 
 No features. The defects the read-through found, then the checks that
@@ -70,7 +70,8 @@ release when it is ready; the round need not ship at once.
   check `had_errors` and refuse the save with a message naming the
   character. Tests: a Latin-1 file is refused a plain save; € in a
   koi8-r buffer is refused.
-- **C1.6 regex find on a slice** (B8) [run]. rcmd-edit lib.rs:1282
+- **C1.6 regex find on a slice** (B8) [run] - DONE
+  (2026-12-01, 4.70.3). rcmd-edit lib.rs:1282
   and 1300 search `&text[from..]` and `&text[..upto]`, so `^`, `$`
   and `\b` match at the cut. `find_at(&text, from)`, and the backward
   wrap through `find_iter` up to `upto`. Replace All (app/editor.rs:875)

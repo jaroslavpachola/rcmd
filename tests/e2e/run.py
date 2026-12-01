@@ -6177,6 +6177,33 @@ def test_editmenu():
     shutil.rmtree(root)
 
 
+def test_editanchors():
+    """Replace All of ^ comments out each line once. The search ran on
+    the rest of the line, where ^ matched again after every insertion,
+    and the line filled up to the million-match cap."""
+    root, play, home = sandbox()
+    path = os.path.join(play, "lines.txt")
+    # no final newline: the editor counts the empty line after one as a
+    # line of its own, and ^ would rightly match it too
+    open(path, "w").write("one\ntwo\nthree")
+    s = Session(play, home)
+    s.keys(DOWN, F4, wait=STEP * 2)
+    check("editanchors: opens", wait_for(s, "three"), s.screen())
+    s.keys(
+        F4,                          # replace prompt
+        b"^\r",                      # pattern
+        b"# \r",                     # replacement -> confirm dialog
+    )
+    check("editanchors: replace asks", wait_for(s, "Replace?"), s.screen())
+    s.send(b"a", wait=STEP * 2)         # All
+    check("editanchors: three replaced", wait_for(s, "3 replaced"), s.screen())
+    s.keys(F2, F10, wait=STEP * 2)
+    check("editanchors: each line once", open(path).read() == "# one\n# two\n# three",
+          repr(open(path).read()[:80]))
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_editkeys():
     """PLAN4 S4: goto line, bookmarks, the line-number gutter, the ~
     backup and mc's Ctrl+U undo."""
@@ -8178,6 +8205,7 @@ TESTS = [
         test_editor,
         test_editmenu,
         test_editkeys,
+        test_editanchors,
         test_screens,
         test_charset,
         test_panelcharset,

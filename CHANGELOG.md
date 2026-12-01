@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.70.3 - 2026-12-01
+
+- **The editor's regular expressions mean the same mid-line.** A
+  search that started inside a line looked at the rest of the line on
+  its own, so `^` matched at the cursor, `\b` saw a word edge where
+  there was none, and `$` matched at the end of a line cut short.
+  Find-next on `^foo` stopped in the middle of a line, and Replace All
+  of `^` with `# ` matched again after every insertion and filled the
+  line with a million copies before it gave up. An empty match (`x*`)
+  is now stepped past once replaced, instead of found again where its
+  replacement ended.
+
 ## 4.70.2 - 2026-12-01
 
 - **Archives that lie in their headers no longer take rcmd down.** An

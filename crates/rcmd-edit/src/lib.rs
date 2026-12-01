@@ -1279,31 +1279,19 @@ impl Editor {
                 .nth(from_col)
                 .map(|(b, _)| b)
                 .unwrap_or(text.len());
-            if let Some(m) = re.find(&text[from_byte..]) {
-                let col = text[..from_byte + m.start()].chars().count();
+            // find_at, not find on a slice: the regex sees the whole
+            // line, so ^, $ and \b keep their meaning at `from_byte`
+            if let Some(m) = re.find_at(&text, from_byte) {
+                let col = text[..m.start()].chars().count();
                 return Some(Match {
                     pos: Pos { line, col },
                     len: m.as_str().chars().count(),
                 });
             }
-            if step == lines {
-                break;
-            }
         }
-        // the wrapped pass above skipped the head of the start line
-        let text = self.line(start.line);
-        let upto: usize = text
-            .char_indices()
-            .nth(start.col)
-            .map(|(b, _)| b)
-            .unwrap_or(text.len());
-        re.find(&text[..upto]).map(|m| Match {
-            pos: Pos {
-                line: start.line,
-                col: text[..m.start()].chars().count(),
-            },
-            len: m.as_str().chars().count(),
-        })
+        // the last step came back round to the start line and searched
+        // it from its head: nothing anywhere
+        None
     }
 
     /// The last match starting before `start`, wrapping around once -
@@ -1361,6 +1349,36 @@ impl Editor {
             _ => replacement.to_string(),
         };
         self.replace_match(m, &expanded);
+    }
+
+    /// Replace `first` and every match after it to the end of the
+    /// buffer, as one undo step; how many were replaced.
+    pub fn replace_all(&mut self, first: Match, re: &regex::Regex, replacement: &str) -> usize {
+        self.batch(|ed| {
+            let (mut m, mut done) = (first, 0);
+            loop {
+                ed.replace_match_with_groups(m, re, replacement);
+                done += 1;
+                if done > 1_000_000 {
+                    break;
+                }
+                // past an empty match by one character, or the search
+                // finds it again where its replacement ended
+                let mut from = ed.char_idx(ed.cursor);
+                if m.len == 0 {
+                    if from >= ed.rope.len_chars() {
+                        break;
+                    }
+                    from += 1;
+                }
+                let from = ed.pos_at(from);
+                match ed.find_from(from, re) {
+                    Some(next) if next.pos >= from => m = next,
+                    _ => break,
+                }
+            }
+            done
+        })
     }
 
     /// Position just past a match - where the next search starts.
@@ -1755,6 +1773,44 @@ mod tests {
         let re = Editor::compile("Beta").unwrap();
         let m = e.find_from(Pos { line: 2, col: 0 }, &re).unwrap();
         assert_eq!(m.pos, Pos { line: 1, col: 0 });
+    }
+
+    /// A search from mid-line must see the whole line: on a slice, `^`
+    /// and `\b` match at the cut and `$` at the end of a head cut short.
+    #[test]
+    fn anchors_keep_their_meaning_mid_line() {
+        let e = ed("aaa\nab");
+        let at = |line, col| Pos { line, col };
+        let re = Editor::compile("^a").unwrap();
+        assert_eq!(e.find_from(at(0, 1), &re).unwrap().pos, at(1, 0));
+        let e = ed("xfoo foo");
+        let re = Editor::compile(r"\bfoo").unwrap();
+        assert_eq!(e.find_from(at(0, 1), &re).unwrap().pos, at(0, 5));
+        let e = ed("ab");
+        let re = Editor::compile("a$").unwrap();
+        assert!(e.find_from(at(0, 1), &re).is_none());
+    }
+
+    /// Replace All goes once over the buffer. `^` used to match again
+    /// after every insertion at the cut, filling the line up to the
+    /// million-match cap, and an empty match was found again right
+    /// where its replacement ended.
+    #[test]
+    fn replace_all_goes_over_the_buffer_once() {
+        let all = |text: &str, pattern: &str, with: &str| {
+            let mut e = ed(text);
+            let re = Editor::compile(pattern).unwrap();
+            let first = e.find_from(Pos { line: 0, col: 0 }, &re).unwrap();
+            let n = e.replace_all(first, &re, with);
+            (e.text(), n)
+        };
+        assert_eq!(all("foo\nbar", "^", "# "), ("# foo\n# bar".to_string(), 2));
+        assert_eq!(all("ab\ncd", "x*", "-"), ("-a-b-\n-c-d-".to_string(), 6));
+        assert_eq!(all("a.b.c", r"\.", "::"), ("a::b::c".to_string(), 2));
+        assert_eq!(
+            all("John Smith", r"(\w+) (\w+)", "$2 $1"),
+            ("Smith John".to_string(), 1)
+        );
     }
 
     #[test]
