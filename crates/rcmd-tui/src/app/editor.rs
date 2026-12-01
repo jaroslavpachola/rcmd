@@ -1,5 +1,11 @@
 use super::*;
 
+/// The editor's note for a file whose bytes did not all decode: what the
+/// U+FFFD marks are, that F2 will not write them over the file, and how
+/// to read it right.
+const NOT_DECODED: &str =
+    " \u{FFFD} = bytes that did not decode; F2 will not save over them - M-e picks the codepage ";
+
 impl App {
     /// The editor on top, if the screen on top is one.
     pub fn editor(&self) -> Option<&EditorState> {
@@ -137,7 +143,10 @@ impl App {
                 // the syntax set is built on first use, so a broken
                 // user syntax file is only knowable once something has
                 // asked to be highlighted
-                let note = rcmd_edit::user_syntax_warning().map(|w| format!(" {w} "));
+                let note = match ed.lossy {
+                    true => Some(NOT_DECODED.to_string()),
+                    false => rcmd_edit::user_syntax_warning().map(|w| format!(" {w} ")),
+                };
                 self.open_screen(Screen::Editor(Box::new(EditorState {
                     marks: Default::default(),
                     hl,
@@ -1020,7 +1029,10 @@ impl App {
                                     if let Some(hl) = st.hl.as_mut() {
                                         hl.invalidate_from(0);
                                     }
-                                    st.note = Some(format!(" {} ", CHARSET_ROWS[to]));
+                                    st.note = Some(match st.ed.lossy {
+                                        true => NOT_DECODED.to_string(),
+                                        false => format!(" {} ", CHARSET_ROWS[to]),
+                                    });
                                 }
                             }
                             Err(err) => st.note = Some(format!(" {err} ")),

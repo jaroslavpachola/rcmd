@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.70.4 - 2026-12-01
+
+- **The editor no longer saves away what it could not read.** F4 on a
+  file that is not UTF-8 (Latin-1, CP1250) showed U+FFFD where its
+  bytes did not decode and said nothing, and F2 wrote U+FFFD in their
+  place: one typo fixed in a Latin-1 file, and every accented letter in
+  it was gone. The editor now says so when it opens such a file, F2
+  will not save over it, and M-e reads it in the right codepage, after
+  which it saves byte for byte. Save As to another name still writes a
+  copy. In a codepage, a character it has no byte for (the euro in
+  KOI8-R) was saved as the text `&#8364;`; the save now refuses and
+  names the character.
+
 ## 4.70.3 - 2026-12-01
 
 - **The editor's regular expressions mean the same mid-line.** A

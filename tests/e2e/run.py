@@ -6177,6 +6177,29 @@ def test_editmenu():
     shutil.rmtree(root)
 
 
+def test_editlossy():
+    """F4 on a file that is not UTF-8 shows U+FFFD where its bytes did
+    not decode. Saving that over the file used to write U+FFFD in their
+    place - every accented letter of a Latin-1 file gone for one typo.
+    The editor says so on opening, and F2 leaves the file alone."""
+    root, play, home = sandbox()
+    path = os.path.join(play, "latin1.txt")
+    data = b"caf\xe9 cr\xe8me\n"
+    open(path, "wb").write(data)
+    s = Session(play, home)
+    s.keys(DOWN, F4, wait=STEP * 2)
+    check("editlossy: the note says why", wait_for(s, "did not decode"), s.screen())
+    s.send(b"x")
+    s.send(F2, wait=STEP * 2)
+    check("editlossy: F2 is refused", wait_for(s, "save failed"), s.screen())
+    check("editlossy: the file keeps its bytes", open(path, "rb").read() == data,
+          repr(open(path, "rb").read()))
+    s.send(F10, wait=STEP * 2)
+    s.send(b"d", wait=STEP * 2)         # discard
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_editanchors():
     """Replace All of ^ comments out each line once. The search ran on
     the rest of the line, where ^ matched again after every insertion,
@@ -8206,6 +8229,7 @@ TESTS = [
         test_editmenu,
         test_editkeys,
         test_editanchors,
+        test_editlossy,
         test_screens,
         test_charset,
         test_panelcharset,

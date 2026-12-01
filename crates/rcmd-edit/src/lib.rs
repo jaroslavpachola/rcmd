@@ -3,7 +3,10 @@
 //! frontend renders lines and maps keys; everything stateful lives here.
 //!
 //! Scope (per PLAN2 P4): no multi-cursor, no LSP, no splits. Files are
-//! UTF-8 (lossy) with CRLF detected on load and restored on save.
+//! UTF-8 or a codepage the user picks, with CRLF detected on load and
+//! restored on save. Bytes that do not decode show as U+FFFD, and a
+//! save over the file they came from is refused, as is one that would
+//! need a character the codepage does not have.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -204,6 +207,10 @@ pub struct Editor {
     /// The codepage the file was read in and will be written back in;
     /// None = UTF-8, which is what everything is unless it is old.
     pub charset: Option<&'static encoding_rs::Encoding>,
+    /// The bytes on disk did not all decode in [`charset`](Self::charset)
+    /// (UTF-8 when it is `None`): the buffer shows U+FFFD where they
+    /// were, and a save over the file would write that instead of them.
+    pub lossy: bool,
     crlf: bool,
     pub cursor: Pos,
     desired_col: usize,
@@ -245,9 +252,15 @@ impl Editor {
                 "binary file - use the F3 viewer",
             ));
         }
-        let text = match charset {
-            None => String::from_utf8_lossy(&bytes).into_owned(),
-            Some(enc) => enc.decode(&bytes).0.into_owned(),
+        let (text, lossy) = match charset {
+            None => match String::from_utf8(bytes) {
+                Ok(text) => (text, false),
+                Err(err) => (String::from_utf8_lossy(err.as_bytes()).into_owned(), true),
+            },
+            Some(enc) => {
+                let (text, _, malformed) = enc.decode(&bytes);
+                (text.into_owned(), malformed)
+            }
         };
         // CRLF only when every line break is one: a file with both kinds
         // keeps its bytes as they are, rather than every LF line coming
@@ -261,6 +274,7 @@ impl Editor {
         };
         let mut ed = Editor::with_rope(rope, path.to_path_buf(), crlf);
         ed.charset = charset;
+        ed.lossy = lossy;
         ed.disk_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         Ok(ed)
     }
@@ -277,6 +291,7 @@ impl Editor {
             rope,
             path,
             charset: None,
+            lossy: false,
             crlf,
             cursor: Pos { line: 0, col: 0 },
             desired_col: 0,
@@ -297,6 +312,12 @@ impl Editor {
     /// Atomic save: write to a temp file next to the target, keep the
     /// original permissions, rename over. Symlinks are followed.
     pub fn save(&mut self) -> io::Result<()> {
+        if self.lossy {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "its bytes did not all decode, and would be saved as U+FFFD",
+            ));
+        }
         if self.prefs.trim_trailing || self.prefs.final_newline {
             self.tidy();
         }
@@ -319,7 +340,15 @@ impl Editor {
             let write = |out: &mut dyn io::Write, text: &str| -> io::Result<()> {
                 match self.charset {
                     None => out.write_all(text.as_bytes()),
-                    Some(enc) => out.write_all(&enc.encode(text).0),
+                    Some(enc) => {
+                        // encoding_rs writes what the codepage lacks as an
+                        // HTML reference, and only says so in this flag
+                        let (bytes, _, unmappable) = enc.encode(text);
+                        if unmappable {
+                            return Err(unmappable_in(enc, text));
+                        }
+                        out.write_all(&bytes)
+                    }
                 }
             };
             for chunk in self.rope.chunks() {
@@ -358,10 +387,20 @@ impl Editor {
     /// Save under another name, which is this buffer's name from then
     /// on. On failure the old name stays.
     pub fn save_as(&mut self, path: &Path) -> io::Result<()> {
+        // a buffer that did not decode may be written somewhere else -
+        // the file it came from keeps its bytes - but not over that file
+        let same = |a: &Path, b: &Path| {
+            std::fs::canonicalize(a)
+                .ok()
+                .is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a))
+        };
+        let lossy = self.lossy;
+        self.lossy = lossy && same(path, &self.path);
         let old = std::mem::replace(&mut self.path, path.to_path_buf());
         let result = self.save();
         if result.is_err() {
             self.path = old;
+            self.lossy = lossy;
         }
         result
     }
@@ -1436,6 +1475,19 @@ fn temp_beside(dir: &Path, name: &str, target: &Path) -> io::Result<(PathBuf, st
     unreachable!()
 }
 
+/// The save's error for the first character of `text` that `enc` has
+/// no bytes for.
+fn unmappable_in(enc: &'static encoding_rs::Encoding, text: &str) -> io::Error {
+    let what = text
+        .chars()
+        .find(|c| enc.encode(c.encode_utf8(&mut [0; 4])).2)
+        .map_or_else(String::new, |c| format!("'{c}' (U+{:04X}) ", u32::from(c)));
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{what}has no place in {}", enc.name()),
+    )
+}
+
 /// `$0`..`$9` become capture groups (empty when the group didn't
 /// participate), `$$` a literal `$`; any other `$` stays verbatim.
 fn expand_replacement(caps: &regex::Captures, replacement: &str) -> String {
@@ -1581,6 +1633,55 @@ mod tests {
 
     fn ed(text: &str) -> Editor {
         Editor::with_rope(Rope::from_str(text), PathBuf::from("/t.txt"), false)
+    }
+
+    /// A file that is not UTF-8 opens with U+FFFD where its bytes did
+    /// not decode. Saving that over the file destroyed every one of them,
+    /// each accented letter of a Latin-1 file, so the save refuses. A
+    /// copy under another name may be written, and the right codepage
+    /// reads the file as it is and saves it byte for byte.
+    #[test]
+    fn a_file_that_did_not_decode_is_not_saved_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("latin1.txt");
+        let bytes = b"caf\xe9 cr\xe8me\n";
+        std::fs::write(&path, bytes).unwrap();
+
+        let mut e = Editor::open(&path).unwrap();
+        assert!(e.lossy);
+        e.insert("x");
+        let err = e.save().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // a copy elsewhere is the user's choice, and leaves the file be
+        let copy = tmp.path().join("copy.txt");
+        e.save_as(&copy).unwrap();
+        assert!(!e.lossy);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        let mut e = Editor::open_in(&path, Some(encoding_rs::WINDOWS_1252)).unwrap();
+        assert!(!e.lossy);
+        assert_eq!(e.text(), "caf\u{e9} cr\u{e8}me\n");
+        e.save().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    /// A character the codepage has no byte for was saved as an HTML
+    /// reference (`&#8364;` for the euro in KOI8-R), silently. The save
+    /// refuses and names it.
+    #[test]
+    fn a_character_the_codepage_lacks_is_not_saved_as_a_reference() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("koi8.txt");
+        std::fs::write(&path, b"price\n").unwrap();
+        let mut e = Editor::open_in(&path, Some(encoding_rs::KOI8_R)).unwrap();
+        e.insert("\u{20ac}");
+        let err = e.save().unwrap_err();
+        assert!(err.to_string().contains("U+20AC"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"price\n");
+        // and nothing is left beside it
+        let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
+        assert_eq!(names.len(), 1);
     }
 
     #[test]
