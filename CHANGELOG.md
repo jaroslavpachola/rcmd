@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.70.5 - 2026-12-01
+
+- **Both panels on one directory both reload.** The two panels share
+  one watch on a directory they both show, and the panel that left it
+  took the watch with it: the other one stopped noticing new, changed
+  and deleted files until it was reloaded by hand. A directory is now
+  unwatched only when neither panel shows it.
+
 ## 4.70.4 - 2026-12-01
 
 - **The editor no longer saves away what it could not read.** F4 on a

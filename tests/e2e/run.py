@@ -3409,6 +3409,20 @@ def test_watch():
     shutil.rmtree(root)
 
 
+def test_watchshared():
+    """Both panels on one directory share one inotify watch. The panel
+    that left took the watch with it, and the other stopped reloading."""
+    root, play, home = sandbox()
+    os.makedirs(os.path.join(play, "sub"))
+    s = Session(play, home)                 # both panels on play
+    s.keys(DOWN, b"\r", wait=STEP * 2)      # the left one goes into sub
+    open(os.path.join(play, "appeared.txt"), "w").write("y\n")
+    check("watchshared: the panel that stayed still reloads",
+          wait_for(s, "appeared.txt", timeout=8), s.screen())
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_dirsize():
     root, play, home = sandbox()
     os.makedirs(os.path.join(play, "sub"))
@@ -8189,6 +8203,7 @@ TESTS = [
         test_find,
         test_compare,
         test_watch,
+        test_watchshared,
         test_dirsize,
         test_history,
         test_quickview,

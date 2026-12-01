@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C2.1.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C2.1.
 **Baseline:** 4.70.0 (4d831f2).
 
 No features. The defects the read-through found, then the checks that
@@ -84,7 +84,8 @@ release when it is ready; the round need not ship at once.
   `Fifo`, `Socket`, `CharDev`, `BlockDev`, the type letter in the
   permissions, and mc's marks (`|`, `=`, `-`, `+`). F3 and F4 refuse
   them as they refuse a directory.
-- **C1.8 one panel unwatches the other** (B10) [read].
+- **C1.8 one panel unwatches the other** (B10) [read] - DONE
+  (2026-12-01, 4.70.5).
   `update_watches` (app/mod.rs:4450) unwatches the directory a panel
   leaves; notify keeps one inotify watch per path, so with both panels
   there the other stops reloading. Unwatch only when the other panel

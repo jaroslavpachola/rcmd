@@ -4451,25 +4451,40 @@ impl App {
         let Some(watch) = self.watch.as_mut() else {
             return;
         };
+        let desired = [0, 1].map(|i| {
+            let panel = &self.panels[i];
+            (panel.is_local() && panel.panelized.is_none()).then(|| panel.cwd.clone())
+        });
+        if desired == watch.watched {
+            return;
+        }
+        // notify keeps one watch per path, whoever asked for it: with
+        // both panels on one directory, unwatching it for the panel that
+        // left would leave the other one deaf. A path is unwatched when
+        // neither panel wants it any more, and watched once.
+        let mut gone: Vec<&PathBuf> = watch.watched.iter().flatten().collect();
+        gone.dedup();
+        for old in gone {
+            if !desired.iter().flatten().any(|d| d == old) {
+                let _ = watch.watcher.unwatch(old);
+            }
+        }
+        let mut new: Vec<&PathBuf> = desired.iter().flatten().collect();
+        new.dedup();
+        for dir in new {
+            if !watch.watched.iter().flatten().any(|w| w == dir) {
+                let _ = watch
+                    .watcher
+                    .watch(dir, notify::RecursiveMode::NonRecursive);
+            }
+        }
         for i in 0..2 {
-            let desired = {
-                let panel = &self.panels[i];
-                (panel.is_local() && panel.panelized.is_none()).then(|| panel.cwd.clone())
-            };
-            if desired != watch.watched[i] {
-                if let Some(old) = &watch.watched[i] {
-                    let _ = watch.watcher.unwatch(old);
-                }
-                if let Some(new) = &desired {
-                    let _ = watch
-                        .watcher
-                        .watch(new, notify::RecursiveMode::NonRecursive);
-                }
-                watch.watched[i] = desired;
+            if desired[i] != watch.watched[i] {
                 watch.dirty[i] = None;
                 watch.last[i] = None;
             }
         }
+        watch.watched = desired;
     }
 
     /// Debounced auto-reload: fire after 250 ms of quiet, or at the
