@@ -54,7 +54,8 @@ text with `wait_for(s, "...")` instead.
   changed and what the tests hold (PLAN10 C1.4)` - one long line in
   plain words, as `git log` shows. Changes that ship nothing to users
   (tests, docs, plans) name their area instead - `e2e: ...`,
-  `README: ...`, `PLAN10: ...` - and bump nothing.
+  `README: ...`, `PLAN10: ...` - and bump nothing. No `Co-Authored-By`
+  or other attribution trailer: the message ends with the message.
 - **Defects found on the way** go in the commit that meets them if they
   are small and in the same place, or into the plan if not.
 
