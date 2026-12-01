@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.70.10 - 2026-12-01
+
+- **Saving in the editor keeps the file the same file.** A save writes
+  a new file beside the old one and renames it over, so that a crash
+  never leaves half a file - but the new file was the editor's own:
+  root saving a user's file made it root's, saving another user's
+  file in a shared directory made it yours, and a file with a second
+  hard link was split in two, the other name keeping the old text. The
+  new file now gets the old one's owner and group; where it cannot, or
+  where the file has other names, the save writes the file itself,
+  with every byte encoded before it is opened.
+
 ## 4.70.9 - 2026-12-01
 
 - **Big directory-service groups are named.** Users and groups were

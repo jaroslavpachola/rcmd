@@ -310,7 +310,11 @@ impl Editor {
     }
 
     /// Atomic save: write to a temp file next to the target, keep the
-    /// original permissions, rename over. Symlinks are followed.
+    /// original permissions and owner, rename over. Symlinks are
+    /// followed. A file a rename would change the identity of - one with
+    /// other hard links, or whose owner the temp file cannot be given -
+    /// is written in place instead, from a buffer encoded whole first,
+    /// so a codepage error still leaves it untouched.
     pub fn save(&mut self) -> io::Result<()> {
         if self.lossy {
             return Err(io::Error::new(
@@ -331,50 +335,34 @@ impl Editor {
             let backup = dir.join(format!("{name}~"));
             std::fs::copy(&target, &backup)?;
         }
+        let meta = std::fs::metadata(&target).ok();
         let (tmp, file) = temp_beside(dir, &name, &target)?;
-        let result = (|| -> io::Result<()> {
-            let mut out = io::BufWriter::new(file);
-            // a chunk boundary can fall inside a character sequence
-            // the codepage encodes as a unit, so the encoder is handed
-            // whole chunks and never half of one
-            let write = |out: &mut dyn io::Write, text: &str| -> io::Result<()> {
-                match self.charset {
-                    None => out.write_all(text.as_bytes()),
-                    Some(enc) => {
-                        // encoding_rs writes what the codepage lacks as an
-                        // HTML reference, and only says so in this flag
-                        let (bytes, _, unmappable) = enc.encode(text);
-                        if unmappable {
-                            return Err(unmappable_in(enc, text));
-                        }
-                        out.write_all(&bytes)
-                    }
-                }
-            };
-            for chunk in self.rope.chunks() {
-                if self.crlf {
-                    let mut rest = chunk;
-                    while let Some(i) = rest.find('\n') {
-                        write(&mut out, &rest[..i])?;
-                        out.write_all(b"\r\n")?;
-                        rest = &rest[i + 1..];
-                    }
-                    write(&mut out, rest)?;
-                } else {
-                    write(&mut out, chunk)?;
-                }
+        let in_place = meta
+            .as_ref()
+            .is_some_and(|meta| !renaming_keeps(&file, meta));
+        let result = match in_place {
+            true => {
+                drop(file);
+                let _ = std::fs::remove_file(&tmp);
+                self.write_in_place(&target)
             }
-            out.flush()?;
-            if let Ok(meta) = std::fs::metadata(&target) {
-                let _ = std::fs::set_permissions(&tmp, meta.permissions());
-            }
-            // on disk before the rename, or a crash can leave the name
-            // pointing at a file the data never reached
-            out.get_ref().sync_all()?;
-            std::fs::rename(&tmp, &target)
-        })();
+            false => (|| -> io::Result<()> {
+                let mut out = io::BufWriter::new(file);
+                self.render(&mut out)?;
+                out.flush()?;
+                if let Some(meta) = &meta {
+                    let _ = std::fs::set_permissions(&tmp, meta.permissions());
+                }
+                // on disk before the rename, or a crash can leave the name
+                // pointing at a file the data never reached
+                out.get_ref().sync_all()?;
+                std::fs::rename(&tmp, &target)
+            })(),
+        };
         if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+            if !in_place {
+                let _ = std::fs::remove_file(&tmp);
+            }
         } else {
             self.saved_id = self.top_id();
             self.saved = self.rope.clone();
@@ -382,6 +370,55 @@ impl Editor {
             self.disk_mtime = std::fs::metadata(&target).and_then(|m| m.modified()).ok();
         }
         result
+    }
+
+    /// The buffer as it goes to disk: line breaks as the file had them,
+    /// in its codepage.
+    fn render(&self, out: &mut dyn io::Write) -> io::Result<()> {
+        // a chunk boundary can fall inside a character sequence the
+        // codepage encodes as a unit, so the encoder is handed whole
+        // chunks and never half of one
+        let write = |out: &mut dyn io::Write, text: &str| -> io::Result<()> {
+            match self.charset {
+                None => out.write_all(text.as_bytes()),
+                Some(enc) => {
+                    // encoding_rs writes what the codepage lacks as an
+                    // HTML reference, and only says so in this flag
+                    let (bytes, _, unmappable) = enc.encode(text);
+                    if unmappable {
+                        return Err(unmappable_in(enc, text));
+                    }
+                    out.write_all(&bytes)
+                }
+            }
+        };
+        for chunk in self.rope.chunks() {
+            if self.crlf {
+                let mut rest = chunk;
+                while let Some(i) = rest.find('\n') {
+                    write(out, &rest[..i])?;
+                    out.write_all(b"\r\n")?;
+                    rest = &rest[i + 1..];
+                }
+                write(out, rest)?;
+            } else {
+                write(out, chunk)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Overwrite `target` itself: every byte is rendered before the file
+    /// is opened, so only a failing disk can leave it half written.
+    fn write_in_place(&self, target: &Path) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        self.render(&mut bytes)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(target)?;
+        file.write_all(&bytes)?;
+        file.sync_all()
     }
 
     /// Save under another name, which is this buffer's name from then
@@ -1447,6 +1484,29 @@ impl LineSource for Editor {
     }
 }
 
+/// Whether a temp file renamed over a file with `meta` leaves it the
+/// same file to everyone else: not when it has other names (a hard
+/// link would keep the old text), and not when the temp file cannot be
+/// given its owner and group (root saving a user's file made it
+/// root's; another user's file in a shared directory became ours).
+#[cfg(unix)]
+fn renaming_keeps(file: &std::fs::File, meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    if meta.nlink() > 1 {
+        return false;
+    }
+    let Ok(mine) = file.metadata() else {
+        return false;
+    };
+    (mine.uid(), mine.gid()) == (meta.uid(), meta.gid())
+        || std::os::unix::fs::fchown(file, Some(meta.uid()), Some(meta.gid())).is_ok()
+}
+
+#[cfg(not(unix))]
+fn renaming_keeps(_file: &std::fs::File, _meta: &std::fs::Metadata) -> bool {
+    true
+}
+
 /// A new file next to `target` to save into. Made fresh, never opened
 /// over something already there (which in a shared directory may be a
 /// link someone else put down), and born with the target's mode, so a
@@ -1664,6 +1724,34 @@ mod tests {
         assert_eq!(e.text(), "caf\u{e9} cr\u{e8}me\n");
         e.save().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    /// A save by rename puts a new file under the name: a hard link to
+    /// the old one kept the old text, and the two names were split. A
+    /// file with more than one name is written in place, so every name
+    /// sees the save.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_linked_file_stays_one_file() {
+        use std::os::unix::fs::MetadataExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.txt");
+        let other = tmp.path().join("b.txt");
+        std::fs::write(&path, b"one\n").unwrap();
+        std::fs::hard_link(&path, &other).unwrap();
+        let inode = std::fs::metadata(&path).unwrap().ino();
+        let mut e = Editor::open(&path).unwrap();
+        e.insert("zero ");
+        e.save().unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"zero one\n");
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+        // and a codepage error still leaves the file as it was, in place
+        let mut e = Editor::open_in(&path, Some(encoding_rs::KOI8_R)).unwrap();
+        e.insert("\u{20ac}");
+        assert!(e.save().is_err());
+        assert_eq!(std::fs::read(&other).unwrap(), b"zero one\n");
+        let names = std::fs::read_dir(tmp.path()).unwrap().count();
+        assert_eq!(names, 2, "nothing left beside them");
     }
 
     /// A character the codepage has no byte for was saved as an HTML

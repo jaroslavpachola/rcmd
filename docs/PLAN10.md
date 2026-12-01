@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C2.1.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C2.1.
 **Baseline:** 4.70.0 (4d831f2).
 
 No features. The defects the read-through found, then the checks that
@@ -117,7 +117,8 @@ release when it is ready; the round need not ship at once.
   app/mod.rs:6869-6890 use a fixed 4096-byte buffer; a big LDAP group
   returns ERANGE and shows as a number. Grow on ERANGE, starting at
   `sysconf(_SC_GETGR_R_SIZE_MAX)`.
-- **C1.12 saving loses the owner and hard links** (B13) [read].
+- **C1.12 saving loses the owner and hard links** (B13) [read] - DONE
+  (2026-12-01, 4.70.10).
   rcmd-edit's save (lib.rs:303) renames a temp file into place,
   copying the mode only. Root editing a user's file makes it root's,
   and a hard-linked file is split. `fchown` the temp file to the
