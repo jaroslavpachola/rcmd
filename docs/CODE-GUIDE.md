@@ -8,7 +8,7 @@ This guide teaches Rust through rcmd's own code: each section shows the idioms r
 
 It is written for someone who knows another language and has read the first half of *The Rust Programming Language*. You do not need to know Midnight Commander, but a few of its words recur: a **panel** (one of the two file listings), a **VFS** (a directory that is really an archive or a remote host, such as `archive.zip://` or `sftp://`), a **job** (a copy, move or delete running on its own thread) and the **subshell** (a shell kept alive under the panels, where Ctrl+O shows it).
 
-Read the guide against `master` at 4.70.0 (`4d831f2`) and rustc 1.100.1. Line numbers move: search for the quoted code if a reference has drifted. Counts marked *non-test* leave out `#[cfg(test)]` items.
+Read the guide against `master` at 4.70.0 (tag `v4.70.0`) and rustc 1.100.1. Line numbers move: search for the quoted code if a reference has drifted. Counts marked *non-test* leave out `#[cfg(test)]` items.
 
 ## The workspace
 
