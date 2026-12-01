@@ -8,9 +8,11 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 
 /// `_IOR('f', 1, long)` and `_IOW('f', 2, long)`; the kernel reads and
-/// writes an int through them whatever the macro says.
-const FS_IOC_GETFLAGS: libc::c_ulong = 0x8008_6601;
-const FS_IOC_SETFLAGS: libc::c_ulong = 0x4008_6602;
+/// writes an int through them whatever the macro says. ioctl's request
+/// is a c_ulong in glibc and a c_int in musl - libc::Ioctl is whichever
+/// - and the cast keeps the bits, which is all the kernel reads.
+const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601_u32 as libc::Ioctl;
+const FS_IOC_SETFLAGS: libc::Ioctl = 0x4008_6602_u32 as libc::Ioctl;
 
 /// The flags worth a checkbox, in `lsattr`'s letters: the letter, the
 /// bit, and what it does.

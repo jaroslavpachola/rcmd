@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.70.12 - 2026-12-01
+
+- **The static Linux build compiles again.** Three ioctl requests (the
+  file attribute flags and the reflink copy) were typed as glibc takes
+  them, an unsigned long; musl takes an int, so the static
+  `x86_64-unknown-linux-musl` release build failed. They are typed as
+  whichever the target's C library takes now.
+
 ## 4.70.11 - 2026-12-01
 
 - **The remote-control socket's directory is checked before it is

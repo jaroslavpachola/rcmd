@@ -2241,8 +2241,9 @@ fn staging_file(dst: &Path) -> io::Result<(fs::File, PathBuf)> {
     ))
 }
 
-/// Linux's FICLONE: share the source's blocks, copy-on-write.
-const FICLONE: libc::c_ulong = 0x4004_9409;
+/// Linux's FICLONE: share the source's blocks, copy-on-write. Typed as
+/// ioctl's request, which glibc and musl disagree on.
+const FICLONE: libc::Ioctl = 0x4004_9409_u32 as libc::Ioctl;
 /// How much one copy_file_range call is asked for: the loop's own chunk,
 /// so the bar moves and the cancel is looked at as often as before.
 const RANGE_CHUNK: usize = CHUNK;
