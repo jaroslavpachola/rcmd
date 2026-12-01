@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C2.1.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C2.1.
 **Baseline:** 4.70.0 (4d831f2).
 
 No features. The defects the read-through found, then the checks that
@@ -110,7 +110,10 @@ release when it is ready; the round need not ship at once.
   human-size function is still C2.6's. disks/mod.rs:373
   always divides by 1024. One human-size function (C2.6) taking the
   base.
-- **C1.11 NSS buffers** (B12) [read]. users.rs:32-66 and
+- **C1.11 NSS buffers** (B12) [read] - DONE
+  (2026-12-01, 4.70.9): `users::with_buffer`, and the name-to-id
+  lookups moved there from app/mod.rs (`uid_of`, `gid_of`); ui.rs's
+  `getpwent` lists are C2.6's still. users.rs:32-66 and
   app/mod.rs:6869-6890 use a fixed 4096-byte buffer; a big LDAP group
   returns ERANGE and shows as a number. Grow on ERANGE, starting at
   `sysconf(_SC_GETGR_R_SIZE_MAX)`.

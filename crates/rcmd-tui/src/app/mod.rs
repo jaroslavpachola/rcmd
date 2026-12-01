@@ -6865,47 +6865,19 @@ fn parse_owner_spec(spec: &str, numeric_only: bool) -> Result<(Option<u32>, Opti
         if numeric_only {
             return Err(format!("'{name}': numeric ids only on a remote panel"));
         }
-        lookup_id(name, is_user)
-            .ok_or_else(|| {
-                format!(
-                    "unknown {} '{name}'",
-                    if is_user { "user" } else { "group" }
-                )
-            })
-            .map(Some)
+        match is_user {
+            true => rcmd_core::users::uid_of(name),
+            false => rcmd_core::users::gid_of(name),
+        }
+        .ok_or_else(|| {
+            format!(
+                "unknown {} '{name}'",
+                if is_user { "user" } else { "group" }
+            )
+        })
+        .map(Some)
     };
     Ok((resolve(user, true)?, resolve(group, false)?))
-}
-
-/// getpwnam_r / getgrnam_r: name → uid/gid.
-fn lookup_id(name: &str, is_user: bool) -> Option<u32> {
-    let cname = std::ffi::CString::new(name).ok()?;
-    let mut buf = vec![0u8; 4096];
-    unsafe {
-        if is_user {
-            let mut pwd: libc::passwd = std::mem::zeroed();
-            let mut out: *mut libc::passwd = std::ptr::null_mut();
-            let rc = libc::getpwnam_r(
-                cname.as_ptr(),
-                &mut pwd,
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-                &mut out,
-            );
-            (rc == 0 && !out.is_null()).then_some(pwd.pw_uid)
-        } else {
-            let mut grp: libc::group = std::mem::zeroed();
-            let mut out: *mut libc::group = std::ptr::null_mut();
-            let rc = libc::getgrnam_r(
-                cname.as_ptr(),
-                &mut grp,
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-                &mut out,
-            );
-            (rc == 0 && !out.is_null()).then_some(grp.gr_gid)
-        }
-    }
 }
 
 fn shell_quote(s: &str) -> String {

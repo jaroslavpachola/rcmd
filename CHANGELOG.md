@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.70.9 - 2026-12-01
+
+- **Big directory-service groups are named.** Users and groups were
+  looked up in a 4 KB buffer, and a group's member list goes into it
+  with its name: a large LDAP or SSSD group did not fit, so it showed
+  as its number in the listing, and chown by its name said it did not
+  exist. The buffer now grows until the entry fits.
+
 ## 4.70.8 - 2026-12-01
 
 - **Disk sizes follow `si_units`.** With `si_units = true` a panel's
