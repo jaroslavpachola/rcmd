@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.70.1 - 2026-12-01
+
+- **A state file that does not parse is no longer wiped.** When
+  `state.toml` could not be read - a hand edit gone wrong, a key from a
+  newer rcmd, a file cut short - rcmd started on the defaults, as it
+  should, and then saved them over the file the first time it stored
+  anything: the command history, the hotlist, the connections and the
+  edit positions were gone. Such a file is now left as it is; the
+  warning stays on the status line, and whatever rcmd would have saved
+  says why it did not, until the file is mended. The state file (and
+  the window's `window.toml`) is written whole or not at all, through a
+  file beside it renamed over it, so a crash or a second rcmd reading
+  at the wrong moment no longer finds half a file.
+
 ## 4.70.0 - 2026-11-25
 
 - **Lean 4 is highlighted.** A `.lean` file is coloured in the viewer

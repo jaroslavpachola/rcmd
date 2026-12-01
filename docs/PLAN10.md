@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Only the e2e runner change in C2 is built.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C2.1.
 **Baseline:** 4.70.0 (4d831f2).
 
 No features. The defects the read-through found, then the checks that
@@ -31,7 +31,8 @@ in the code), **[audit]** (a count or a tool's report).
 Each with a test that fails first. Bug fixes, so each ships as a patch
 release when it is ready; the round need not ship at once.
 
-- **C1.1 state.toml wiped by a bad parse** (B1) [read]. `state::load`
+- **C1.1 state.toml wiped by a bad parse** (B1) [read] - DONE
+  (2026-12-01, 4.70.1). `state::load`
   returns the defaults plus a warning when the file does not parse;
   `state::update` (state.rs:398) ignores the warning and saves the
   defaults with its one change - history, hotlist, connections, edit

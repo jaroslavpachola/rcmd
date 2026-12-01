@@ -5277,6 +5277,29 @@ def test_keysbatch():
     shutil.rmtree(root)
 
 
+def test_brokenstate():
+    """A state.toml that does not parse is the user's to mend: rcmd says
+    so and starts, and nothing it saves on the way - a command's history,
+    the panels on exit - is written over it with the defaults."""
+    root, play, home = sandbox()
+    statedir = os.path.join(home, ".local", "state", "rcmd")
+    os.makedirs(statedir)
+    statepath = os.path.join(statedir, "state.toml")
+    broken = 'theme = "dark"\ncmd_history = ["kept"]\nhotlist = [ { label = "x"\n'
+    open(statepath, "w").write(broken)
+    s = Session(play, home)
+    check("brokenstate: the warning shows", "state: TOML parse error" in s.screen(), s.screen())
+    if SUBSHELL:                                 # a command for the history
+        s.send(b"true\r", wait=STEP * 4)
+    else:
+        s.send(b"true\r", wait=STEP * 2)        # runs, then the pause
+        s.send(b"\r", wait=STEP * 2)
+    s.quit()                                     # and the session saved on exit
+    check("brokenstate: the file is left as it was", open(statepath).read() == broken,
+          open(statepath).read())
+    shutil.rmtree(root)
+
+
 def test_configstate():
     """PLAN4 S0: config.toml is the user's and never rewritten; everything
     rcmd changes lives in $XDG_STATE_HOME/rcmd/state.toml."""
@@ -8089,6 +8112,7 @@ TESTS = [
         test_options,
         test_keysbatch,
         test_configstate,
+    test_brokenstate,
         test_git,
         test_editor,
         test_editmenu,

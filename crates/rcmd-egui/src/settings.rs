@@ -8,7 +8,7 @@
 //! the rest of rcmd: defaults < `config.toml` < the state file <
 //! `$RCMD_EGUI_FONT` and `--font-size` for the one session.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -96,19 +96,27 @@ pub fn state_path() -> Option<PathBuf> {
 /// Write the state file: read-modify-write against what is on disk, so
 /// a second window's save is not lost under this one's.
 pub fn save(f: impl FnOnce(&mut Window)) -> Result<()> {
-    let Some(path) = state_path() else {
-        return Ok(());
-    };
-    let mut state: Window = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_default();
-    f(&mut state);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    match state_path() {
+        Some(path) => save_at(&path, f),
+        None => Ok(()),
     }
-    std::fs::write(&path, toml::to_string_pretty(&state)?)?;
-    Ok(())
+}
+
+/// [`save`] to a file of the caller's choosing. A file that is there but
+/// cannot be read or parsed is left as it is rather than replaced by
+/// the defaults, and the file is written whole or not at all - as
+/// rcmd's own `state.toml` is.
+fn save_at(path: &Path, f: impl FnOnce(&mut Window)) -> Result<()> {
+    let mut state: Window = match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map_err(|err| {
+            let first = err.to_string().lines().next().unwrap_or("").to_string();
+            anyhow::anyhow!("{} left as it is: {first}", path.display())
+        })?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Window::default(),
+        Err(err) => anyhow::bail!("{} left as it is: {err}", path.display()),
+    };
+    f(&mut state);
+    rcmd_tui::state::write_whole(path, &toml::to_string_pretty(&state)?)
 }
 
 #[cfg(test)]
@@ -140,6 +148,23 @@ mod tests {
         assert_eq!(effective.font.as_deref(), Some("Liberation Mono"));
         assert_eq!(effective.size(), 18.0);
         assert_eq!(Window::default().size(), DEFAULT_FONT_SIZE);
+    }
+
+    #[test]
+    fn a_window_file_that_does_not_parse_is_not_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("window.toml");
+        std::fs::write(&path, "font_size = [\n").unwrap();
+        assert!(save_at(&path, |w| w.font_size = Some(20.0)).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "font_size = [\n");
+        // and a missing one is made
+        let fresh = dir.path().join("new/window.toml");
+        save_at(&fresh, |w| w.font_size = Some(20.0)).unwrap();
+        assert!(
+            std::fs::read_to_string(&fresh)
+                .unwrap()
+                .contains("font_size = 20")
+        );
     }
 
     #[test]

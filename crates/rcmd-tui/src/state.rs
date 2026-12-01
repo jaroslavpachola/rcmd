@@ -367,10 +367,17 @@ pub fn state_path() -> Option<PathBuf> {
 /// Missing file → empty state; unparsable → empty state plus a warning
 /// (a broken state file must never stop rcmd from starting).
 pub fn load() -> (State, Option<String>) {
-    let Some(path) = state_path() else {
-        return (State::default(), None);
-    };
-    match std::fs::read_to_string(&path) {
+    match state_path() {
+        Some(path) => load_at(&path),
+        None => (State::default(), None),
+    }
+}
+
+/// [`load`] from a file of the caller's choosing. Only a file that is
+/// not there is an empty state without a word: one that cannot be read
+/// or parsed is the user's still, and [`update_at`] leaves it alone.
+pub fn load_at(path: &Path) -> (State, Option<String>) {
+    match std::fs::read_to_string(path) {
         Ok(text) => match toml::from_str(&text) {
             Ok(state) => (state, None),
             Err(err) => {
@@ -378,27 +385,64 @@ pub fn load() -> (State, Option<String>) {
                 (State::default(), Some(format!("state: {first}")))
             }
         },
-        Err(_) => (State::default(), None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => (State::default(), None),
+        Err(err) => (State::default(), Some(format!("state: {err}"))),
     }
 }
 
 pub fn save(state: &State) -> Result<()> {
-    let Some(path) = state_path() else {
-        return Ok(());
-    };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    match state_path() {
+        Some(path) => save_at(&path, state),
+        None => Ok(()),
     }
-    std::fs::write(&path, toml::to_string_pretty(state)?)?;
+}
+
+/// [`save`] to a file of the caller's choosing.
+pub fn save_at(path: &Path, state: &State) -> Result<()> {
+    write_whole(path, &toml::to_string_pretty(state)?)
+}
+
+/// Write `text` to `path` so that a reader sees the old file or the new
+/// one, never half of either: a temporary file beside it, renamed over
+/// it. Written in place, a crash or a second instance reading at the
+/// wrong moment finds a file cut short - which does not parse, which
+/// is how a state file used to be lost.
+pub fn write_whole(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write as _;
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(text.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
     Ok(())
 }
 
 /// Read-modify-write against the *on-disk* state, so a long-lived
 /// instance never clobbers what another one saved meanwhile.
 pub fn update(f: impl FnOnce(&mut State)) -> Result<()> {
-    let (mut state, _) = load();
+    match state_path() {
+        Some(path) => update_at(&path, f),
+        None => Ok(()),
+    }
+}
+
+/// [`update`] on a file of the caller's choosing. A file that cannot be
+/// read or parsed is not written over: [`load_at`] stood in the
+/// defaults for it, and saving those would wipe the history, the
+/// hotlist and the connections in it. The caller says why it did not
+/// save, and the file waits for the user to mend it.
+pub fn update_at(path: &Path, f: impl FnOnce(&mut State)) -> Result<()> {
+    let (mut state, warning) = load_at(path);
+    if let Some(warning) = warning {
+        let why = warning.trim_start_matches("state: ");
+        anyhow::bail!("{} left as it is: {why}", path.display());
+    }
     f(&mut state);
-    save(&state)
+    save_at(path, &state)
 }
 
 /// Overlay the state onto an effective config. Only `Some` fields win.
@@ -521,6 +565,55 @@ pub fn apply(state: &State, config: &mut Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A state file that does not parse is the user's (a hand edit, a
+    /// newer rcmd's key, a half-written file): an update must leave it
+    /// as it is, not save the defaults over it.
+    #[test]
+    fn an_update_leaves_a_state_file_that_does_not_parse_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let broken = "theme = \"dark\"\nhotlist = [ { name = \"home\", path = \"/home\" \n";
+        std::fs::write(&path, broken).unwrap();
+        let saved = update_at(&path, |s| s.split_ratio = Some(40));
+        assert!(saved.is_err(), "the update said it saved");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    }
+
+    /// Bytes that are not UTF-8 are no more an empty state than bad TOML.
+    #[test]
+    fn an_update_leaves_a_state_file_that_is_not_text_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let broken = b"theme = \"\xff\xfe\"\n";
+        std::fs::write(&path, broken).unwrap();
+        assert!(
+            load_at(&path).1.is_some(),
+            "no warning for unreadable bytes"
+        );
+        assert!(update_at(&path, |s| s.split_ratio = Some(40)).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), broken);
+    }
+
+    /// A missing file is an empty state, and an update creates it - and
+    /// leaves no temporary file of its own beside it.
+    #[test]
+    fn an_update_creates_the_file_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rcmd/state.toml");
+        assert_eq!(load_at(&path).1, None);
+        update_at(&path, |s| s.theme = Some("dark".into())).unwrap();
+        update_at(&path, |s| s.split_ratio = Some(40)).unwrap();
+        let (state, warning) = load_at(&path);
+        assert_eq!(warning, None);
+        assert_eq!(state.theme.as_deref(), Some("dark"));
+        assert_eq!(state.split_ratio, Some(40));
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["state.toml"]);
+    }
 
     #[test]
     fn empty_state_changes_nothing() {
