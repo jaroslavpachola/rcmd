@@ -45,22 +45,25 @@ for f in * .*; do
   [ "$f" = "." ] && continue
   [ "$f" = ".." ] && continue
   [ -e "$f" ] || [ -L "$f" ] || continue
-  if s=$(stat -c '%s|%Y|%f|%F' -- "$f" 2>/dev/null); then
-    size=${s%%|*}; r=${s#*|}; mt=${r%%|*}; r=${r#*|}; hex=${r%%|*}; kind=${r#*|}
-    case "$kind" in
-      "symbolic link") t=l ;;
-      directory) t=d ;;
-      fifo) t=p ;;
-      socket) t=s ;;
-      "character special file") t=c ;;
-      "block special file") t=b ;;
+  if s=$(stat -c '%s|%Y|%f' -- "$f" 2>/dev/null); then
+    size=${s%%|*}; r=${s#*|}; mt=${r%%|*}; hex=${r#*|}
+    # the type from the mode's bits: %F names it in the user's language
+    case $(( 0x$hex & 0xF000 )) in
+      16384) t=d ;;
+      40960) t=l ;;
+      4096) t=p ;;
+      49152) t=s ;;
+      8192) t=c ;;
+      24576) t=b ;;
       *) t=f ;;
     esac
     mode=$(printf '%o' $((0x$hex & 07777)))
   else
     size=$(wc -c < "$f" 2>/dev/null || echo 0)
     mt=0
-    if [ -L "$f" ]; then t=l; elif [ -d "$f" ]; then t=d; else t=f; fi
+    if [ -L "$f" ]; then t=l; elif [ -d "$f" ]; then t=d; elif [ -p "$f" ]; then t=p
+    elif [ -S "$f" ]; then t=s; elif [ -c "$f" ]; then t=c; elif [ -b "$f" ]; then t=b
+    else t=f; fi
     mode=644
   fi
   link=
@@ -602,10 +605,7 @@ pub fn spawn_shell(url: ShellUrl) -> ConnectHandle {
     std::thread::spawn(move || {
         let open = || Arc::new(ShellFs::new(Box::new(url.transport()), url.prefix()));
         let mut listed = first_listing(open(), &url.path);
-        if url.scheme == "sudo"
-            && let Err(message) = &listed
-            && message.contains("password is required")
-        {
+        if url.scheme == "sudo" && listed.is_err() && sudo_wants_login(SUDO, &url.target) {
             listed = match sudo_login(SUDO, &event_tx, &reply_rx) {
                 Ok(()) => first_listing(open(), &url.path),
                 Err(message) => Err(message),
@@ -632,6 +632,24 @@ pub fn spawn_shell(url: ShellUrl) -> ConnectHandle {
 
 /// The program `sudo://` runs.
 const SUDO: &str = "sudo";
+
+/// Whether `sudo -n` for `target` (root when empty) would stop to ask
+/// for a password - by its exit status: what it says is translated.
+/// One that may not run at all is asked too, as sudo on a terminal
+/// asks, and says why after.
+fn sudo_wants_login(program: &str, target: &str) -> bool {
+    let mut sudo = Command::new(program);
+    sudo.arg("-n");
+    if !target.is_empty() {
+        sudo.args(["-u", target]);
+    }
+    sudo.arg("true")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| !status.success())
+}
 
 /// Ask for the password sudo wants, in the connect dialog, and hand it
 /// to `sudo -S -v` - three tries, as sudo gives on a terminal. What sudo
@@ -947,6 +965,86 @@ mod tests {
             sudo_login(program, &event_tx, &reply_rx),
             Err("cancelled".to_string())
         );
+    }
+
+    /// Whether sudo wants a password is told by `sudo -n`'s exit status:
+    /// its words are translated, and under another language "password is
+    /// required" never matched, so the panel failed instead of asking.
+    #[test]
+    fn sudo_wanting_a_password_is_told_by_its_status_not_its_words() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_str().unwrap().to_string()
+        };
+        let czech = script(
+            "sudo-cs",
+            "echo 'sudo: je vy\u{17e}adov\u{e1}no heslo' >&2; exit 1",
+        );
+        assert!(sudo_wants_login(&czech, ""));
+        let cached = script("sudo-ok", "exit 0");
+        assert!(!sudo_wants_login(&cached, "root"));
+    }
+
+    /// The listing script classified entries by `stat -c %F`, the type's
+    /// name, which coreutils translates: under a Czech locale with its
+    /// language pack every directory was "adresář", so a plain file.
+    #[test]
+    fn the_listing_reads_types_from_the_mode_bits_not_their_names() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let stat = bin.path().join("stat");
+        std::fs::write(
+            &stat,
+            format!(
+                "#!/bin/sh\n{} \"$@\" | sed 's/directory/adresář/; s/symbolic link/symbolický odkaz/'\n",
+                which("stat")
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stat, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let play = tempfile::tempdir().unwrap();
+        std::fs::create_dir(play.path().join("docs")).unwrap();
+        std::fs::write(play.path().join("notes.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink("notes.txt", play.path().join("point")).unwrap();
+        let path = format!(
+            "PATH={}:{}",
+            bin.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let fs = ShellFs::new(
+            Box::new(CommandTransport::new(
+                vec!["env".into(), path],
+                Wrap::ShellArgs,
+            )),
+            "test://".into(),
+        );
+        let mut entries = fs.read_dir(play.path()).unwrap();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let kinds: Vec<_> = entries
+            .iter()
+            .map(|e| (e.name.to_str().unwrap(), e.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("docs", EntryKind::Dir),
+                ("notes.txt", EntryKind::File),
+                ("point", EntryKind::SymlinkFile)
+            ]
+        );
+    }
+
+    /// Where a program is on this machine, for a wrapper to call it by.
+    fn which(program: &str) -> String {
+        let out = Command::new("sh")
+            .args(["-c", &format!("command -v {program}")])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 
     /// Build the record stream the listing script prints, so the parser

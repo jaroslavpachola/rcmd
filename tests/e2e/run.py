@@ -5944,7 +5944,8 @@ def test_sudo():
     """PLAN6 T3: sudo:// when sudo wants a password - asked in a dialog,
     handed to sudo -S -v once, a wrong one asked again. The sudo here is
     a script on PATH that wants "hunter2" and then runs what it is
-    given."""
+    given - and says so in Czech, as sudo does under a Czech locale:
+    whether to ask is told by its exit status, not its words."""
     root, play, home = sandbox()
     target = os.path.join(root, "guarded")
     os.makedirs(target)
@@ -5960,7 +5961,7 @@ if [ "$1" = "-S" ]; then
     echo "Sorry, try again." >&2; exit 1
 fi
 shift
-[ -e {stamp} ] || {{ echo "sudo: a password is required" >&2; exit 1; }}
+[ -e {stamp} ] || {{ echo "sudo: je vyžadováno heslo" >&2; exit 1; }}
 [ "$1" = "-v" ] && exit 0
 [ "$1" = "-u" ] && shift 2
 exec "$@"

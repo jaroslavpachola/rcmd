@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.70.7 - 2026-12-01
+
+- **Shell panels no longer depend on English.** A docker, k8s, adb,
+  sudo or SSH shell panel told a directory from a file by the name
+  `stat` gives its type - which coreutils translates, so under a Czech
+  locale with its language pack every directory was "adresář" and
+  listed as a file. The type now comes from the mode's bits. And
+  sudo:// asked for a password only when `sudo -n` said "password is
+  required" in English; under another language the panel failed
+  instead of asking. It now asks when `sudo -n` fails, whatever it
+  says.
+
 ## 4.70.6 - 2026-12-01
 
 - **FIFOs, sockets and devices list as what they are.** They were one
