@@ -16,10 +16,12 @@ lint:
 fmt:
     cargo fmt --all
 
-e2e:
+# just e2e sftp git: only the tests with those words in the name;
+# -j N runs N at once (the CPU count by default), -j 1 one after another
+e2e *ARGS:
     cargo build -p rcmd-tui
-    python3 tests/e2e/run.py
-    RCMD_E2E_SUBSHELL=1 python3 tests/e2e/run.py
+    python3 tests/e2e/run.py {{ARGS}}
+    RCMD_E2E_SUBSHELL=1 python3 tests/e2e/run.py {{ARGS}}
 
 check: test lint e2e
 

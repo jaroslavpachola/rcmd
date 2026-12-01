@@ -1571,6 +1571,7 @@ decision with a reason next to it.
 cargo test --workspace                              # unit tests (rcmd-core is TUI-free)
 cargo clippy --workspace --all-targets -- -D warnings
 python3 tests/e2e/run.py                            # drives the real binary in a pty
+python3 tests/e2e/run.py -j 1 sftp                  # one at a time, only the sftp tests
 just check                                          # all of the above
 just gui                                            # the window build
 ```

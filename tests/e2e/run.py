@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
 """End-to-end tests: drive the real rcmd binary in a pseudo-terminal.
 
-Usage:  python3 tests/e2e/run.py [path-to-rcmd-binary]
-        (defaults to target/debug/rcmd relative to the repo root)
+Usage:  python3 tests/e2e/run.py [-j N] [path-to-rcmd-binary] [NAME...]
+        (the binary defaults to target/debug/rcmd under the repo root;
+        an argument with a / in it, or naming a file, is the binary)
+
+NAME...: only the tests with one of those words in their name
+(test_sftp, or just sftp); all of them without any.
+
+-j N: N tests at once, each in a process of its own (the CPU count by
+default; they mostly wait on a screen). -j 1 runs them one after
+another in this process, as the suite always did.
 
 Each test runs in a fresh tempdir with an isolated $HOME, so the user's
 real config is never touched. Exits non-zero if any check fails.
@@ -28,7 +36,29 @@ import time
 import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "target/debug/rcmd")
+
+
+def parse_args(argv):
+    """(binary, jobs, name words, --one test) from the command line."""
+    binary, jobs, words, one = None, os.cpu_count() or 1, [], None
+    it = iter(argv)
+    for arg in it:
+        if arg in ("-j", "--jobs"):
+            jobs = int(next(it))
+        elif arg.startswith("-j"):
+            jobs = int(arg[2:])
+        elif arg == "--one":              # the child half of -j
+            one = next(it)
+        elif binary is None and (os.sep in arg or os.path.isfile(arg)):
+            binary = arg
+        else:
+            words.append(arg)
+    # absolute: the child rcmd starts in the test's own directory
+    binary = os.path.abspath(binary or os.path.join(REPO, "target/debug/rcmd"))
+    return binary, max(jobs, 1), words, one
+
+
+BIN, JOBS, WORDS, ONE = parse_args(sys.argv[1:])
 
 COLS, ROWS = 120, 30
 FAILURES = []
@@ -45,6 +75,8 @@ STEP = float(os.environ.get("RCMD_E2E_STEP", "0.5"))
 # repaints once every two seconds, not twenty times a second) is silent
 # long before it.
 SETTLE = float(os.environ.get("RCMD_E2E_SETTLE", "0.12"))
+# The longest a new Session waits for its first frame (see __init__).
+STARTUP = 10
 
 # RCMD_E2E_SUBSHELL=1 runs the whole suite with the persistent subshell
 # on (commands run inside it, no "Press Enter" pause); default is off.
@@ -60,13 +92,18 @@ if SUBSHELL and "RCMD_E2E_SETTLE" not in os.environ:
 # a real terminal answers these, so the harness must too.
 QUERY = re.compile(rb"\x1b\[0?c|\x1b\[([56])n|(\x1b\[\?u)")
 
-signal.alarm(1200)  # hard cap for the whole suite (the scale test is slow)
+# A run of the whole suite in one process that has not finished in this
+# long is stuck (the scale test is slow); under -j each test has
+# TEST_TIMEOUT instead.
+SUITE_TIMEOUT = 1200
+TEST_TIMEOUT = 300
 
 
 class Session:
     def __init__(self, cwd, home, args=(), shell="/bin/sh", subshell=None, argv0=None,
                  exec_argv=None, env=None, kitty=False):
         self.buf = b""
+        self.eof = False      # the pty's other end has closed
         # answer the kitty keyboard query as kitty does, or not at all
         self.kitty = kitty
         want = SUBSHELL if subshell is None else subshell
@@ -93,6 +130,14 @@ class Session:
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         os.kill(self.pid, signal.SIGWINCH)
         self.drain(STEP * 2)
+        # The terminal setup arrives before the first frame, and a debug
+        # build on a loaded machine (the suite at -j N) can go quiet
+        # between them for longer than the settle: the test would then
+        # look at a blank screen. Wait for something drawn, or for the
+        # program to end.
+        deadline = time.time() + STARTUP
+        while not self.eof and not self.screen().strip() and time.time() < deadline:
+            self.drain(STEP)
 
     def become(self, cwd, home, shell, env, exec_argv, argv0, args):
         """In the forked child: the sandbox's environment, then rcmd."""
@@ -145,6 +190,7 @@ class Session:
                 try:
                     chunk = os.read(self.fd, 65536)
                 except OSError:
+                    self.eof = True
                     return
                 self.buf += chunk
                 quiet_since = time.time()
@@ -2880,7 +2926,7 @@ def test_viewsearch():
 
     # a plain search ignores case, and the hit is 100 lines down
     s.send(b"LINE\r", wait=STEP * 2)
-    check("viewsearch: found ignoring case", "second LINE here" in s.screen())
+    check("viewsearch: found ignoring case", wait_for(s, "second LINE here"), s.screen())
 
     # whole words: "lin" is inside "lining" but is not a word
     dialog()
@@ -5539,7 +5585,7 @@ def test_sftp():
             F4,           # edit a scratch copy internally
             wait=STEP * 2,
         )
-        check("sftp: remote edit opens", "from the server" in s.screen())
+        check("sftp: remote edit opens", wait_for(s, "from the server"), s.screen())
         s.send(b"X")                        # prepend a byte
         s.send(F2, wait=STEP)               # save the scratch copy
         s.send(F10, wait=STEP * 3)          # close -> upload back
@@ -6595,10 +6641,16 @@ def test_findhits():
     step, other, end = ((b"\x1b,", "result 1 of 2", "first") if d_first
                         else (b"\x1b.", "result 2 of 2", "last"))
     s.send(F3, wait=STEP * 2)
-    scr = s.screen()
-    shown = [l.strip() for l in scr.split("\n")]
-    check("findhits: View went to the hit's line",
-          "needle far" in shown and "filler 0" not in shown, scr)
+
+    def at_hit():
+        shown = [l.strip() for l in s.screen().split("\n")]
+        return "needle far" in shown and "filler 0" not in shown
+    # the first F3 of a debug build on a loaded machine (the suite at
+    # -j N) can take longer than the wait above
+    deadline = time.time() + 10
+    while not at_hit() and time.time() < deadline:
+        s.drain(0.3)
+    check("findhits: View went to the hit's line", at_hit(), s.screen())
     s.send(step, wait=STEP * 2)
     scr = s.screen()
     check("findhits: M-. / M-, went on to the other file's hit",
@@ -7939,11 +7991,7 @@ def test_subshell():
         shutil.rmtree(root, ignore_errors=True)
 
 
-def main():
-    if not os.path.isfile(BIN):
-        print(f"FAIL binary not found: {BIN} (run `cargo build` first)")
-        sys.exit(2)
-    for test in (
+TESTS = [
         test_smoke,
         test_fileops,
         test_cmdline,
@@ -8079,11 +8127,77 @@ def main():
         test_sudo,
         test_sftp_auth,
         test_scale,
-    ):
-        started = time.time()
+]
+
+
+def run_one(test):
+    """One test in this process. A test that raises is a failure of
+    its own, and the suite goes on to the next."""
+    started = time.time()
+    try:
         test()
-        TIMINGS.append((time.time() - started, test.__name__))
+    except Exception:  # noqa: BLE001 - report and continue
+        import traceback
+        traceback.print_exc(file=sys.stdout)
+        check(f"{test.__name__}: ran to the end", False, "raised")
+    TIMINGS.append((time.time() - started, test.__name__))
+
+
+def run_child(test):
+    """A test in a process of its own, for -j: (seconds, its output,
+    its failed checks). Nothing a test leaves behind - $PATH it set,
+    a server it started, a signal handler - reaches the next one, and
+    a hang costs only its own slot."""
+    started = time.time()
+    cmd = [sys.executable, os.path.abspath(__file__), "--one", test.__name__, BIN]
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL, timeout=TEST_TIMEOUT)
+        out, code = proc.stdout.decode("utf-8", "replace"), proc.returncode
+    except subprocess.TimeoutExpired as err:
+        out = (err.stdout or b"").decode("utf-8", "replace")
+        out += f"\nFAIL {test.__name__}: no end after {TEST_TIMEOUT}s"
+        code = None
+    failed = [line[5:].split("  (")[0] for line in out.splitlines()
+              if line.startswith("FAIL ")]
+    if code and not failed:
+        failed.append(f"{test.__name__}: exited {code}")
+        out += f"\nFAIL {test.__name__}: exited {code}"
+    return time.time() - started, out.rstrip(), failed
+
+
+def main():
+    if not os.path.isfile(BIN):
+        print(f"FAIL binary not found: {BIN} (run `cargo build` first)")
+        sys.exit(2)
+    if ONE:
+        by_name = {t.__name__: t for t in TESTS}
+        signal.alarm(TEST_TIMEOUT)
+        run_one(by_name[ONE])
+        sys.exit(1 if FAILURES else 0)
+    tests = [t for t in TESTS if not WORDS or any(w in t.__name__ for w in WORDS)]
+    if not tests:
+        print(f"no test matches {' '.join(WORDS)}", file=sys.stderr)
+        sys.exit(2)
+    started = time.time()
+    jobs = min(JOBS, len(tests))
+    if jobs == 1:
+        signal.alarm(SUITE_TIMEOUT)
+        for test in tests:
+            run_one(test)
+    else:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            running = {pool.submit(run_child, t): t for t in tests}
+            # each test's lines together, in the order the tests end
+            for done in as_completed(running):
+                seconds, out, failed = done.result()
+                TIMINGS.append((seconds, running[done].__name__))
+                if out:
+                    print(out, flush=True)
+                FAILURES.extend(failed)
     report_timings()
+    print(f"wall clock {time.time() - started:.0f}s at -j {jobs}")
     if FAILURES:
         print(f"\n{len(FAILURES)} failure(s): {', '.join(FAILURES)}")
         sys.exit(1)
