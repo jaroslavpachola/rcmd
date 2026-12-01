@@ -1,0 +1,275 @@
+# rcmd 10 - code health
+
+**Status:** drafted 2026-12-01, from a read-through of the whole
+workspace for the code guide ("rcmd code guide: Rust through a real
+file manager", a Claude doc). Only the e2e runner change in C2 is built.
+**Baseline:** 4.70.0 (4d831f2).
+
+No features. The defects the read-through found, then the checks that
+stop the next drift, then the shape of the code: big files split, the
+two front ends sharing their frame step, types that say what they mean,
+threads that do not pile up, and the dependencies brought current. The
+rounds mirror rmut's R108-R115.
+
+The same markers as before: **[run]** (seen happen), **[read]** (read
+in the code), **[audit]** (a count or a tool's report).
+
+## Standing constraints (unchanged)
+
+- Keyboard-first; MC hands stay unbroken.
+- `rcmd-core` stays TUI-free; threads + mpsc, no async.
+- Every phase ends pty-verified, subshell on *and* off.
+- A phase that touches `fsops.rs` ships with a test that fails before
+  the change.
+- C3 is moves only: `git diff --stat` shows moves and `use` lines,
+  and nothing a user can see changes.
+
+## Phases
+
+### C1 - the defects
+
+Each with a test that fails first. Bug fixes, so each ships as a patch
+release when it is ready; the round need not ship at once.
+
+- **C1.1 state.toml wiped by a bad parse** (B1) [read]. `state::load`
+  returns the defaults plus a warning when the file does not parse;
+  `state::update` (state.rs:398) ignores the warning and saves the
+  defaults with its one change - history, hotlist, connections, edit
+  positions and visits gone, by any `update` (an editor position, a
+  connection, the find memory). `update` refuses to write when `load`
+  warned (the warning still shows). `save` writes a temp file and
+  renames it, so a crash or a second instance cannot leave half a
+  file; the same for rcmd-egui's settings.rs:110. Test: a state file
+  with a syntax error survives an `update` byte for byte.
+- **C1.2 a crafted .rpm aborts rcmd** (B2) [run]. rpm.rs:202 takes
+  `count` from an index entry into `Vec::with_capacity`; count =
+  0xFFFFFFFF asks for 103 GB, and the abort skips the panic hook, so
+  the terminal stays raw. Cap the capacity by what is left of the
+  store (each string is at least its NUL). Test with the crafted
+  header.
+- **C1.3 ar's long-name table** (B3) [read]. ar.rs:67 allocates the
+  `//` member at its header's size, up to 10 GB. Cap it (16 MB is far
+  past any real archive) or read through `take()`. archive.rs:297's
+  `with_capacity(member.size())` from a zip's central directory gets
+  the same cap.
+- **C1.4 an ISO that loops** (B4) [read]. iso.rs:139 recurses with
+  only `MAX_DEPTH = 32`; a directory record pointing back at an
+  ancestor's extent is walked fan-out^32 times. A `HashSet<u32>` of
+  extents visited. Test with a two-directory image whose child points
+  at the root.
+- **C1.5 the editor's lossy open and save** (B6, B7) [read]. F4 on a
+  file that is not UTF-8 (rcmd-edit lib.rs:248) decodes it lossily and
+  says nothing; saving writes U+FFFD for every byte it could not
+  decode. Opening says so and opens read-only, or asks for a codepage
+  to read it in. With a codepage
+  set, `encode` turns a character the codepage lacks into `&#NNNN;`;
+  check `had_errors` and refuse the save with a message naming the
+  character. Tests: a Latin-1 file is refused a plain save; € in a
+  koi8-r buffer is refused.
+- **C1.6 regex find on a slice** (B8) [run]. rcmd-edit lib.rs:1282
+  and 1300 search `&text[from..]` and `&text[..upto]`, so `^`, `$`
+  and `\b` match at the cut. `find_at(&text, from)`, and the backward
+  wrap through `find_iter` up to `upto`. Replace All (app/editor.rs:875)
+  steps one char past an empty match. Tests: find-next on `^foo` from
+  mid-line; Replace All of `^` with `# ` prefixes each line once.
+- **C1.7 special files as plain files** (B9) [read]. entry.rs:139
+  classifies FIFOs, sockets and devices as `File`, and `perm_string`
+  drops the type bits: `/dev/null` lists as `-rw-rw-rw-`. Kinds
+  `Fifo`, `Socket`, `CharDev`, `BlockDev`, the type letter in the
+  permissions, and mc's marks (`|`, `=`, `-`, `+`). F3 and F4 refuse
+  them as they refuse a directory.
+- **C1.8 one panel unwatches the other** (B10) [read].
+  `update_watches` (app/mod.rs:4450) unwatches the directory a panel
+  leaves; notify keeps one inotify watch per path, so with both panels
+  there the other stops reloading. Unwatch only when the other panel
+  is not on that path. Test: both panels on one directory, the left
+  one leaves, a file created there shows in the right.
+- **C1.9 sudo:// and the locale** (B5) [read]. fish.rs:603 knows a
+  password is wanted from the English "password is required". Run the
+  probe with `LC_ALL=C`, or decide by `sudo -n true`'s exit status.
+- **C1.10 disk sizes and si_units** (B11) [read]. disks/mod.rs:373
+  always divides by 1024. One human-size function (C2.6) taking the
+  base.
+- **C1.11 NSS buffers** (B12) [read]. users.rs:32-66 and
+  app/mod.rs:6869-6890 use a fixed 4096-byte buffer; a big LDAP group
+  returns ERANGE and shows as a number. Grow on ERANGE, starting at
+  `sysconf(_SC_GETGR_R_SIZE_MAX)`.
+- **C1.12 saving loses the owner and hard links** (B13) [read].
+  rcmd-edit's save (lib.rs:303) renames a temp file into place,
+  copying the mode only. Root editing a user's file makes it root's,
+  and a hard-linked file is split. `fchown` the temp file to the
+  original owner when running as root, and write in place when
+  `nlink > 1`.
+- **C1.13 the remote socket directory** [read]. remote.rs:69-79 makes
+  `/tmp/rcmd-<uid>` without checking an existing one's owner, and
+  `set_permissions` follows a planted symlink. `symlink_metadata`, and
+  refuse one that is not a directory owned by us.
+
+### C2 - lints and hygiene
+
+- **C2.1 e2e in parallel** - DONE. `run.py -j N` (and `just e2e -j
+  N`) runs the tests N at once, each in a process of its own, the CPU
+  count by default, with a 300 s limit per test; `-j 1` runs them in
+  one process as before, and `run.py sftp git` only the tests with
+  those words in their names. 135 tests on 8 cores: 432 s one after
+  another, 62 s at -j 8 (91 s with the subshell on) [run]. A `Session`
+  now waits for its first frame, which a loaded machine could delay
+  past the settle, and viewsearch's case check waits for its hit.
+- **C2.2 the manifest.** `[workspace.lints]` holding the policy, with
+  `[lints] workspace = true` in each crate; `resolver = "3"`;
+  `rust-version` set to the oldest toolchain that builds it; drop
+  `homepage` (clippy's `redundant_homepage`, four manifests) [audit].
+  Lints to start with: `unsafe_op_in_unsafe_fn`,
+  `undocumented_unsafe_blocks` (after C2.3),
+  `redundant_closure_for_method_calls`,
+  `semicolon_if_nothing_returned`, `unnested_or_patterns` (all
+  machine-fixable); `match_bool` allowed by name, as the house style.
+- **C2.3 unsafe.** A `// SAFETY:` on each of the 74 blocks (3 have
+  one) [audit], each block narrowed to the FFI call (ui.rs:2192 wraps a
+  loop, app/mod.rs:6869 both branches of an `if`). `libc::pipe2` in
+  subshell.rs:640 becomes `std::io::pipe()`. `fchown`'s result checked
+  (fsops.rs:2406); `sigaction` for `signal` in exec.rs.
+- **C2.4 the panic hooks.** exec.rs:102 calls `ratatui::init()` after
+  every command outside the subshell, and each call chains another
+  panic hook [read]. One `released(terminal, f)` helper restores and
+  re-enters without installing a hook.
+- **C2.5 doc comments on the wrong item** [read]: the debounce note on
+  `watch_can_fire` (app/mod.rs:4475, it describes `tick_watch`); the
+  archive-URL note on `NOTIFY_AFTER` (app/mod.rs:6762); the NSS note on
+  `format_size` (ui.rs:2238); the tab-expansion note on `FileLines`
+  (ui.rs:3874); the menu-bar note on `label_len` (ui.rs:4022); the
+  overlay note on `save_session` (state.rs:404); the half sentence in
+  `locate`'s doc (help.rs:821).
+- **C2.6 one of each.** `statvfs` (fsops.rs:354, mounts.rs:69,
+  disks/mod.rs:154, app/mod.rs:6570) as one `rcmd_core::statvfs`; the
+  user and group lookups (users.rs, app/mod.rs:6869, ui.rs:2192) in
+  `rcmd_core::users`; shell quoting (fish.rs:692 and 839, extfs.rs:51,
+  app/mod.rs:6896) in one function in rcmd-core; human sizes (ui.rs:2164
+  and 2240, disks/mod.rs:373) in one function taking the base [read].
+- **C2.7 named constants**: the 50/500 ms poll (app/mod.rs:4358,
+  gui.rs:602, shared after C4), the watch debounce 250 ms / 2 s, the
+  double-click 500 ms, the git re-check 3 s, the job hold poll 50 ms,
+  the subshell deadlines, the remote reply 10 s, the NSS buffer, the
+  editor's 8192-byte binary sniff [read].
+- **C2.8 the env in tests.** complete.rs:328 `set_var`s while other
+  tests read the environment; the completion takes the variables it
+  looks at as an argument. rcmd-egui's menu tests (menu.rs:279) build
+  an `App` from the real `$HOME`'s config and state; they get a temp
+  directory (C4.4).
+
+### C3 - split the big files
+
+Moves only, one commit each.
+
+- **C3.1 app/mod.rs** (7,296 lines) [audit]: `watch.rs` (the watcher,
+  debounce, `update_watches`), `git.rs` (scans, refresh, the gutter),
+  `du.rs` (sizes, the du view), `clipboard.rs`, `owner.rs` (chown
+  parsing, which moves to `rcmd_core::users` in C2.6). mod.rs keeps
+  the `App` type, `new`, `run` and `tick`.
+- **C3.2 ui.rs** (6,531) into `ui/{panel,viewer,editor,dialogs,
+  menus,theme}.rs`, the theme statics with the theme.
+- **C3.3 fsops.rs** (5,963) into `fsops/{copy,move,delete,checksum,
+  lowlevel}.rs`, lowlevel holding FICLONE, copy_file_range, sparse
+  holes and xattrs.
+- **C3.4 app/dialog.rs**: `on_dialog_key` (about 1,400 lines) becomes
+  one handler per `Dialog` variant, dispatched by a `match`. The
+  handlers keep the take-and-put-back for now; C5.3 changes it.
+
+### C4 - one frame step for both fronts
+
+The terminal's `App::run` (app/mod.rs:4338) and the window's `Gui::ui`
+(gui.rs:560) write the same step twice [read].
+
+- **C4.1** `App::frame_due()` and `App::poll_interval(busy)`: tick,
+  draw when dirty, busy or the idle frame is due, take the repaint
+  flag. Both fronts call them.
+- **C4.2** `App::route_exec(exec) -> ExecRoute`: subshell unless
+  `Exec::Quiet`, `finish_remote_edit` after, holding quit while jobs
+  run. The fronts keep only how they hand the terminal over.
+- **C4.3** `rcmd_tui::startup::apply_looks(&cfg)`: the six calls
+  both `main.rs` make (theme, colour spec, tab size, formats, user
+  syntax dir, syntax theme), returning the warnings. `set_tab_size`
+  once, not twice. egui says why it skips `-l` or takes it.
+- **C4.4** `App::new_in(dirs)` taking its config and state paths, so
+  tests build an `App` in a temp directory; `App::new` reads
+  `state.toml` once instead of five times (app/mod.rs:3860-3965).
+- **C4.5** Unit tests for what moved: the frame decision, the exec
+  routing, and a first handful of `run_action` paths through
+  `new_in`.
+
+### C5 - types that say what they mean
+
+- **C5.1** `enum Overlay` for `dialog`, `menu`, `help`,
+  `quick_search`, `field_popup`, `find`, `connect` and `compare`
+  (app/mod.rs:3651), where the code keeps them exclusive by hand; and
+  `enum Side { Left, Right }` for `active: usize`, `info:
+  Option<usize>` and `hidden: Option<usize>`. `info` and `quick_view`
+  in one enum, as its doc says they are. `compare_then_sync` moves into
+  `CompareState`.
+- **C5.2** Structs for tuples: `du_mode`'s `(SortKey, bool, bool,
+  bool)`, the git channel's `(usize, PathBuf, Option<GitStatus>)`,
+  `told`, `last_report`. `disks::sizes_of`'s `Option<Option<Sizes>>`
+  as `enum Sizes { Known(..), Unknown, Stalled }`.
+- **C5.3** Dialog handlers return `enum Next { Keep(Dialog), Close,
+  Open(Dialog) }`, stored once by `on_dialog_key`: the 167 hand-written
+  `self.dialog = Some(..)` go, and forgetting one stops compiling.
+- **C5.4** Typed replies per question: the overwrite question and the
+  error question stop sharing `Reply` (fsops.rs:73), and `ask_error`'s
+  `_ => Err(Aborted)` goes.
+- **C5.5** `writer()` checked once: `spawn_transfer` and
+  `spawn_delete_fs` pass the `&dyn FsWrite` down, and the four
+  `expect("checked in ...")` go (fsops.rs:1025, 1062, 1188, 1285).
+- **C5.6** Bools at the worst call sites: `TransferOpts`' seven, and
+  the seven functions under `#[allow(clippy::too_many_arguments)]`
+  take a struct or small enums.
+- **C5.7** One list of background sources: `App::tick` drains 17 and
+  then names 14 again in its `busy` OR; a new job is added in one
+  place.
+
+### C6 - threads that stop, and the hot paths
+
+- **C6.1 git scans** (app/mod.rs:5525): one worker per side, where the
+  newest request replaces a waiting one, instead of a thread per
+  directory entered and two more after every job.
+- **C6.2 marks on reload** (panel.rs:417, 663, 722): a `HashSet` of
+  names instead of `marked.retain(|n| entries.iter().any(..))`,
+  quadratic in marked × entries.
+- **C6.3 du sizes**: the entry by an index, not a scan, and one sort
+  when the sizes settle instead of one per size.
+- **C6.4 waiting without sleeping**: the held and paused job (50 ms
+  naps, fsops.rs:1344 and 1584), the kill wait on the UI thread
+  (app/panel.rs:3477), sftp's 100 ms for the proxy's words
+  (sftp.rs:482, a race) - a `Condvar`, or `recv_timeout` on a control
+  channel.
+- **C6.5 the tests that sleep**: `cancelled_pending_load_never_applies`
+  and the held/paused job tests get a gate instead of timed sleeps.
+- **C6.6 find folds Unicode**: find.rs:220 folds ASCII only, so
+  "žluťoučký" misses "ŽLUŤOUČKÝ"; `regex::bytes` with `(?i)` for a
+  case-insensitive search.
+
+### C7 - dependencies
+
+Each its own commit with its own e2e run [audit, 2026-12-01]:
+ratatui 0.29 → 0.30 (which unpins unicode-width, and then vt100),
+zip 2 → 9, toml 0.8 → 1, bzip2 0.4 → 0.6 (pure Rust: one C library
+fewer for the static musl build), notify 8 → 9, git2 0.20 → 0.21,
+eframe 0.36 → 0.38. jwalk's crates.io page points to `dua-core`, and
+xz2 looks unmaintained beside its `liblzma` fork: check both before
+choosing.
+
+## Not in this plan
+
+- **`anyhow` out of the libraries.** rcmd-core already returns
+  `io::Result`; the flattening to `String` at the connect boundary
+  (C5 territory) is worth more than an error enum per module.
+- **The 1,611 pedantic clippy sites.** C2.2 turns on the few that pay;
+  `must_use_candidate` (365) and the cast lints (about 400) are noise
+  in drawing code.
+- **Fewer `.clone()`s** (448). No single site is worth a change.
+
+## Sequencing
+
+C1 first and in any order: each item is a bug a user can hit. C2
+next, since the lints guard what follows. C3 before C4 and C5, which
+are easier in files a reader can hold. C6 and C7 any time after C2;
+C7's ratatui step goes before C3.2, or after it, not during.
