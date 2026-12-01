@@ -50,6 +50,10 @@ for f in * .*; do
     case "$kind" in
       "symbolic link") t=l ;;
       directory) t=d ;;
+      fifo) t=p ;;
+      socket) t=s ;;
+      "character special file") t=c ;;
+      "block special file") t=b ;;
       *) t=f ;;
     esac
     mode=$(printf '%o' $((0x$hex & 07777)))
@@ -859,6 +863,7 @@ fn parse_listing(bytes: &[u8]) -> Vec<Entry> {
             break;
         };
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let kind_letter = kind.first().copied();
         let kind = match kind.first() {
             Some(b'd') => EntryKind::Dir,
             Some(b'l') => EntryKind::SymlinkFile,
@@ -872,7 +877,10 @@ fn parse_listing(bytes: &[u8]) -> Vec<Entry> {
             mtime: (secs > 0).then(|| UNIX_EPOCH + Duration::from_secs(secs)),
             mode: u32::from_str_radix(text(mode).trim(), 8).unwrap_or(0o644),
             link_target: (!link.is_empty()).then(|| PathBuf::from(text(link))),
-            extra: Default::default(),
+            extra: crate::entry::EntryStat {
+                special: kind_letter.and_then(crate::entry::Special::from_letter),
+                ..Default::default()
+            },
         });
     }
     out
@@ -1048,13 +1056,19 @@ mod tests {
             ("docs", "d", "4096", "1700000000", "755", ""),
             ("readme.txt", "f", "1234", "1700000000", "644", ""),
             ("point", "l", "10", "0", "777", "readme.txt"),
+            ("null", "c", "0", "1700000000", "666", ""),
         ]);
         let entries = parse_listing(&bytes);
         let names: Vec<_> = entries
             .iter()
             .map(|e| e.name.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["docs", "readme.txt", "point"]);
+        assert_eq!(names, ["docs", "readme.txt", "point", "null"]);
+        assert_eq!(
+            entries[3].extra.special,
+            Some(crate::entry::Special::CharDevice)
+        );
+        assert_eq!(entries[1].extra.special, None);
         assert_eq!(entries[0].kind, EntryKind::Dir);
         assert_eq!(entries[0].mode, 0o755);
         assert_eq!(

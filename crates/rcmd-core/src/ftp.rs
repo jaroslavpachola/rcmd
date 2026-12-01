@@ -944,7 +944,10 @@ fn parse_list(text: &str) -> Vec<Entry> {
             mtime: None,
             mode: mode_from_permissions(permissions),
             link_target,
-            extra: Default::default(),
+            extra: crate::entry::EntryStat {
+                special: crate::entry::Special::from_letter(permissions.as_bytes()[0]),
+                ..Default::default()
+            },
         });
     }
     out
@@ -1167,6 +1170,7 @@ mod tests {
                     -rw-r--r-- 1 ftp ftp 1234 Aug 23 10:00 readme.txt\r\n\
                     -rw-r--r-- 1 ftp ftp   42 Aug 23 10:00 two words.txt\r\n\
                     lrwxrwxrwx 1 ftp ftp    7 Aug 23 10:00 point -> readme.txt\r\n\
+                    prw-r--r-- 1 ftp ftp    0 Aug 23 10:00 pipe\r\n\
                     drwxr-xr-x 2 ftp ftp 4096 Aug 23 10:00 .\r\n";
         let entries = parse_list(text);
         let names: Vec<_> = entries
@@ -1174,7 +1178,10 @@ mod tests {
             .map(|e| e.name.to_string_lossy().into_owned())
             .collect();
         // the "total" header and "." are not files
-        assert_eq!(names, ["docs", "readme.txt", "two words.txt", "point"]);
+        assert_eq!(
+            names,
+            ["docs", "readme.txt", "two words.txt", "point", "pipe"]
+        );
         assert_eq!(entries[0].kind, EntryKind::Dir);
         assert_eq!(entries[0].mode, 0o755);
         assert_eq!(entries[1].size, 1234);
@@ -1183,6 +1190,9 @@ mod tests {
         assert_eq!(entries[2].size, 42);
         assert_eq!(entries[3].kind, EntryKind::SymlinkFile);
         assert_eq!(entries[3].link_target, Some(PathBuf::from("readme.txt")));
+        // a FIFO is listed as what it is, not as one more file
+        assert_eq!(entries[4].extra.special, Some(crate::entry::Special::Fifo));
+        assert_eq!(entries[1].extra.special, None);
     }
 
     /// Start the suite's own FTP server on a free port; `None` when

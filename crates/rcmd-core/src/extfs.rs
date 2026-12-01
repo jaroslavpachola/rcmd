@@ -181,7 +181,10 @@ pub fn parse(text: &str) -> Vec<(PathBuf, Entry)> {
                 mtime: None,
                 mode,
                 link_target: link,
-                extra: Default::default(),
+                extra: crate::entry::EntryStat {
+                    special: crate::entry::Special::from_letter(perms.as_bytes()[0]),
+                    ..Default::default()
+                },
             },
         ));
     }

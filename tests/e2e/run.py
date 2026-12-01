@@ -3423,6 +3423,23 @@ def test_watchshared():
     shutil.rmtree(root)
 
 
+def test_specialfiles():
+    """A FIFO lists as what it is: mc's | before its name, and in the
+    info pane its kind and ls's p in its permissions - where it was
+    one more regular file, -rw-r--r--."""
+    root, play, home = sandbox()
+    os.mkfifo(os.path.join(play, "pipe"))
+    s = Session(play, home)
+    check("specialfiles: mc's mark", wait_for(s, "|pipe"), s.screen())
+    s.send(b"\x18")                    # Ctrl+X ...
+    s.send(b"i")                       # ... i -> info pane
+    s.send(END, wait=STEP * 2)         # cursor -> pipe
+    scr = s.screen()
+    check("specialfiles: the info pane names it", "FIFO" in scr and "prw" in scr, scr)
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_dirsize():
     root, play, home = sandbox()
     os.makedirs(os.path.join(play, "sub"))
@@ -8204,6 +8221,7 @@ TESTS = [
         test_compare,
         test_watch,
         test_watchshared,
+        test_specialfiles,
         test_dirsize,
         test_history,
         test_quickview,

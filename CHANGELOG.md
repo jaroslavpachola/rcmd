@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.70.6 - 2026-12-01
+
+- **FIFOs, sockets and devices list as what they are.** They were one
+  more regular file: `/dev/null` showed as `-rw-rw-rw-`, and a FIFO
+  with an x bit was marked executable. They now carry mc's marks before
+  the name (`|` a FIFO, `=` a socket, `-` a character device, `+` a
+  block device), `ls`'s type letter in the permissions (`p`, `s`, `c`,
+  `b`), and their kind in the info pane - on local disks, and over
+  sftp, ftp, a shell link and extfs, which send the type too.
+
 ## 4.70.5 - 2026-12-01
 
 - **Both panels on one directory both reload.** The two panels share

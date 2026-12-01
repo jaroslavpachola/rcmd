@@ -1809,6 +1809,14 @@ fn kind_style(entry: &Entry) -> (&'static str, Style) {
         ),
         EntryKind::SymlinkFile => ("@", Style::new().fg(th().panel_fg)),
         EntryKind::SymlinkBroken => ("!", Style::new().fg(th().broken_fg)),
+        // mc's marks for a FIFO, a socket and the two kinds of device
+        EntryKind::File if entry.extra.special.is_some() => (
+            entry
+                .extra
+                .special
+                .map_or(" ", rcmd_core::entry::Special::mark),
+            Style::new().fg(th().panel_fg),
+        ),
         EntryKind::File if entry.is_executable() => ("*", Style::new().fg(th().exec_fg)),
         EntryKind::File => (" ", Style::new().fg(th().panel_fg)),
     }
@@ -2010,7 +2018,11 @@ fn draw_info(
         Some(e) if !e.is_parent() => {
             let kind = match e.kind {
                 EntryKind::Dir => "directory".to_string(),
-                EntryKind::File => "regular file".to_string(),
+                EntryKind::File => e
+                    .extra
+                    .special
+                    .map_or("regular file", rcmd_core::entry::Special::describe)
+                    .to_string(),
                 EntryKind::SymlinkBroken => "broken symlink".to_string(),
                 EntryKind::SymlinkDir | EntryKind::SymlinkFile => format!(
                     "symlink -> {}",

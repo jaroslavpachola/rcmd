@@ -989,6 +989,7 @@ fn entry_from(
 /// What the SFTP protocol exposes: uid/gid/atime; no ctime/links/inode.
 fn rcmd_entry_stat(st: &FileStat) -> crate::entry::EntryStat {
     crate::entry::EntryStat {
+        special: st.perm.and_then(crate::entry::Special::from_mode),
         uid: st.uid,
         gid: st.gid,
         atime: st.atime.map(|s| UNIX_EPOCH + Duration::from_secs(s)),

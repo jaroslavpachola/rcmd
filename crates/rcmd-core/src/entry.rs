@@ -28,6 +28,73 @@ pub struct EntryStat {
     pub cpu: Option<u32>,
     /// What a volume in `disks://` is: its device, type and how full.
     pub volume: Option<std::sync::Arc<crate::disks::Volume>>,
+    /// A FIFO, a socket or a device, which lists as a file
+    /// ([`EntryKind::File`]) but is none.
+    pub special: Option<Special>,
+}
+
+/// A file that is neither a regular file, a directory nor a link: what
+/// `ls` gives a type letter of its own and mc a mark of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Special {
+    Fifo,
+    Socket,
+    CharDevice,
+    BlockDevice,
+}
+
+impl Special {
+    /// From `st_mode`'s type bits, as a server's listing sends them too.
+    pub fn from_mode(mode: u32) -> Option<Special> {
+        match mode & 0o170_000 {
+            0o010_000 => Some(Special::Fifo),
+            0o140_000 => Some(Special::Socket),
+            0o020_000 => Some(Special::CharDevice),
+            0o060_000 => Some(Special::BlockDevice),
+            _ => None,
+        }
+    }
+
+    /// From `ls -l`'s type letter, which an FTP or a shell listing has.
+    pub fn from_letter(letter: u8) -> Option<Special> {
+        match letter {
+            b'p' => Some(Special::Fifo),
+            b's' => Some(Special::Socket),
+            b'c' => Some(Special::CharDevice),
+            b'b' => Some(Special::BlockDevice),
+            _ => None,
+        }
+    }
+
+    /// `ls -l`'s type letter.
+    pub fn letter(self) -> char {
+        match self {
+            Special::Fifo => 'p',
+            Special::Socket => 's',
+            Special::CharDevice => 'c',
+            Special::BlockDevice => 'b',
+        }
+    }
+
+    /// mc's mark before the name.
+    pub fn mark(self) -> &'static str {
+        match self {
+            Special::Fifo => "|",
+            Special::Socket => "=",
+            Special::CharDevice => "-",
+            Special::BlockDevice => "+",
+        }
+    }
+
+    /// What the info pane calls it.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Special::Fifo => "FIFO (named pipe)",
+            Special::Socket => "socket",
+            Special::CharDevice => "character device",
+            Special::BlockDevice => "block device",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -64,7 +131,7 @@ impl Entry {
     }
 
     pub fn is_executable(&self) -> bool {
-        self.kind == EntryKind::File && self.mode & 0o111 != 0
+        self.kind == EntryKind::File && self.extra.special.is_none() && self.mode & 0o111 != 0
     }
 
     pub fn is_hidden(&self) -> bool {
@@ -76,7 +143,7 @@ impl Entry {
         let type_ch = match self.kind {
             EntryKind::Dir => 'd',
             EntryKind::SymlinkDir | EntryKind::SymlinkFile | EntryKind::SymlinkBroken => 'l',
-            EntryKind::File => '-',
+            EntryKind::File => self.extra.special.map_or('-', Special::letter),
         };
         let mut s = String::with_capacity(10);
         s.push(type_ch);
@@ -116,6 +183,7 @@ fn extra_of(meta: &fs::Metadata) -> EntryStat {
         SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, meta.ctime_nsec() as u32))
     });
     EntryStat {
+        special: Special::from_mode(meta.mode()),
         uid: Some(meta.uid()),
         gid: Some(meta.gid()),
         atime: meta.accessed().ok(),
@@ -185,4 +253,47 @@ pub fn stat(path: &Path) -> io::Result<Entry> {
         link_target,
         extra: extra_of(&meta),
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// A FIFO, a socket and a device are not regular files: `ls` gives
+    /// each its own type letter, mc its own mark. They all listed as
+    /// `-rw-...`, and a FIFO with an x bit was marked executable.
+    #[test]
+    fn special_files_say_what_they_are() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fifo = tmp.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+        std::fs::set_permissions(&fifo, fs::Permissions::from_mode(0o755)).unwrap();
+        let sock = tmp.path().join("sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+
+        let fifo = stat(&fifo).unwrap();
+        assert_eq!(fifo.extra.special, Some(Special::Fifo));
+        assert_eq!(fifo.perm_string(), "prwxr-xr-x");
+        assert!(!fifo.is_executable());
+        let sock = stat(&sock).unwrap();
+        assert_eq!(sock.extra.special, Some(Special::Socket));
+        assert!(sock.perm_string().starts_with('s'));
+        let null = stat(Path::new("/dev/null")).unwrap();
+        assert_eq!(null.extra.special, Some(Special::CharDevice));
+        assert!(null.perm_string().starts_with('c'));
+        // a plain file is none of them
+        let plain = tmp.path().join("plain");
+        std::fs::write(&plain, b"x").unwrap();
+        let plain = stat(&plain).unwrap();
+        assert_eq!(plain.extra.special, None);
+        assert!(plain.perm_string().starts_with('-'));
+        // and the mode bits a server sends say the same
+        assert_eq!(Special::from_mode(0o010644), Some(Special::Fifo));
+        assert_eq!(Special::from_mode(0o060660), Some(Special::BlockDevice));
+        assert_eq!(Special::from_mode(0o100644), None);
+        assert_eq!(Special::from_letter(b'c'), Some(Special::CharDevice));
+        assert_eq!(Special::from_letter(b'-'), None);
+    }
 }
