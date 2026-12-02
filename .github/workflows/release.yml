@@ -24,7 +24,7 @@ jobs:
             flags: "--features vendored"
           # macOS: OpenSSL vendored too, so the binary does not need a
           # brew install on the machine that runs it
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             flags: "--features vendored"
           - os: macos-latest
