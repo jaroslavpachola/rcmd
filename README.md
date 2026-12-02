@@ -268,7 +268,7 @@ window was left in is where the next terminal session starts.
 | Tab | Switch panel |
 | ↑ ↓ PgUp PgDn Home End | Move cursor |
 | Enter | Enter directory or archive (zip, tar, tar.{gz,xz,bz2}) |
-| Backspace | Parent directory / leave archive |
+| Backspace | Parent directory / leave archive (empty command line; `backspace_up_dir = false` turns it off) |
 | F1 | Help: pages on topics with links between them - Tab picks a link, Enter follows it, ← goes back, F2 is the contents, / searches every page. Over the viewer, the editor or a dialog it opens at the page about it |
 | F2 | User menu (`[[commands]]` from the config) |
 | F3 | View file (internal viewer) |
@@ -1344,6 +1344,8 @@ si_units = false           # sizes in powers of 1000 instead of 1024
 desktop_open = true        # Enter on a file no [[open]] rule claims, not executable: xdg-open
                            # (open on macOS) when there is a display
                            # (false = straight into the panel listing)
+backspace_up_dir = true    # Backspace on an empty command line goes to
+                           # the parent directory (false = it does nothing)
 edit_line_numbers = false  # the line-number gutter (Alt+N toggles it)
 edit_backups = false       # keep the previous contents as file~ on save
 edit_clipboard = true      # share the desktop clipboard (wl-copy/xclip/...)

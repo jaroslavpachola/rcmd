@@ -2625,7 +2625,7 @@ impl App {
                 self.cmdline.hist_pos = None;
                 return;
             }
-            KeyCode::Backspace if cmd_empty => {
+            KeyCode::Backspace if self.config.backspace_up_dir && cmd_empty => {
                 self.fallible(rcmd_core::panel::Panel::go_up);
                 return;
             }
