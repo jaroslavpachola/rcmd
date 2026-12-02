@@ -116,6 +116,11 @@ pub fn build(preset: &str, lynx: bool, custom: &BTreeMap<String, String>) -> (Ke
 
 fn bind(map: &mut Keymap, key: &str, action: &str) -> Result<(), String> {
     let key_parsed = parse_key(key).ok_or_else(|| format!("bad key '{key}'"))?;
+    if action.is_empty() {
+        // unbind
+        map.remove(&key_parsed);
+        return Ok(());
+    }
     let action_parsed = parse_action(action).ok_or_else(|| format!("bad action '{action}'"))?;
     map.insert(key_parsed, action_parsed);
     Ok(())
@@ -430,16 +435,17 @@ mod tests {
 
     #[test]
     fn viewer_and_editor_maps_take_overrides() {
-        let custom = BTreeMap::from([
+        let (map, warnings) = build_viewer(&BTreeMap::from([
             ("ctrl+w".to_string(), "wrap".to_string()),
             ("ctrl+bad".to_string(), "wrap".to_string()),
             ("ctrl+e".to_string(), "no-such-action".to_string()),
-        ]);
-        let (map, warnings) = build_viewer(&custom);
+            ("f10".to_string(), "".to_string()), // unbind
+        ]));
         assert_eq!(
             map.get(&(KeyCode::Char('w'), KeyModifiers::CONTROL)),
             Some(&ViewerAction::ToggleWrap)
         );
+        assert!(!map.contains_key(&(KeyCode::F(10), KeyModifiers::NONE)));
         // defaults survive alongside the override
         assert_eq!(
             map.get(&(KeyCode::F(2), KeyModifiers::NONE)),
@@ -447,14 +453,15 @@ mod tests {
         );
         assert_eq!(warnings.len(), 2, "{warnings:?}");
 
-        let (map, warnings) = build_editor(&BTreeMap::from([(
-            "ctrl+q".to_string(),
-            "quit".to_string(),
-        )]));
+        let (map, warnings) = build_editor(&BTreeMap::from([
+            ("ctrl+q".to_string(), "quit".to_string()),
+            ("f10".to_string(), "".to_string()), // unbind
+        ]));
         assert_eq!(
             map.get(&(KeyCode::Char('q'), KeyModifiers::CONTROL)),
             Some(&EditorAction::Quit)
         );
+        assert!(!map.contains_key(&(KeyCode::F(10), KeyModifiers::NONE)));
         assert_eq!(
             map.get(&(KeyCode::F(2), KeyModifiers::NONE)),
             Some(&EditorAction::Save)
@@ -468,6 +475,7 @@ mod tests {
             ("ctrl+y".to_string(), "swap-panels".to_string()),
             ("zz+bad".to_string(), "quit".to_string()),
             ("f5".to_string(), "no-such-action".to_string()),
+            ("f10".to_string(), "".to_string()), // unbind
         ]);
         let (map, warnings) = build("modern", true, &custom);
         assert!(matches!(
@@ -484,6 +492,7 @@ mod tests {
             map.get(&(KeyCode::F(5), KeyModifiers::NONE)),
             Some(Action::Copy)
         ));
+        assert!(!map.contains_key(&(KeyCode::F(10), KeyModifiers::NONE)));
         let (_, warnings) = build("dvorak", false, &BTreeMap::new());
         assert_eq!(warnings.len(), 1);
         // lynx off: Left stays unbound (panel Left is a no-op in mc)
@@ -764,14 +773,22 @@ fn build_context<A: Copy>(
         let key = parse_key(key).expect("default binding must parse");
         map.insert(key, parse(action).expect("default action must parse"));
     }
-    for (key, action) in custom {
-        match (parse_key(key), parse(action)) {
-            (Some(key), Some(action)) => {
+    for (spec, action) in custom {
+        let Some(key) = parse_key(spec) else {
+            warnings.push(format!("bad key '{spec}' in [keys.{context}]"));
+            continue;
+        };
+        if action.is_empty() {
+            // unbind
+            map.remove(&key);
+            continue;
+        }
+        match parse(action) {
+            Some(action) => {
                 map.insert(key, action);
             }
-            (None, _) => warnings.push(format!("bad key '{key}' in [keys.{context}]")),
-            (_, None) => warnings.push(format!("bad {context} action '{action}'")),
-        }
+            None => warnings.push(format!("bad {context} action '{action}'")),
+        };
     }
     (map, warnings)
 }
