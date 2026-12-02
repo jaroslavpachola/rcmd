@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C2.1. C1 is done but for
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12, 4.70.13), C2.1. C1 is done but for
 C1.7's handling of special files.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -130,6 +130,20 @@ release when it is ready; the round need not ship at once.
   `/tmp/rcmd-<uid>` without checking an existing one's owner, and
   `set_permissions` follows a planted symlink. `symlink_metadata`, and
   refuse one that is not a directory owned by us.
+- **C1.14 the release builds** [ci] - DONE (2026-12-02, 4.70.12 and
+  4.70.13). The v4.70.0 release built only the glibc Linux binary.
+  musl: three ioctl requests typed `c_ulong`, glibc's, where musl's
+  ioctl takes a `c_int`; they are `libc::Ioctl` (4.70.12). macOS:
+  rcmd-core called Linux-only functions unconditionally - the ext2
+  flag ioctls, FICLONE, `copy_file_range`, the `l*xattr` family - and
+  passed a `u64` to `major`/`minor`, which take macOS's `i32` dev_t.
+  The xattr calls are one set in attrs.rs, written per platform; the
+  flags, the reflink and `copy_file_range` are Linux's, and macOS
+  copies sparse files by SEEK_DATA or else through the plain loop
+  (4.70.13). The Intel macOS job ran on `macos-13`, a runner GitHub
+  retired, and sat queued until it timed out; it runs on
+  `macos-15-intel`. Nothing here builds for macOS, so the release
+  dry-run (`gh workflow run Release`) is the check (C2.9).
 
 ### C2 - lints and hygiene
 
@@ -182,6 +196,10 @@ release when it is ready; the round need not ship at once.
   looks at as an argument. rcmd-egui's menu tests (menu.rs:279) build
   an `App` from the real `$HOME`'s config and state; they get a temp
   directory (C4.4).
+- **C2.9 every target built on every push.** The release targets were
+  only compiled when a tag was pushed, so musl and macOS broke
+  unnoticed for weeks (C1.14). A `check` workflow on push: `cargo
+  check` (or build) for the four release targets, clippy on Linux.
 
 ### C3 - split the big files
 

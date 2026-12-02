@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.70.13 - 2026-12-02
+
+- **rcmd builds on macOS.** The core library called Linux-only
+  functions without asking which system it was on - the `lsattr`
+  flags, the reflink copy, `copy_file_range` and the Linux spelling of
+  the extended-attribute calls - so no macOS release binary had ever
+  been built. On macOS, extended attributes are listed and copied
+  with macOS's own calls; the Chattr dialog says the system has no
+  such flags; a copy of a sparse file keeps its holes and any other
+  file is copied through the ordinary read/write loop. Nothing changes
+  on Linux.
+
 ## 4.70.12 - 2026-12-01
 
 - **The static Linux build compiles again.** Three ioctl requests (the

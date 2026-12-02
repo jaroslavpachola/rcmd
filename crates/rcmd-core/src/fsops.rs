@@ -2243,14 +2243,17 @@ fn staging_file(dst: &Path) -> io::Result<(fs::File, PathBuf)> {
 
 /// Linux's FICLONE: share the source's blocks, copy-on-write. Typed as
 /// ioctl's request, which glibc and musl disagree on.
+#[cfg(target_os = "linux")]
 const FICLONE: libc::Ioctl = 0x4004_9409_u32 as libc::Ioctl;
 /// How much one copy_file_range call is asked for: the loop's own chunk,
 /// so the bar moves and the cancel is looked at as often as before.
+#[cfg(target_os = "linux")]
 const RANGE_CHUNK: usize = CHUNK;
 
 /// The copy done by the kernel, where it can be: a reflink (instant and
 /// free on btrfs and xfs), the data ranges alone for a sparse file, or
-/// copy_file_range, which saves the round trip through user space.
+/// copy_file_range, which saves the round trip through user space. The
+/// first and the last are Linux's; macOS gets the sparse copy.
 /// `Ok(false)` = none of them applies; the read/write loop does it.
 fn fast_copy(
     ctx: &mut Ctx,
@@ -2259,28 +2262,47 @@ fn fast_copy(
     src: &Path,
     meta: &fs::Metadata,
 ) -> Result<bool, CopyErr> {
-    use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
-    let (from, to) = (input.as_raw_fd(), output.as_raw_fd());
     let size = meta.len();
-    let done = |ctx: &mut Ctx, n: u64| {
-        ctx.bytes_done += n;
-        ctx.file_done += n;
+    #[cfg(target_os = "linux")]
+    if size > 0 && reflink(input, output) {
+        ctx.bytes_done += size;
+        ctx.file_done += size;
         ctx.progress(src);
-    };
-    if size > 0 && unsafe { libc::ioctl(to, FICLONE, from) } == 0 {
-        done(ctx, size);
         return Ok(true);
     }
     // fewer blocks than bytes: holes, which a copy must not fill
     if size > 0 && meta.blocks() * 512 < size {
         return sparse_copy(ctx, input, output, src, size);
     }
+    range_copy(ctx, input, output, src)
+}
+
+/// The target shares the source's blocks; false where the filesystem
+/// cannot do that or the two are on different ones.
+#[cfg(target_os = "linux")]
+fn reflink(input: &fs::File, output: &fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: two open descriptors; FICLONE reads nothing but them
+    unsafe { libc::ioctl(output.as_raw_fd(), FICLONE, input.as_raw_fd()) == 0 }
+}
+
+/// copy_file_range from where both files stand, a chunk at a time.
+#[cfg(target_os = "linux")]
+fn range_copy(
+    ctx: &mut Ctx,
+    input: &fs::File,
+    output: &fs::File,
+    src: &Path,
+) -> Result<bool, CopyErr> {
+    use std::os::fd::AsRawFd;
+    let (from, to) = (input.as_raw_fd(), output.as_raw_fd());
     let mut total = 0u64;
     loop {
         if ctx.cancelled() {
             return Err(CopyErr::Cancelled);
         }
+        // SAFETY: two open descriptors; null offsets = each file's own
         let n = unsafe {
             libc::copy_file_range(
                 from,
@@ -2298,12 +2320,25 @@ fn fast_copy(
             0 => return Ok(true),
             n if n > 0 => {
                 total += n as u64;
-                done(ctx, n as u64);
+                ctx.bytes_done += n as u64;
+                ctx.file_done += n as u64;
+                ctx.progress(src);
             }
             _ if total == 0 => return Ok(false), // not across these two
             _ => return Err(CopyErr::Io(io::Error::last_os_error())),
         }
     }
+}
+
+/// No copy_file_range here: the read/write loop does it.
+#[cfg(not(target_os = "linux"))]
+fn range_copy(
+    _ctx: &mut Ctx,
+    _input: &fs::File,
+    _output: &fs::File,
+    _src: &Path,
+) -> Result<bool, CopyErr> {
+    Ok(false)
 }
 
 /// A sparse file's data ranges, and a length set to cover the holes
@@ -2425,38 +2460,15 @@ fn copy_xattrs(src: &Path, fd: libc::c_int) {
     let Ok(path) = std::ffi::CString::new(src.as_os_str().as_encoded_bytes()) else {
         return;
     };
-    let size = unsafe { libc::llistxattr(path.as_ptr(), std::ptr::null_mut(), 0) };
-    if size <= 0 {
-        return;
-    }
-    let mut names = vec![0u8; size as usize];
-    let size = unsafe { libc::llistxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len()) };
-    if size <= 0 {
-        return;
-    }
-    names.truncate(size as usize);
-    for name in names.split(|&b| b == 0).filter(|n| !n.is_empty()) {
+    for name in crate::attrs::names(&path)
+        .split(|&b| b == 0)
+        .filter(|n| !n.is_empty())
+    {
         let Ok(name) = std::ffi::CString::new(name) else {
             continue;
         };
-        let len = unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
-        if len < 0 {
-            continue;
-        }
-        let mut value = vec![0u8; len as usize];
-        let len = unsafe {
-            libc::lgetxattr(
-                path.as_ptr(),
-                name.as_ptr(),
-                value.as_mut_ptr().cast(),
-                value.len(),
-            )
-        };
-        if len < 0 {
-            continue;
-        }
-        unsafe {
-            libc::fsetxattr(fd, name.as_ptr(), value.as_ptr().cast(), len as usize, 0);
+        if let Some(value) = crate::attrs::value(&path, &name) {
+            crate::attrs::set_value(fd, &name, &value);
         }
     }
 }

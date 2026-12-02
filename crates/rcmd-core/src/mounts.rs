@@ -67,7 +67,8 @@ pub fn facts(path: &std::path::Path) -> Option<FsFacts> {
     let c = std::ffi::CString::new(real.as_os_str().as_encoded_bytes()).ok()?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     let ok = unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0;
-    let dev = meta.dev();
+    // dev_t: a u64 on Linux, an i32 on macOS
+    let dev = meta.dev() as libc::dev_t;
     Some(FsFacts {
         point,
         source,
