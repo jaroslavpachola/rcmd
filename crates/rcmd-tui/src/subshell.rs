@@ -532,19 +532,23 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
             // ZDOTDIR restored afterwards so the rc phase finds our stub
             std::fs::write(
                 dir.join(".zshenv"),
-                "_rcmd_zdotdir=\"$ZDOTDIR\"; ZDOTDIR=\"$HOME\"\n\
-                 [[ -r ~/.zshenv ]] && source ~/.zshenv\n\
-                 ZDOTDIR=\"$_rcmd_zdotdir\"; unset _rcmd_zdotdir\n",
+                "() { local ZDOTDIR=${RCMD_ORIG_ZDOTDIR-~}\n\
+                 [[ -r \"$ZDOTDIR/.zshenv\" ]] && source \"$ZDOTDIR/.zshenv\"; }\n",
             )?;
             std::fs::write(
                 dir.join(".zshrc"),
                 format!(
-                    "ZDOTDIR=\"$HOME\"\n\
-                     [[ -r ~/.zshrc ]] && source ~/.zshrc\n\
-                     __rcmd_cwd() {{ builtin pwd >&{CTL_FD}; }}\n\
-                     precmd_functions+=(__rcmd_cwd)\n"
+                    "{}\n\
+                    __rcmd_cwd() {{ builtin pwd >&{CTL_FD}; }}\n\
+                    precmd_functions+=(__rcmd_cwd)\n",
+                    "() { local ZDOTDIR=${RCMD_ORIG_ZDOTDIR-~}\n\
+                     [[ -r \"$ZDOTDIR/.zshrc\" ]] && source \"$ZDOTDIR/.zshrc\"; }\n",
                 ),
             )?;
+            if let Ok(var) = std::env::var("ZDOTDIR") {
+                // pass the original ZDOTDIR if set
+                command.env("RCMD_ORIG_ZDOTDIR", &var);
+            }
             command.env("ZDOTDIR", &dir);
             Some(dir)
         }
