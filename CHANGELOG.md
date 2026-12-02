@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.70.14 - 2026-12-02
+
+- **The macOS build goes all the way.** With the core library
+  building (4.70.13), the terminal front end was next: it opened its
+  subshell's pseudo-terminal with pointers typed as Linux's `openpty`
+  takes them, and macOS's takes them otherwise. Nothing changes on
+  Linux.
+
 ## 4.70.13 - 2026-12-02
 
 - **rcmd builds on macOS.** The core library called Linux-only

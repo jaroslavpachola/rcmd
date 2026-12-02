@@ -558,7 +558,9 @@ fn rc_dir() -> Result<PathBuf> {
 }
 
 fn open_pty(cols: u16, rows: u16) -> Result<(OwnedFd, OwnedFd)> {
-    let ws = libc::winsize {
+    // mut: macOS's openpty takes the termios and the size as *mut,
+    // glibc's as *const, which a *mut is too
+    let mut ws = libc::winsize {
         ws_row: rows,
         ws_col: cols,
         ws_xpixel: 0,
@@ -570,8 +572,8 @@ fn open_pty(cols: u16, rows: u16) -> Result<(OwnedFd, OwnedFd)> {
             &raw mut master,
             &raw mut slave,
             std::ptr::null_mut(),
-            std::ptr::null(),
-            &raw const ws,
+            std::ptr::null_mut(),
+            &raw mut ws,
         )
     };
     if rc != 0 {
