@@ -460,7 +460,10 @@ The terminal's `App::run` (app/mod.rs:4338) and the window's `Gui::ui`
   proxy's stderr reader to finish, up to a second, where it slept
   100 ms - a test whose proxy speaks after it is gone failed on the
   old wait. **Left:** the wait for signalled processes to end, which
-  are not rcmd's children: nothing to wait on but their `/proc` entry.
+  are not rcmd's children. Linux's `pidfd_open` and macOS's kqueue
+  `NOTE_EXIT` could wait on one without polling, but that is two
+  platforms of unsafe code to save at most 25 ms of a half-second
+  wait after F8 on `proc://`: kept as a poll, on purpose.
   Was: the held and paused job (50 ms
   naps, fsops.rs:1344 and 1584), the kill wait on the UI thread
   (app/panel.rs:3477), sftp's 100 ms for the proxy's words
