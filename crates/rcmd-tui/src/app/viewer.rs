@@ -3,6 +3,42 @@ use super::*;
 /// Ctrl+X Q: one panel becomes a live preview of the file under the
 /// other panel's cursor (chunked access via [`FileView`], so huge files
 /// preview instantly).
+/// What a panel can show instead of its listing.
+pub enum Pane {
+    /// A live preview of the file under the other panel's cursor.
+    Quick(QuickView),
+    /// The info pane, about the other panel's cursor; on this side.
+    Info { side: usize },
+}
+
+impl Pane {
+    /// The panel it takes the place of.
+    pub fn side(&self) -> usize {
+        match self {
+            Pane::Quick(qv) => qv.side,
+            Pane::Info { side } => *side,
+        }
+    }
+}
+
+impl App {
+    /// The info pane's side, when it is the one showing.
+    pub fn info_side(&self) -> Option<usize> {
+        match self.pane {
+            Some(Pane::Info { side }) => Some(side),
+            _ => None,
+        }
+    }
+
+    /// The live preview's side, when it is the one showing.
+    pub fn quick_view_side(&self) -> Option<usize> {
+        match &self.pane {
+            Some(Pane::Quick(qv)) => Some(qv.side),
+            _ => None,
+        }
+    }
+}
+
 pub struct QuickView {
     /// Which panel renders the preview.
     pub side: usize,

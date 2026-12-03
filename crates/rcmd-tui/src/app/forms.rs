@@ -545,6 +545,15 @@ pub(super) enum PanelizeEvent {
 
 /// A running thorough compare: the pairs the listings could not tell
 /// apart, being read on a worker thread.
+/// The compare dialog: the row it is on, and what the answer is for.
+#[derive(Debug, Clone, Copy)]
+pub struct CompareAsk {
+    pub row: usize,
+    /// Asked by Synchronize, whose plan the comparison opens, rather
+    /// than by C-x d, which marks the differences.
+    pub to_sync: bool,
+}
+
 pub(super) struct CompareState {
     pub(super) handle: rcmd_core::compare::CompareHandle,
     /// How many pairs it was given, for the progress line.
@@ -1264,8 +1273,8 @@ pub enum Dialog {
     Skin(usize),
     /// F9 > Options > Learn keys.
     Learn(Box<LearnDialog>),
-    /// C-x d: how to compare the two listings, with the row it is on.
-    Compare(usize),
+    /// C-x d: how to compare the two listings.
+    Compare(CompareAsk),
     /// The viewed/edited file history; the payload is the selected row.
     FileHistory(usize),
     /// F9 > Command > Synchronize: the plan the comparison produced.

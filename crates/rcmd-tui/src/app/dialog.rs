@@ -247,9 +247,9 @@ impl App {
                 }
                 true
             }
-            Some(Dialog::Compare(row)) => {
+            Some(Dialog::Compare(ask)) => {
                 if let Some(at) = count(COMPARE_MODES.len()) {
-                    *row = at;
+                    ask.row = at;
                 }
                 true
             }
@@ -320,7 +320,7 @@ impl App {
             Dialog::FindResults(d) => self.on_find_results_dialog_key(d, key),
             Dialog::Pattern(d) => self.on_pattern_dialog_key(d, key),
             Dialog::Panelize(d) => self.on_panelize_dialog_key(d, key),
-            Dialog::Compare(row) => self.on_compare_dialog_key(row, key),
+            Dialog::Compare(ask) => self.on_compare_dialog_key(ask, key),
             Dialog::Sync(d) => self.on_sync_dialog_key(d, key),
             Dialog::Palette(d) => self.on_palette_key(d, key),
             Dialog::Connections(row) => self.on_connections_key(row, key),
@@ -752,14 +752,25 @@ impl App {
     }
 
     /// A key in the compare dialog.
-    fn on_compare_dialog_key(&mut self, row: usize, key: KeyEvent) -> Next {
+    fn on_compare_dialog_key(&mut self, mut ask: CompareAsk, key: KeyEvent) -> Next {
         let last = COMPARE_MODES.len() - 1;
+        // the answer goes where the question came from
+        let answer = |app: &mut Self, at: usize| match ask.to_sync {
+            true => app.start_sync_scan(COMPARE_MODES[at].1),
+            false => app.compare_dirs(COMPARE_MODES[at].1),
+        };
         match key.code {
             KeyCode::Esc => Next::Close,
-            KeyCode::Up => Next::Show(Dialog::Compare(row.saturating_sub(1))),
-            KeyCode::Down | KeyCode::Tab => Next::Show(Dialog::Compare((row + 1).min(last))),
+            KeyCode::Up => {
+                ask.row = ask.row.saturating_sub(1);
+                Next::Show(Dialog::Compare(ask))
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                ask.row = (ask.row + 1).min(last);
+                Next::Show(Dialog::Compare(ask))
+            }
             KeyCode::Enter | KeyCode::Char(' ') => {
-                self.compare_dirs(COMPARE_MODES[row].1);
+                answer(self, ask.row);
                 Next::Close
             }
             // q, s, t: the first letter of each answer
@@ -772,13 +783,13 @@ impl App {
                         .is_some_and(|f| f.to_ascii_lowercase() == c)
                 }) {
                     Some(at) => {
-                        self.compare_dirs(COMPARE_MODES[at].1);
+                        answer(self, at);
                         Next::Close
                     }
-                    None => Next::Show(Dialog::Compare(row)),
+                    None => Next::Show(Dialog::Compare(ask)),
                 }
             }
-            _ => Next::Show(Dialog::Compare(row)),
+            _ => Next::Show(Dialog::Compare(ask)),
         }
     }
 

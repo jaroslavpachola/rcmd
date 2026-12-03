@@ -301,21 +301,21 @@ impl App {
     }
 
     fn quick_view_on(&mut self, side: usize) {
-        if self.quick_view.as_ref().is_some_and(|qv| qv.side == side) {
-            self.quick_view = None;
+        if self.quick_view_side() == Some(side) {
+            self.pane = None;
             return;
         }
-        self.quick_view = None;
+        self.pane = None;
         self.active = side ^ 1;
         self.toggle_quick_view();
     }
 
     fn info_on(&mut self, side: usize) {
-        if self.info == Some(side) {
-            self.info = None;
+        if self.info_side() == Some(side) {
+            self.pane = None;
             return;
         }
-        self.info = None;
+        self.pane = None;
         self.active = side ^ 1;
         self.toggle_info();
     }
@@ -561,11 +561,10 @@ impl App {
                 self.git_info.swap(0, 1);
                 self.git_seen.swap(0, 1);
                 self.disk.swap(0, 1);
-                if let Some(qv) = self.quick_view.as_mut() {
-                    qv.side ^= 1;
-                }
-                if let Some(side) = self.info.as_mut() {
-                    *side ^= 1;
+                match self.pane.as_mut() {
+                    Some(Pane::Quick(qv)) => qv.side ^= 1,
+                    Some(Pane::Info { side }) => *side ^= 1,
+                    None => {}
                 }
             }
             Action::ToggleHidden => {
@@ -748,31 +747,31 @@ impl App {
     /// Ctrl+X Q: turn the other panel into a live file preview (again
     /// turns it back into a listing).
     fn toggle_quick_view(&mut self) {
-        if self.quick_view.take().is_some() {
+        if self.quick_view_side().is_some() {
+            self.pane = None;
             return;
         }
-        self.info = None;
-        self.quick_view = Some(QuickView {
+        self.pane = Some(Pane::Quick(QuickView {
             side: self.active ^ 1,
             view: None,
             note: String::new(),
             top: 0,
             hex: false,
             rows: 1,
-        });
+        }));
         self.update_quick_view();
     }
 
     /// Keep the preview in sync with the cursor of the browsing panel;
     /// called every loop iteration, reopens only when the file changes.
     pub(super) fn update_quick_view(&mut self) {
-        if self.quick_view.is_none() {
+        if self.quick_view_side().is_none() {
             return;
         }
         // the preview follows the other panel's cursor, and what it
         // shows can change without a key of its own
         self.dirty = true;
-        let Some(qv) = self.quick_view.as_mut() else {
+        let Some(Pane::Quick(qv)) = self.pane.as_mut() else {
             return;
         };
         let browse = &self.panels[qv.side ^ 1];
@@ -810,11 +809,13 @@ impl App {
     /// Ctrl+X i: turn the other panel into a stat/info pane (again
     /// restores the listing).
     fn toggle_info(&mut self) {
-        if self.info.take().is_some() {
+        if self.info_side().is_some() {
+            self.pane = None;
             return;
         }
-        self.quick_view = None;
-        self.info = Some(self.active ^ 1);
+        self.pane = Some(Pane::Info {
+            side: self.active ^ 1,
+        });
     }
 
     /// Enter on the cursor entry: directories and archives first; a
@@ -1596,8 +1597,10 @@ impl App {
             self.status = Some(" cannot compare inside an archive ".into());
             return;
         }
-        self.compare_then_sync = false;
-        self.dialog = Some(Dialog::Compare(0));
+        self.dialog = Some(Dialog::Compare(CompareAsk {
+            row: 0,
+            to_sync: false,
+        }));
     }
 
     /// F9 > Command > Synchronize: the same comparison C-x d runs, and
@@ -1609,20 +1612,15 @@ impl App {
             self.status = Some(" cannot synchronize inside an archive ".into());
             return;
         }
-        self.compare_then_sync = true;
-        self.dialog = Some(Dialog::Compare(0));
-    }
-
-    /// Whether the comparison dialog on screen was opened by
-    /// Synchronize, which is all the drawing needs to know.
-    pub fn comparing_to_sync(&self) -> bool {
-        self.compare_then_sync
+        self.dialog = Some(Dialog::Compare(CompareAsk {
+            row: 0,
+            to_sync: true,
+        }));
     }
 
     /// Synchronize's comparison: the two trees, walked on a thread,
     /// through whatever each panel is on.
-    fn start_sync_scan(&mut self, mode: rcmd_core::compare::Mode) {
-        self.compare_then_sync = false;
+    pub(super) fn start_sync_scan(&mut self, mode: rcmd_core::compare::Mode) {
         let side = |p: &Panel| (p.fs.clone(), p.cwd.clone());
         let handle =
             rcmd_core::sync::spawn_scan(side(&self.panels[0]), side(&self.panels[1]), mode);
@@ -1730,10 +1728,6 @@ impl App {
 
     pub(super) fn compare_dirs(&mut self, mode: rcmd_core::compare::Mode) {
         use rcmd_core::compare;
-        if self.compare_then_sync {
-            self.start_sync_scan(mode);
-            return;
-        }
         if let Some(running) = self.compare.take() {
             running.handle.cancel();
         }
@@ -2465,7 +2459,7 @@ impl App {
         // Focused preview pane: a reduced key set (scrolling, Tab back,
         // quit); everything else is ignored rather than acting on the
         // hidden listing underneath.
-        if let Some(qv) = self.quick_view.as_mut()
+        if let Some(Pane::Quick(qv)) = self.pane.as_mut()
             && qv.side == self.active
         {
             let rows = qv.rows.max(1);
@@ -2564,7 +2558,7 @@ impl App {
             }
         }
         // Focused info pane: nothing to scroll - Tab back or quit.
-        if self.info == Some(self.active) {
+        if self.info_side() == Some(self.active) {
             match key.code {
                 KeyCode::Tab | KeyCode::BackTab => self.active ^= 1,
                 KeyCode::F(10) => self.quit = true,

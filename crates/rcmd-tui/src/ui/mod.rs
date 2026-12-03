@@ -89,13 +89,14 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
     // active side counts: an off-side long panel renders squeezed in the
     // split rather than invisibly forcing fullscreen - the state stays
     // visible and Alt+T on either side always behaves predictably.
-    let qv_side = app.quick_view.as_ref().map(|q| q.side);
+    let qv_side = app.quick_view_side();
+    let info_side = app.info_side();
     // a user format asks for the full width itself, by starting with
     // `full` instead of `half`
     let full_width = app.listing_format.full;
     let listing_long = |i: usize| {
         qv_side != Some(i)
-            && app.info != Some(i)
+            && info_side != Some(i)
             && match app.panels[i].list_mode {
                 ListMode::Long => true,
                 ListMode::User => full_width,
@@ -158,9 +159,11 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
             .filter(|(dir, ..)| dir == &app.panels[i].cwd)
             .and_then(|(_, _, space)| *space);
         if qv_side == Some(i) {
-            let qv = app.quick_view.as_mut().expect("side implies quick view");
+            let Some(crate::app::Pane::Quick(qv)) = app.pane.as_mut() else {
+                unreachable!("side implies quick view")
+            };
             draw_quick_view(frame, area, qv, app.active == i);
-        } else if app.info == Some(i) {
+        } else if info_side == Some(i) {
             let browse = &app.panels[i ^ 1];
             let browse_disk = app.disk[i ^ 1]
                 .as_ref()
@@ -250,18 +253,18 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
             Dialog::Pattern(d) => draw_pattern(frame, d, &mut form_hits),
             Dialog::FindResults(d) => draw_find_results(frame, d),
             Dialog::Panelize(d) => draw_panelize(frame, d, &app.config.panelize),
-            Dialog::Compare(row) => {
+            Dialog::Compare(ask) => {
                 let rows: Vec<&str> = crate::app::COMPARE_MODES
                     .iter()
                     .map(|(label, _)| *label)
                     .collect();
                 // the same question either way; the title says which of
                 // the two answers it is being asked for
-                let title = match app.comparing_to_sync() {
+                let title = match ask.to_sync {
                     true => " Synchronize: compare how? ",
                     false => " Compare directories ",
                 };
-                dialog_rows = draw_pick_list(frame, title, &rows, *row, 0);
+                dialog_rows = draw_pick_list(frame, title, &rows, ask.row, 0);
             }
             Dialog::Sync(d) => dialog_rows = draw_sync(frame, d),
             Dialog::Filters(d) => {

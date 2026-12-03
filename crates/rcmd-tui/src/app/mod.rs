@@ -706,10 +706,9 @@ pub struct App {
     pub current: Option<usize>,
     /// The screen list (M-`) when it is open, with the row it is on.
     pub screen_list: Option<usize>,
-    pub quick_view: Option<QuickView>,
-    /// Ctrl+X i: which panel shows the info pane, if any (mutually
-    /// exclusive with `quick_view`).
-    pub info: Option<usize>,
+    /// What a panel shows in place of its listing, if one does: the
+    /// live preview (Ctrl+X q) or the info pane (Ctrl+X i), never both.
+    pub pane: Option<Pane>,
     /// `listing_format`, parsed once at startup - the config file is
     /// read-only while rcmd runs, so the format cannot change under it.
     pub listing_format: Format,
@@ -773,9 +772,6 @@ pub struct App {
     /// What each panel was showing when its last visit was counted, so
     /// one cd counts once however many redraws follow it.
     visited: [String; 2],
-    /// The comparison now running was asked for by Synchronize, so its
-    /// result opens the plan instead of only marking the panels.
-    compare_then_sync: bool,
     panelize: Option<PanelizeJob>,
     watch: Option<WatchState>,
     /// Something on screen has changed since the last frame. The loop
@@ -1011,15 +1007,13 @@ impl App {
             told: Default::default(),
             visits: saved.visits.clone(),
             visited: [String::new(), String::new()],
-            compare_then_sync: false,
             sync_scan: None,
             pending_key: None,
             sync_return: None,
             screens: Vec::new(),
             current: None,
             screen_list: None,
-            quick_view: None,
-            info: None,
+            pane: None,
             listing_format,
             trees,
             disk: [None, None],

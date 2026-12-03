@@ -128,7 +128,9 @@ impl App {
         if self.current.is_some() || self.dialog.is_some() {
             return None;
         }
-        let q = self.quick_view.as_ref()?;
+        let Some(Pane::Quick(q)) = &self.pane else {
+            return None;
+        };
         let (path, _) = q.view.as_ref()?;
         if q.hex || !is_image(path) {
             return None;
@@ -253,7 +255,7 @@ impl App {
 
     fn panel_click(&mut self, side: usize, area: Rect, x: u16, y: u16, double: bool) {
         self.active = side;
-        if self.quick_view.as_ref().is_some_and(|q| q.side == side) || self.info == Some(side) {
+        if self.pane.as_ref().is_some_and(|p| p.side() == side) {
             return;
         }
         if let Some(index) = self.scrollbar_entry(side, area, x, y) {
@@ -539,7 +541,7 @@ impl App {
             if !area.contains(pos) {
                 continue;
             }
-            if let Some(qv) = self.quick_view.as_mut()
+            if let Some(Pane::Quick(qv)) = self.pane.as_mut()
                 && qv.side == side
             {
                 if delta < 0 {
@@ -551,7 +553,7 @@ impl App {
                 }
                 return;
             }
-            if self.info == Some(side) {
+            if self.info_side() == Some(side) {
                 return;
             }
             // a tree panel scrolls its figure, not the listing beneath
