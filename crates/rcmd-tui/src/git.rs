@@ -21,6 +21,91 @@ pub struct GitStatus {
     pub marks: HashMap<OsString, char>,
 }
 
+/// A finished scan: which side asked, for which directory, and what it
+/// found (`None` outside a repository).
+pub type Scanned = (usize, PathBuf, Option<GitStatus>);
+
+/// One panel side's git scans, on one thread that lives as long as this
+/// does. A directory asked for while another is being scanned waits;
+/// asked for while one already waits, it takes that one's place - only
+/// the newest is worth knowing. It was a thread a directory entered, and
+/// two more after every job, each walking the work tree to the end.
+pub struct Scanner {
+    slot: std::sync::Arc<(std::sync::Mutex<Slot>, std::sync::Condvar)>,
+}
+
+#[derive(Default)]
+struct Slot {
+    next: Option<PathBuf>,
+    closed: bool,
+}
+
+impl Scanner {
+    /// Start the side's thread, which hands what it finds to `results`.
+    pub fn new(side: usize, results: std::sync::mpsc::Sender<Scanned>) -> Scanner {
+        Scanner::with(side, results, scan)
+    }
+
+    /// [`Scanner::new`] with the scan given, for a test to watch.
+    fn with(
+        side: usize,
+        results: std::sync::mpsc::Sender<Scanned>,
+        scan: impl Fn(&Path) -> Option<GitStatus> + Send + 'static,
+    ) -> Scanner {
+        let slot = std::sync::Arc::new((
+            std::sync::Mutex::new(Slot::default()),
+            std::sync::Condvar::new(),
+        ));
+        let shared = slot.clone();
+        std::thread::spawn(move || {
+            let (lock, wake) = &*shared;
+            loop {
+                let dir = {
+                    let mut slot = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    loop {
+                        if slot.closed {
+                            return;
+                        }
+                        if let Some(dir) = slot.next.take() {
+                            break dir;
+                        }
+                        slot = wake
+                            .wait(slot)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                };
+                let status = scan(&dir);
+                if results.send((side, dir, status)).is_err() {
+                    return;
+                }
+            }
+        });
+        Scanner { slot }
+    }
+
+    /// Scan `dir` next, in place of whatever was waiting.
+    pub fn ask(&self, dir: PathBuf) {
+        let (lock, wake) = &*self.slot;
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next = Some(dir);
+        wake.notify_one();
+    }
+}
+
+impl Drop for Scanner {
+    /// The thread ends after the scan it is in, if any.
+    fn drop(&mut self) {
+        let (lock, wake) = &*self.slot;
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed = true;
+        wake.notify_one();
+    }
+}
+
 #[cfg(not(feature = "git"))]
 pub fn scan(_dir: &Path) -> Option<GitStatus> {
     None
@@ -602,5 +687,44 @@ mod index_tests {
             std::fs::read_to_string(root.join("c.txt")).unwrap(),
             "mine\n"
         );
+    }
+
+    /// A directory asked for while another waits takes its place: of
+    /// three asked during one slow scan, the first and the last are
+    /// scanned, and the middle one never is.
+    #[test]
+    fn a_scanner_scans_the_newest_of_what_waits() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new((started_tx, gate_rx));
+        let scanner = Scanner::with(1, tx, move |_| {
+            // each scan says it has begun, then waits to be let through
+            let gate = gate.lock().unwrap();
+            let _ = gate.0.send(());
+            let _ = gate.1.recv();
+            None
+        });
+        let wait = std::time::Duration::from_secs(5);
+        scanner.ask(PathBuf::from("/first"));
+        started_rx.recv_timeout(wait).unwrap();
+        scanner.ask(PathBuf::from("/second"));
+        scanner.ask(PathBuf::from("/third"));
+        for _ in 0..3 {
+            let _ = gate_tx.send(());
+        }
+        let got: Vec<_> = (0..2)
+            .map(|_| rx.recv_timeout(wait).unwrap())
+            .map(|(side, dir, _)| (side, dir))
+            .collect();
+        assert_eq!(
+            got,
+            [(1, PathBuf::from("/first")), (1, PathBuf::from("/third"))]
+        );
+        // and nothing for the second: the third's scan has begun, and
+        // nothing more was asked
+        started_rx.recv_timeout(wait).unwrap();
+        assert!(started_rx.try_recv().is_err());
+        drop(scanner);
     }
 }

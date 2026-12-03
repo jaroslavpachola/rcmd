@@ -3819,8 +3819,9 @@ pub struct App {
     /// Every directory sized this session, by path: climbing back up
     /// does not walk again. Emptied when anything may have changed.
     du_cache: std::collections::HashMap<PathBuf, u64>,
-    git_tx: std::sync::mpsc::Sender<(usize, PathBuf, Option<git::GitStatus>)>,
-    git_rx: std::sync::mpsc::Receiver<(usize, PathBuf, Option<git::GitStatus>)>,
+    /// Each side's git scanner, and where both hand their results.
+    git_scanners: [git::Scanner; 2],
+    git_rx: std::sync::mpsc::Receiver<git::Scanned>,
     pub config: Config,
     /// The config as the file and the state file last said it, before
     /// the command line's flags: what a reload compares an edit with.
@@ -4032,7 +4033,10 @@ impl App {
             du_mode: [None, None],
             du_seen: [None, None],
             du_cache: std::collections::HashMap::new(),
-            git_tx,
+            git_scanners: [
+                git::Scanner::new(0, git_tx.clone()),
+                git::Scanner::new(1, git_tx),
+            ],
             git_rx,
             // what the file said, apart from the command line's flags,
             // for a reload to tell an edit from them
@@ -5564,12 +5568,7 @@ impl App {
             {
                 self.git_info[side] = None;
             }
-            let tx = self.git_tx.clone();
-            let dir = panel.cwd.clone();
-            std::thread::spawn(move || {
-                let status = git::scan(&dir);
-                let _ = tx.send((side, dir, status));
-            });
+            self.git_scanners[side].ask(panel.cwd.clone());
         }
     }
 
