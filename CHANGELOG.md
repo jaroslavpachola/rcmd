@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.70.20 - 2026-12-03
+
+- **TOML 1.1.** `config.toml` and `state.toml` are read with toml 1,
+  which follows TOML 1.1: a file 1.0 accepted still reads the same.
+  A config error still says the line, the column and what is wrong
+  there, in the new parser's words ("unclosed array, expected `]`").
+
 ## 4.70.19 - 2026-12-03
 
 - **The marked files' total and the free space no longer cover each
