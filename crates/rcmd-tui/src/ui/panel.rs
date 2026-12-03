@@ -323,7 +323,11 @@ pub(super) fn draw_panel(
         offset = panel.cursor + 1 - shown;
     }
     offset = offset.min(len.saturating_sub(shown));
-    let remote = !panel.owners_are_local();
+    let look = Look {
+        mode: panel.list_mode,
+        remote: !panel.owners_are_local(),
+        charset: panel.charset,
+    };
     let processes = panel.is_processes() && panel.list_mode == ListMode::Full;
     let disks = panel.is_disks() && panel.list_mode != ListMode::Brief;
     // ncdu's bar: each entry against the biggest one here
@@ -361,12 +365,12 @@ pub(super) fn draw_panel(
                 entry,
                 panel.is_marked(entry),
                 active && i == panel.cursor,
-                git_mark,
-                panel.list_mode,
-                remote,
-                panel.charset,
-                usage,
-                group,
+                &look,
+                Beside {
+                    git: git_mark,
+                    usage,
+                    group,
+                },
             )
         });
 
@@ -911,17 +915,34 @@ const KIND_WIDTH: u16 = 8;
 /// name sixteen cells beside Kind, Size and the date.
 const KIND_MIN_WIDTH: u16 = 16 + 1 + KIND_WIDTH + 1 + 7 + 1 + 12;
 
-#[allow(clippy::too_many_arguments)]
+/// How a panel shows every row of its listing.
+struct Look {
+    mode: ListMode,
+    /// Owners are numbers on another machine: shown as numbers.
+    remote: bool,
+    charset: Option<&'static rcmd_core::charset::Encoding>,
+}
+
+/// What one row shows beside the entry's own fields.
+struct Beside {
+    /// The git mark, where the panel is in a repository.
+    git: Option<Option<char>>,
+    /// Disk usage's bar.
+    usage: Option<String>,
+    /// The sort group's name, for the Kind column.
+    group: Option<String>,
+}
+
 fn entry_row(
     entry: &Entry,
     marked: bool,
     under_cursor: bool,
-    git: Option<Option<char>>,
-    mode: ListMode,
-    remote: bool,
-    charset: Option<&'static rcmd_core::charset::Encoding>,
-    usage: Option<String>,
-    group: Option<String>,
+    &Look {
+        mode,
+        remote,
+        charset,
+    }: &Look,
+    Beside { git, usage, group }: Beside,
 ) -> Row<'static> {
     let (marker, base) = entry_style(entry);
     let style = cell_style(marked, under_cursor, base);

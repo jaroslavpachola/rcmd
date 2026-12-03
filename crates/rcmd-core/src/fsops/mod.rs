@@ -1486,7 +1486,7 @@ mod tests {
         };
         let rename = Rename::new(Mask::new("*.txt"), Some("*.bak".into()));
         let res = run(
-            spawn_transfer(from, vec![src], to, out.clone(), false, opts, rename),
+            spawn_transfer(from, vec![src], to, out.clone(), Carry::Copy, opts, rename),
             vec![],
         );
         assert!(!res.aborted, "{:?}", res.asks);
@@ -1669,7 +1669,7 @@ mod tests {
             vec![src],
             to,
             out.clone(),
-            false,
+            Carry::Copy,
             TransferOpts::default(),
             None,
         );
@@ -1708,7 +1708,7 @@ mod tests {
                 vec![src],
                 to,
                 tmp.path().to_path_buf(),
-                false,
+                Carry::Copy,
                 TransferOpts::default(),
                 None,
             ),
@@ -3247,7 +3247,7 @@ mod tests {
                 vec![src.clone()],
                 Arc::new(LocalFs),
                 dst.clone(),
-                false,
+                Carry::Copy,
                 TransferOpts::default(),
                 None,
             ),
@@ -3288,7 +3288,7 @@ mod tests {
                 vec![src.clone()],
                 fs_arc,
                 dst.clone(),
-                true,
+                Carry::Move,
                 TransferOpts::default(),
                 None,
             ),
@@ -3316,7 +3316,7 @@ mod tests {
                 vec![src.clone()],
                 Arc::new(LocalFs),
                 dst.clone(),
-                true,
+                Carry::Move,
                 TransferOpts::default(),
                 None,
             ),
@@ -3344,7 +3344,7 @@ mod tests {
                 vec![src],
                 Arc::new(LocalFs),
                 dst.clone(),
-                false,
+                Carry::Copy,
                 TransferOpts::default(),
                 None,
             ),
@@ -3392,7 +3392,7 @@ mod tests {
                 vec![src],
                 afs,
                 PathBuf::from("/"),
-                false,
+                Carry::Copy,
                 TransferOpts::default(),
                 None,
             ),

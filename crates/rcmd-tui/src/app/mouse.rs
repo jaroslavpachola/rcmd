@@ -99,7 +99,7 @@ impl App {
             })
             .unwrap_or(self.active);
         let target = self.panels[side].display_path();
-        self.open_transfer_of(false, paths);
+        self.open_transfer_of(Carry::Copy, paths);
         if let Some(Dialog::Transfer(d)) = self.dialog.as_mut() {
             d.dest.set(target);
         }

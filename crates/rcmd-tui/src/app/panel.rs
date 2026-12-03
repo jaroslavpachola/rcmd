@@ -455,9 +455,9 @@ impl App {
                 ));
             }
             Action::Edit => self.open_editor(),
-            Action::Copy => self.open_transfer(false),
+            Action::Copy => self.open_transfer(Carry::Copy),
             Action::Move if self.in_trash() => self.open_restore(),
-            Action::Move => self.open_transfer(true),
+            Action::Move => self.open_transfer(Carry::Move),
             Action::Mkdir => self.open_mkdir(),
             Action::Pack => self.open_pack(),
             Action::Undo => self.open_undo(),
@@ -698,8 +698,8 @@ impl App {
                 self.status = Some(now.into());
             }
             Action::EditNew => self.open_edit_new(),
-            Action::CopyHere => self.open_transfer_here(false),
-            Action::MoveHere => self.open_transfer_here(true),
+            Action::CopyHere => self.open_transfer_here(Carry::Copy),
+            Action::MoveHere => self.open_transfer_here(Carry::Move),
             Action::PasteTags => self.insert_tagged_names(),
             Action::PastePath => {
                 let text = format!("{} ", shell_quote(&self.panels[self.active].display_path()));
@@ -1842,10 +1842,11 @@ impl App {
         &mut self,
         sources: Vec<PathBuf>,
         value: &str,
-        is_move: bool,
+        carry: Carry,
         opts: TransferOpts,
         rename: Option<Rename>,
     ) {
+        let is_move = carry == Carry::Move;
         let src_panel = &self.panels[self.active];
         let src_archive = src_panel.archive.is_some();
         // masks rename what a copy makes; the archive routes below build
@@ -1892,7 +1893,18 @@ impl App {
                 return;
             };
             let src_fs = self.panels[self.active].fs.clone();
-            self.start_vfs_transfer(src_fs, sources, dst_fs, path, is_move, label, opts, rename);
+            self.start_vfs_transfer(
+                src_fs,
+                sources,
+                Target {
+                    fs: dst_fs,
+                    path,
+                    label,
+                },
+                carry,
+                opts,
+                rename,
+            );
             return;
         }
         if src_panel.is_remote() {
@@ -1906,10 +1918,12 @@ impl App {
             self.start_vfs_transfer(
                 src_fs,
                 sources,
-                Arc::new(LocalFs),
-                dest,
-                is_move,
-                label,
+                Target {
+                    fs: Arc::new(LocalFs),
+                    path: dest,
+                    label,
+                },
+                carry,
                 opts,
                 rename,
             );
@@ -1946,22 +1960,23 @@ impl App {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn start_vfs_transfer(
         &mut self,
         src_fs: Arc<dyn FsProvider>,
         sources: Vec<PathBuf>,
-        dst_fs: Arc<dyn FsProvider>,
-        dest: PathBuf,
-        is_move: bool,
-        dest_label: String,
+        to: Target,
+        carry: Carry,
         opts: TransferOpts,
         rename: Option<Rename>,
     ) {
-        let verb = if is_move { "move" } else { "copy" };
         self.jobs.push(Job {
-            title: format!(" {verb} {} item(s) to {} ", sources.len(), dest_label),
-            handle: fsops::spawn_transfer(src_fs, sources, dst_fs, dest, is_move, opts, rename),
+            title: format!(
+                " {} {} item(s) to {} ",
+                carry.verb(),
+                sources.len(),
+                to.label
+            ),
+            handle: fsops::spawn_transfer(src_fs, sources, to.fs, to.path, carry, opts, rename),
             total_files: 0,
             total_bytes: 0,
             files_done: 0,
@@ -2525,8 +2540,8 @@ impl App {
             {
                 handled = true;
                 match key.code {
-                    KeyCode::F(5) => self.open_transfer_of(false, vec![dir]),
-                    KeyCode::F(6) => self.open_transfer_of(true, vec![dir]),
+                    KeyCode::F(5) => self.open_transfer_of(Carry::Copy, vec![dir]),
+                    KeyCode::F(6) => self.open_transfer_of(Carry::Move, vec![dir]),
                     KeyCode::F(8) => self.open_delete_of(false, vec![dir]),
                     KeyCode::F(7) => {
                         let inside = format!("{}/", dir.display());
@@ -2864,18 +2879,20 @@ impl App {
         }
     }
 
-    fn open_transfer(&mut self, is_move: bool) {
+    fn open_transfer(&mut self, carry: Carry) {
+        let is_move = carry == Carry::Move;
         let in_archive = self.panels[self.active].archive.is_some();
         if is_move && in_archive && self.editable_archive().is_none() {
             return;
         }
         let sources = self.panels[self.active].targets();
-        self.open_transfer_of(is_move, sources);
+        self.open_transfer_of(carry, sources);
     }
 
     /// The copy/move form for `sources`, wherever they came from - the
     /// panel's marks, or the find results window's.
-    pub(super) fn open_transfer_of(&mut self, is_move: bool, sources: Vec<PathBuf>) {
+    pub(super) fn open_transfer_of(&mut self, carry: Carry, sources: Vec<PathBuf>) {
+        let is_move = carry == Carry::Move;
         if sources.is_empty() {
             self.status = Some(" nothing selected ".into());
             return;
@@ -2918,7 +2935,7 @@ impl App {
             title,
             mask: TextField::new("*").with_history("mask"),
             dest: TextField::new(dest).with_history("destination"),
-            is_move,
+            carry,
             sources,
             opts: TransferOpts::default(),
             // the destination is what people type; the mask sits above
@@ -2930,7 +2947,7 @@ impl App {
 
     /// S-F5 / S-F6: copy or rename the cursor file without leaving the
     /// directory - the dialog prefills the bare name for editing.
-    fn open_transfer_here(&mut self, is_move: bool) {
+    fn open_transfer_here(&mut self, carry: Carry) {
         let in_archive = self.panels[self.active].archive.is_some();
         if in_archive {
             if self.editable_archive().is_none() {
@@ -2946,10 +2963,9 @@ impl App {
         };
         let name = panel.name_of(entry);
         let sources = vec![panel.cwd.join(&entry.name)];
-        let (verb, action) = if is_move {
-            ("Rename", InputAction::MoveTo { sources })
-        } else {
-            ("Copy", InputAction::CopyTo { sources })
+        let (verb, action) = match carry {
+            Carry::Move => ("Rename", InputAction::MoveTo { sources }),
+            Carry::Copy => ("Copy", InputAction::CopyTo { sources }),
         };
         self.dialog = Some(Dialog::Input(InputDialog::new(
             format!(" {verb} \"{name}\" in place to: "),
@@ -3657,4 +3673,12 @@ fn signal_name(signal: i32) -> &'static str {
         libc::SIGKILL => "SIGKILL",
         _ => "SIGTERM",
     }
+}
+
+/// Where a transfer to another filesystem goes: the filesystem, the
+/// path on it, and how the job's title names it.
+pub(super) struct Target {
+    fs: Arc<dyn FsProvider>,
+    path: PathBuf,
+    label: String,
 }

@@ -694,7 +694,7 @@ pub struct TransferDialog {
     /// their wildcards capture for the destination to spend.
     pub mask: TextField,
     pub dest: TextField,
-    pub is_move: bool,
+    pub carry: Carry,
     pub sources: Vec<PathBuf>,
     pub opts: TransferOpts,
     /// Focused row: 0 is the destination, then one per checkbox, then

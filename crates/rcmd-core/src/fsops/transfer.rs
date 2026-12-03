@@ -63,16 +63,34 @@ pub fn spawn_dir_size_fs(fs: Arc<dyn FsProvider>, path: PathBuf) -> Receiver<(u6
 /// (remote→local) and remote↔remote all stream through the same chunk
 /// loop; the dialogs protocol is identical to the local jobs. A move on
 /// one provider tries `rename` first and degrades to copy+delete.
+/// Whether a transfer leaves its sources where they were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carry {
+    Copy,
+    Move,
+}
+
+impl Carry {
+    /// The word for it, lower case: "copy" or "move".
+    pub fn verb(self) -> &'static str {
+        match self {
+            Carry::Copy => "copy",
+            Carry::Move => "move",
+        }
+    }
+}
+
 pub fn spawn_transfer(
     src_fs: Arc<dyn FsProvider>,
     sources: Vec<PathBuf>,
     dst_fs: Arc<dyn FsProvider>,
     dest: PathBuf,
-    move_mode: bool,
+    carry: Carry,
     opts: TransferOpts,
     rename: Option<Rename>,
 ) -> JobHandle {
     spawn_with(opts, move |ctx| {
+        let move_mode = carry == Carry::Move;
         let mut sources = filter_sources(sources, rename.as_ref());
         src_fs.read_order(&mut sources);
         let multiple = sources.len() > 1;

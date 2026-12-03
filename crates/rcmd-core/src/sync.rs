@@ -88,100 +88,98 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&Path),
 ) -> io::Result<Vec<Difference>> {
-    let mut out = Vec::new();
     let lroot = left.0.read_dir(left.1)?;
     let rroot = right.0.read_dir(right.1)?;
-    walk(
+    let mut walk = Walk {
         left,
         right,
-        PathBuf::new(),
-        (lroot, rroot),
         mode,
         cancel,
         progress,
-        &mut out,
-    )?;
-    Ok(out)
+        out: Vec::new(),
+    };
+    walk.dir(PathBuf::new(), (lroot, rroot))?;
+    Ok(walk.out)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn walk(
-    left: (&dyn FsProvider, &Path),
-    right: (&dyn FsProvider, &Path),
-    rel: PathBuf,
-    (lentries, rentries): (Vec<Entry>, Vec<Entry>),
+/// One scan's two trees, how they are compared, and what it has found.
+struct Walk<'a> {
+    left: (&'a dyn FsProvider, &'a Path),
+    right: (&'a dyn FsProvider, &'a Path),
     mode: Mode,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(&Path),
-    out: &mut Vec<Difference>,
-) -> io::Result<()> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-    }
-    progress(&rel);
-    let mut names: BTreeMap<OsString, (Option<Entry>, Option<Entry>)> = BTreeMap::new();
-    for entry in lentries.into_iter().filter(|e| !e.is_parent()) {
-        let name = entry.name.clone();
-        names.entry(name).or_default().0 = Some(entry);
-    }
-    for entry in rentries.into_iter().filter(|e| !e.is_parent()) {
-        let name = entry.name.clone();
-        names.entry(name).or_default().1 = Some(entry);
-    }
-    for (name, (l, r)) in names {
-        let path = rel.join(&name);
-        let difference = |left, right| Difference {
-            rel: path.clone(),
-            left,
-            right,
-        };
-        match (l, r) {
-            (Some(l), Some(r)) if l.is_dir() && r.is_dir() => {
-                let listed = (
-                    left.0.read_dir(&left.1.join(&path)),
-                    right.0.read_dir(&right.1.join(&path)),
-                );
-                match listed {
-                    (Ok(ls), Ok(rs)) => walk(
-                        left,
-                        right,
-                        path.clone(),
-                        (ls, rs),
-                        mode,
-                        cancel,
-                        progress,
-                        out,
-                    )?,
-                    // unreadable on a side: shown, and left to the user
-                    _ => out.push(difference(Some(l), Some(r))),
-                }
-            }
-            (Some(l), Some(r)) if l.is_dir() != r.is_dir() => {
-                out.push(difference(Some(l), Some(r)));
-            }
-            (Some(l), Some(r)) => {
-                let same = match mode {
-                    Mode::SizeOnly => l.size == r.size,
-                    Mode::Quick => l.size == r.size && compare::same_time(l.mtime, r.mtime),
-                    Mode::Thorough => {
-                        l.size == r.size
-                            && !compare::contents_differ(
-                                left.0,
-                                &left.1.join(&path),
-                                right.0,
-                                &right.1.join(&path),
-                            )
-                            .unwrap_or(true)
-                    }
-                };
-                if !same {
-                    out.push(difference(Some(l), Some(r)));
-                }
-            }
-            (l, r) => out.push(difference(l, r)),
+    cancel: &'a AtomicBool,
+    progress: &'a mut dyn FnMut(&Path),
+    out: Vec<Difference>,
+}
+
+impl Walk<'_> {
+    /// The directory `rel` on both sides, listed as given, and every
+    /// directory below it the two have in common.
+    fn dir(
+        &mut self,
+        rel: PathBuf,
+        (lentries, rentries): (Vec<Entry>, Vec<Entry>),
+    ) -> io::Result<()> {
+        let (left, right, mode) = (self.left, self.right, self.mode);
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
+        (self.progress)(&rel);
+        let mut names: BTreeMap<OsString, (Option<Entry>, Option<Entry>)> = BTreeMap::new();
+        for entry in lentries.into_iter().filter(|e| !e.is_parent()) {
+            let name = entry.name.clone();
+            names.entry(name).or_default().0 = Some(entry);
+        }
+        for entry in rentries.into_iter().filter(|e| !e.is_parent()) {
+            let name = entry.name.clone();
+            names.entry(name).or_default().1 = Some(entry);
+        }
+        for (name, (l, r)) in names {
+            let path = rel.join(&name);
+            let difference = |left, right| Difference {
+                rel: path.clone(),
+                left,
+                right,
+            };
+            match (l, r) {
+                (Some(l), Some(r)) if l.is_dir() && r.is_dir() => {
+                    let listed = (
+                        left.0.read_dir(&left.1.join(&path)),
+                        right.0.read_dir(&right.1.join(&path)),
+                    );
+                    match listed {
+                        (Ok(ls), Ok(rs)) => self.dir(path.clone(), (ls, rs))?,
+                        // unreadable on a side: shown, and left to the user
+                        _ => self.out.push(difference(Some(l), Some(r))),
+                    }
+                }
+                (Some(l), Some(r)) if l.is_dir() != r.is_dir() => {
+                    self.out.push(difference(Some(l), Some(r)));
+                }
+                (Some(l), Some(r)) => {
+                    let same = match mode {
+                        Mode::SizeOnly => l.size == r.size,
+                        Mode::Quick => l.size == r.size && compare::same_time(l.mtime, r.mtime),
+                        Mode::Thorough => {
+                            l.size == r.size
+                                && !compare::contents_differ(
+                                    left.0,
+                                    &left.1.join(&path),
+                                    right.0,
+                                    &right.1.join(&path),
+                                )
+                                .unwrap_or(true)
+                        }
+                    };
+                    if !same {
+                        self.out.push(difference(Some(l), Some(r)));
+                    }
+                }
+                (l, r) => self.out.push(difference(l, r)),
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

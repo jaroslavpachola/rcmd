@@ -243,8 +243,8 @@ impl App {
         }
         self.close_find();
         match key {
-            KeyCode::F(5) => self.open_transfer_of(false, targets),
-            KeyCode::F(6) => self.open_transfer_of(true, targets),
+            KeyCode::F(5) => self.open_transfer_of(Carry::Copy, targets),
+            KeyCode::F(6) => self.open_transfer_of(Carry::Move, targets),
             _ => self.open_delete_of(false, targets),
         }
     }

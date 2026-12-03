@@ -1911,10 +1911,10 @@ impl App {
         self.remember(&dialog.field);
         match dialog.action {
             InputAction::CopyTo { sources } => {
-                self.route_transfer(sources, &value, false, TransferOpts::default(), None);
+                self.route_transfer(sources, &value, Carry::Copy, TransferOpts::default(), None);
             }
             InputAction::MoveTo { sources } => {
-                self.route_transfer(sources, &value, true, TransferOpts::default(), None);
+                self.route_transfer(sources, &value, Carry::Move, TransferOpts::default(), None);
             }
             InputAction::Mkdir => {
                 if self.panels[self.active].is_remote() {
@@ -2119,7 +2119,7 @@ impl App {
         // a queued job is held from the moment it is made, so it cannot
         // have begun before it is told to wait
         fsops::hold_new_jobs(queue);
-        self.route_transfer(d.sources, &dest, d.is_move, d.opts, rename);
+        self.route_transfer(d.sources, &dest, d.carry, d.opts, rename);
         fsops::hold_new_jobs(false);
         // every route ends in one pushed job, or in a status message and
         // no job at all

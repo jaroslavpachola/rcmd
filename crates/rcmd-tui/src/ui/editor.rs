@@ -86,7 +86,6 @@ fn gutter_line(line: Option<usize>, marked: bool, change: u8, width: usize) -> L
 
 /// One editor line as styled spans: syntax colors, selection overlay,
 /// tab expansion and horizontal clipping in a single pass.
-#[allow(clippy::too_many_arguments)]
 fn editor_line(
     text: &str,
     spans: &[(usize, usize, [u8; 3])],
