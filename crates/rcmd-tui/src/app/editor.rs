@@ -1413,3 +1413,30 @@ impl App {
         }
     }
 }
+
+/// One position past the cursor, so "search next" skips the current hit.
+fn next_pos(ed: &rcmd_edit::Editor) -> rcmd_edit::Pos {
+    let c = ed.cursor;
+    if c.col < ed.line_len(c.line) {
+        rcmd_edit::Pos {
+            line: c.line,
+            col: c.col + 1,
+        }
+    } else if c.line + 1 < ed.line_count() {
+        rcmd_edit::Pos {
+            line: c.line + 1,
+            col: 0,
+        }
+    } else {
+        rcmd_edit::Pos { line: 0, col: 0 }
+    }
+}
+
+/// Jump to a match and select it so the hit is visible.
+fn select_match(ed: &mut rcmd_edit::Editor, m: rcmd_edit::Match) {
+    let end = ed.after_match(m);
+    ed.goto(m.pos, false);
+    if m.len > 0 {
+        ed.goto(end, true);
+    }
+}

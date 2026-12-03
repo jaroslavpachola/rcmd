@@ -733,3 +733,350 @@ fn decompress_to_scratch(
     }
     Ok(temp)
 }
+
+fn line_segs(v: &mut Viewer, idx: usize, cols: usize) -> usize {
+    match v.file.line(idx) {
+        Ok(Some(line)) => ui::expand_line(&line).chars().count().div_ceil(cols).max(1),
+        _ => 1,
+    }
+}
+
+fn line_exists(v: &mut Viewer, idx: usize) -> bool {
+    matches!(v.file.line(idx), Ok(Some(_)))
+}
+
+fn viewer_scroll_wrapped(v: &mut Viewer, delta: isize) {
+    let cols = v.cols.max(1);
+    if delta >= 0 {
+        for _ in 0..delta {
+            if v.top_seg + 1 < line_segs(v, v.top, cols) {
+                v.top_seg += 1;
+            } else if line_exists(v, v.top + 1) {
+                v.top += 1;
+                v.top_seg = 0;
+            } else {
+                break;
+            }
+        }
+    } else {
+        for _ in 0..delta.unsigned_abs() {
+            if v.top_seg > 0 {
+                v.top_seg -= 1;
+            } else if v.top > 0 {
+                v.top -= 1;
+                v.top_seg = line_segs(v, v.top, cols).saturating_sub(1);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+/// Write the pending bytes out. The file keeps its length - a hex
+/// editor replaces bytes and never moves them - so this is a handful of
+/// writes into the file that is already there, not a rewrite.
+fn hex_save(v: &mut Viewer) {
+    if v.hex_edits.is_empty() {
+        v.note = Some(" nothing changed ".into());
+        return;
+    }
+    if let Some(why) = v.editable() {
+        v.note = Some(why.into());
+        return;
+    }
+    let edits: Vec<(u64, u8)> = v.hex_edits.iter().map(|(&at, &b)| (at, b)).collect();
+    match rcmd_core::view::patch_bytes(&v.source, &edits) {
+        Ok(()) => {
+            v.note = Some(format!(" {} bytes written ", edits.len()));
+            v.hex_edits.clear();
+            v.hex_undo.clear();
+            // the text under the hex changed too
+            if let Some(hl) = v.hl.as_mut() {
+                hl.invalidate_from(0);
+            }
+        }
+        Err(err) => v.note = Some(format!(" save: {err} ")),
+    }
+}
+
+/// Keep the hex cursor on screen after it moves.
+fn hex_follow(v: &mut Viewer, rows: usize) {
+    let row = v.hex_cursor / 16;
+    if row < v.hex_top {
+        v.hex_top = row;
+    } else if row >= v.hex_top + rows as u64 {
+        v.hex_top = row - rows as u64 + 1;
+    }
+}
+
+/// One key while the hex cursor is on. True = the key was the file's
+/// rather than the viewer's, so nothing else may look at it - "q" is a
+/// byte here, not the command to quit.
+fn hex_edit_key(v: &mut Viewer, key: KeyEvent, rows: usize) -> bool {
+    let last = v.file.size.saturating_sub(1);
+    let step = |v: &mut Viewer, delta: i64| {
+        v.hex_cursor = v.hex_cursor.saturating_add_signed(delta).min(last);
+        v.hex_low = false;
+        hex_follow(v, rows);
+    };
+    match key.code {
+        KeyCode::Esc => {
+            v.hex_edit = false;
+            v.note = Some(" viewing ".into());
+        }
+        KeyCode::Tab | KeyCode::BackTab => {
+            v.hex_ascii = !v.hex_ascii;
+            v.hex_low = false;
+        }
+        // Ctrl+Z: the last byte change taken back, and the cursor on it
+        KeyCode::Char('z') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            match v.hex_undo.pop() {
+                Some((at, before)) => {
+                    match before {
+                        Some(byte) => v.hex_edits.insert(at, byte),
+                        None => v.hex_edits.remove(&at),
+                    };
+                    v.hex_cursor = at;
+                    v.hex_low = false;
+                    hex_follow(v, rows);
+                }
+                None => v.note = Some(" nothing to undo ".into()),
+            }
+        }
+        KeyCode::Left | KeyCode::Backspace => step(v, -1),
+        KeyCode::Right => step(v, 1),
+        KeyCode::Up => step(v, -16),
+        KeyCode::Down => step(v, 16),
+        KeyCode::PageUp => step(v, -16 * rows as i64),
+        KeyCode::PageDown => step(v, 16 * rows as i64),
+        KeyCode::Home => {
+            v.hex_cursor -= v.hex_cursor % 16;
+            v.hex_low = false;
+        }
+        KeyCode::End => {
+            v.hex_cursor = (v.hex_cursor - v.hex_cursor % 16 + 15).min(last);
+            v.hex_low = false;
+        }
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            if v.file.size == 0 {
+                v.note = Some(" the file is empty ".into());
+                return true;
+            }
+            let at = v.hex_cursor;
+            let old = v.byte_at(at).unwrap_or(0);
+            if v.hex_ascii {
+                // the text column takes the character itself
+                if !c.is_ascii() {
+                    v.note = Some(" one byte per character here: type it in hex ".into());
+                    return true;
+                }
+                let before = v.hex_edits.insert(at, c as u8);
+                v.hex_undo.push((at, before));
+                step(v, 1);
+            } else if let Some(digit) = c.to_digit(16) {
+                // the hex column takes the two halves in turn
+                let byte = if v.hex_low {
+                    (old & 0xf0) | digit as u8
+                } else {
+                    (old & 0x0f) | (digit as u8) << 4
+                };
+                let before = v.hex_edits.insert(at, byte);
+                // a byte is one step back, whichever half was typed last
+                if !v.hex_low {
+                    v.hex_undo.push((at, before));
+                }
+                if v.hex_low {
+                    step(v, 1);
+                } else {
+                    v.hex_low = true;
+                }
+            } else {
+                v.note = Some(" hex digits here; Tab switches to the text column ".into());
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn viewer_scroll(v: &mut Viewer, delta: isize, rows: usize) {
+    if v.wrap && !v.hex {
+        viewer_scroll_wrapped(v, delta);
+        return;
+    }
+    if v.hex {
+        let total_rows = v.file.size.div_ceil(16);
+        let cap = total_rows.saturating_sub(rows as u64);
+        v.hex_top = if delta < 0 {
+            v.hex_top.saturating_sub(delta.unsigned_abs() as u64)
+        } else {
+            (v.hex_top + delta as u64).min(cap)
+        };
+    } else if delta < 0 {
+        v.top = v.top.saturating_sub(delta.unsigned_abs());
+    } else {
+        let want = v.top + delta as usize;
+        let _ = v.file.ensure_lines(want + rows + 1);
+        let cap = v.file.known_lines().saturating_sub(rows);
+        v.top = want.min(cap);
+    }
+}
+
+fn viewer_end(v: &mut Viewer, rows: usize) {
+    if v.hex {
+        v.hex_top = v.file.size.div_ceil(16).saturating_sub(rows as u64);
+    } else if let Ok(total) = v.file.total_lines() {
+        if v.wrap {
+            let cols = v.cols.max(1);
+            v.top = total.saturating_sub(1);
+            v.top_seg = line_segs(v, v.top, cols).saturating_sub(1);
+        } else {
+            v.top = total.saturating_sub(rows);
+        }
+    }
+}
+
+/// Take the viewer where a goto input says. The three forms - a line,
+/// a byte offset, a share of the file - are told apart by how the
+/// number is written, so there is one field rather than a radio.
+fn viewer_goto(v: &mut Viewer, input: &str) {
+    let Some(goto) = rcmd_core::view::parse_goto(input) else {
+        v.note = Some(" not a line, offset (0x1f or 31b) or percent ".into());
+        return;
+    };
+    match v.file.goto_line(goto) {
+        Ok(line) => {
+            v.top = line;
+            v.top_seg = 0;
+            v.found = None;
+            // the hex view goes to the byte itself: an offset names it,
+            // a line or a percentage names where that line starts.
+            // `hex_top` counts rows of sixteen, not bytes.
+            let offset = match goto {
+                rcmd_core::view::Goto::Offset(offset) => offset.min(v.file.size),
+                _ => v.file.offset_of_line(line).unwrap_or(0),
+            };
+            let cap = v.file.size.div_ceil(16).saturating_sub(v.rows as u64);
+            v.hex_top = (offset / 16).min(cap);
+            if v.hex_edit {
+                v.hex_cursor = offset.min(v.file.size.saturating_sub(1));
+                v.hex_low = false;
+            }
+        }
+        Err(err) => v.note = Some(format!(" {err} ")),
+    }
+}
+
+pub(super) fn viewer_search(v: &mut Viewer, from: usize, is_next: bool) {
+    viewer_search_way(v, from, is_next, false);
+}
+
+/// ...the other way from the one the dialog asked: `N` after `n`.
+fn viewer_search_way(v: &mut Viewer, from: usize, is_next: bool, flip: bool) {
+    if v.hex {
+        return viewer_search_hex(v, is_next, flip);
+    }
+    // in nroff mode the search runs over what the overstrikes spell,
+    // which is what is on the screen to be looked for
+    let mut search = Search {
+        nroff: v.nroff,
+        ..v.search.to_search()
+    };
+    search.backwards ^= flip;
+    let mut found = v.file.find(from, &search);
+    // past the last hit, round to the other end once, as less does
+    let mut wrapped = false;
+    if is_next && matches!(found, Ok(None)) {
+        let restart = if search.backwards {
+            v.file.total_lines().unwrap_or(0).saturating_sub(1)
+        } else {
+            0
+        };
+        found = v.file.find(restart, &search);
+        wrapped = true;
+    }
+    match found {
+        Ok(Some(idx)) => {
+            v.found = Some(idx);
+            v.hex_hit = None;
+            v.top = idx.saturating_sub(2);
+            v.top_seg = 0;
+            if wrapped {
+                v.note = Some(" search wrapped around ".into());
+            } else if !is_next {
+                v.note = match_count(v, &search);
+            }
+        }
+        Ok(None) => not_found(v, is_next),
+        Err(err) => v.note = Some(format!(" {err} ")),
+    }
+}
+
+/// How many lines the search matches, said once when it first finds
+/// one - for a file small enough to read through without making the
+/// search itself wait.
+fn match_count(v: &mut Viewer, search: &Search) -> Option<String> {
+    const COUNTABLE: u64 = 32 * 1024 * 1024;
+    if v.file.size > COUNTABLE {
+        return None;
+    }
+    let count = v.file.count_matching(search).ok()?;
+    Some(match count {
+        1 => " 1 line matches ".into(),
+        n => format!(" {n} lines match - n next, N previous "),
+    })
+}
+
+/// A search from the hex view stays in it: the hit is a byte range,
+/// shown where it is, rather than a line in a text view the search
+/// used to switch to. It starts at the cursor, or the top of the view,
+/// and "next" steps past the last hit whichever way it goes.
+fn viewer_search_hex(v: &mut Viewer, is_next: bool, flip: bool) {
+    let mut search = v.search.to_search();
+    search.backwards ^= flip;
+    let from = match v.hex_hit {
+        Some((at, _)) if is_next && !search.backwards => at + 1,
+        Some((at, _)) if is_next => at,
+        _ if v.hex_edit => v.hex_cursor,
+        _ => v.hex_top * 16,
+    };
+    match v.file.find_offset(from, &search) {
+        Ok(Some((at, len))) => {
+            v.hex_hit = Some((at, len));
+            v.found = v.file.line_at_offset(at).ok();
+            if let Some(line) = v.found {
+                v.top = line.saturating_sub(2);
+                v.top_seg = 0;
+            }
+            if v.hex_edit {
+                v.hex_cursor = at;
+                v.hex_low = false;
+            }
+            // a couple of rows of context above, as the text view has
+            let row = at / 16;
+            let rows = v.rows.max(1) as u64;
+            if row < v.hex_top || row >= v.hex_top + rows {
+                v.hex_top = row.saturating_sub(2.min(rows - 1));
+            }
+        }
+        Ok(None) => not_found(v, is_next),
+        Err(err) => v.note = Some(format!(" {err} ")),
+    }
+}
+
+fn not_found(v: &mut Viewer, is_next: bool) {
+    v.found = None;
+    v.hex_hit = None;
+    v.note = Some(
+        if is_next {
+            " no more matches "
+        } else {
+            " not found "
+        }
+        .into(),
+    );
+}
