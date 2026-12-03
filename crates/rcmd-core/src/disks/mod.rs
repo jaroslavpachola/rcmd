@@ -138,6 +138,17 @@ pub fn parse_mountinfo(text: &str) -> Vec<Mounted> {
     out
 }
 
+/// What became of asking a mount point its sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// It answered.
+    Known(Sizes),
+    /// It answered that it could not say.
+    Unknown,
+    /// It had not answered by the deadline: a server gone away.
+    Stalled,
+}
+
 /// What a `statvfs` says, in bytes and inodes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Sizes {
@@ -163,9 +174,9 @@ fn statvfs(point: &str) -> Option<Sizes> {
 
 /// The sizes of every point, each asked on a thread of its own and
 /// waited for together: one server that does not answer costs
-/// [`STAT_WAIT`] once, not once a mount. `None` for one that did not
+/// [`STAT_WAIT`] once, not once a mount. `Stalled` for one that did not
 /// answer in time; a thread still stuck is left to finish on its own.
-fn sizes_of(points: &[String]) -> Vec<Option<Option<Sizes>>> {
+fn sizes_of(points: &[String]) -> Vec<Asked> {
     let (tx, rx) = mpsc::channel();
     for (i, point) in points.iter().enumerate() {
         let (tx, point) = (tx.clone(), point.clone());
@@ -174,11 +185,11 @@ fn sizes_of(points: &[String]) -> Vec<Option<Option<Sizes>>> {
         });
     }
     drop(tx);
-    let mut out = vec![None; points.len()];
+    let mut out = vec![Asked::Stalled; points.len()];
     let deadline = std::time::Instant::now() + STAT_WAIT;
     while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
         match rx.recv_timeout(left) {
-            Ok((i, sizes)) => out[i] = Some(sizes),
+            Ok((i, sizes)) => out[i] = sizes.map_or(Asked::Unknown, Asked::Known),
             Err(_) => break,
         }
     }
@@ -207,8 +218,11 @@ pub fn volumes_from(mountinfo: Option<&str>) -> Vec<Volume> {
         .into_iter()
         .zip(sizes)
         .map(|(m, sizes)| {
-            let stalled = sizes.is_none();
-            let s = sizes.flatten().unwrap_or_default();
+            let stalled = sizes == Asked::Stalled;
+            let s = match sizes {
+                Asked::Known(s) => s,
+                Asked::Unknown | Asked::Stalled => Sizes::default(),
+            };
             Volume {
                 pseudo: m.bind || is_pseudo(&m.fstype) || (!stalled && s.total == 0),
                 point: m.point,

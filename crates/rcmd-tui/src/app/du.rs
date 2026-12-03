@@ -8,6 +8,36 @@ use super::*;
 const FREE_SPACE_AGE: Duration = Duration::from_secs(3);
 
 /// A running Ctrl+Space directory-size scan.
+/// A panel's order: what disk usage mode keeps of the one it replaces,
+/// to put it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Order {
+    pub key: rcmd_core::panel::SortKey,
+    pub reverse: bool,
+    pub mix_dirs: bool,
+    pub use_groups: bool,
+}
+
+impl Order {
+    /// The order `panel` has now.
+    fn of(panel: &rcmd_core::panel::Panel) -> Order {
+        Order {
+            key: panel.sort_key,
+            reverse: panel.sort_reverse,
+            mix_dirs: panel.mix_dirs,
+            use_groups: panel.use_groups,
+        }
+    }
+
+    /// Give `panel` this order back.
+    fn restore(self, panel: &mut rcmd_core::panel::Panel) {
+        panel.sort_key = self.key;
+        panel.sort_reverse = self.reverse;
+        panel.mix_dirs = self.mix_dirs;
+        panel.use_groups = self.use_groups;
+    }
+}
+
 pub(super) struct DuJob {
     rx: std::sync::mpsc::Receiver<(u64, u64)>,
     panel: usize,
@@ -160,21 +190,13 @@ impl App {
         let side = self.active;
         let panel = &mut self.panels[side];
         match self.du_mode[side].take() {
-            Some((key, reverse, mix, groups)) => {
-                panel.sort_key = key;
-                panel.sort_reverse = reverse;
-                panel.mix_dirs = mix;
-                panel.use_groups = groups;
+            Some(was) => {
+                was.restore(panel);
                 panel.resort();
                 self.status = Some(" disk usage off ".into());
             }
             None => {
-                self.du_mode[side] = Some((
-                    panel.sort_key,
-                    panel.sort_reverse,
-                    panel.mix_dirs,
-                    panel.use_groups,
-                ));
+                self.du_mode[side] = Some(Order::of(panel));
                 // biggest first, directories among the files, and no
                 // group keeping a big one down
                 panel.sort_key = rcmd_core::panel::SortKey::Size;

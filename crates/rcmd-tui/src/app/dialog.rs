@@ -2308,7 +2308,7 @@ impl App {
         // disk usage mode has them off for now, and puts back what it
         // found
         match self.du_mode[d.panel].as_mut() {
-            Some(was) => was.3 = d.use_here,
+            Some(was) => was.use_groups = d.use_here,
             None => self.panels[d.panel].use_groups = d.use_here,
         }
         for panel in &mut self.panels {

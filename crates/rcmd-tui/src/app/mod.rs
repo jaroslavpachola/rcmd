@@ -61,6 +61,21 @@ pub const ESC_TIMEOUT_MS: u64 = 250;
 /// Command lines kept across sessions (in the state file).
 const HISTORY_CAP: usize = 100;
 
+/// What a job left alone: its title, and each path it skipped with why.
+pub struct SkipReport {
+    pub title: String,
+    pub skips: Vec<(PathBuf, String)>,
+}
+
+/// What remote-control subscribers were last told of the active panel:
+/// where it is, the name under its cursor, how many are marked.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Told {
+    dir: String,
+    cursor: String,
+    marked: usize,
+}
+
 /// Where [`App::route_exec`] sends a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecRoute {
@@ -108,6 +123,7 @@ mod viewer;
 mod watch;
 
 use clipboard::{clip_file_read, clipboard_get, clipboard_set};
+pub use du::Order;
 use du::{DuJob, DuNext};
 pub use editor::*;
 pub use forms::*;
@@ -656,9 +672,8 @@ pub struct App {
     pub quick_search: Option<QuickSearch>,
     /// M-h inside a text field: that field's history as a list.
     pub field_popup: Option<FieldPopup>,
-    /// The last job that skipped anything: its title, and what it left
-    /// alone with why.
-    pub last_report: Option<(String, Vec<(PathBuf, String)>)>,
+    /// The last job that skipped anything.
+    pub last_report: Option<SkipReport>,
     /// The find results a viewer or editor was opened from, which M-.
     /// and M-, walk.
     pub hit_walk: Option<HitWalk>,
@@ -695,7 +710,7 @@ pub struct App {
     /// Scripts listening for what the panels do, each with the kinds
     /// of event it asked for; and what they were last told.
     subscribers: Vec<(Vec<String>, std::sync::mpsc::Sender<String>)>,
-    told: (String, String, usize),
+    told: Told,
     /// Where the panels have been, this session and every one before:
     /// the hotlist's recent half is ranked by it. Merged back into the
     /// state file on the way out.
@@ -740,9 +755,9 @@ pub struct App {
     pub git_info: [Option<(PathBuf, git::GitStatus)>; 2],
     /// Directory a scan was already dispatched for; None forces a rescan.
     git_seen: [Option<PathBuf>; 2],
-    /// Disk usage mode, per panel, with the order it replaced - the
-    /// key, reverse and mix-directories switches - to go back to.
-    pub du_mode: [Option<(rcmd_core::panel::SortKey, bool, bool, bool)>; 2],
+    /// Disk usage mode, per panel, with the order it replaced, to go
+    /// back to.
+    pub du_mode: [Option<Order>; 2],
     /// The directory each panel's sizes were last filled in for.
     du_seen: [Option<PathBuf>; 2],
     /// Every directory sized this session, by path: climbing back up

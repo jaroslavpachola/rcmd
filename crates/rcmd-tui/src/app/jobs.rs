@@ -398,7 +398,10 @@ impl App {
             }
             any_done = true;
             if !job.skips.is_empty() {
-                self.last_report = Some((job.title.clone(), std::mem::take(&mut job.skips)));
+                self.last_report = Some(SkipReport {
+                    title: job.title.clone(),
+                    skips: std::mem::take(&mut job.skips),
+                });
             }
             let report = if self.last_report.is_some() && skipped > 0 {
                 " - C-x r says why"

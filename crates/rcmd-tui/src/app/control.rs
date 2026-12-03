@@ -41,26 +41,26 @@ impl App {
             return;
         }
         let panel = &self.panels[self.active];
-        let now = (
-            panel.display_path(),
-            panel
+        let now = Told {
+            dir: panel.display_path(),
+            cursor: panel
                 .selected()
                 .map(|e| panel.name_of(e))
                 .unwrap_or_default(),
-            panel.marked.len(),
-        );
+            marked: panel.marked.len(),
+        };
         if now == self.told {
             return;
         }
         let mut events = Vec::new();
-        if now.0 != self.told.0 {
-            events.push(("cd", format!("cd {}", now.0)));
+        if now.dir != self.told.dir {
+            events.push(("cd", format!("cd {}", now.dir)));
         }
-        if now.1 != self.told.1 || now.0 != self.told.0 {
-            events.push(("cursor", format!("cursor {}", now.1)));
+        if now.cursor != self.told.cursor || now.dir != self.told.dir {
+            events.push(("cursor", format!("cursor {}", now.cursor)));
         }
-        if now.2 != self.told.2 {
-            events.push(("marks", format!("marks {}", now.2)));
+        if now.marked != self.told.marked {
+            events.push(("marks", format!("marks {}", now.marked)));
         }
         self.told = now;
         // a subscriber that has gone away is found out by the send

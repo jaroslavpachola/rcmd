@@ -8,7 +8,7 @@ impl App {
     /// Collect finished git scans and dispatch new ones when a local
     /// panel sits in a directory we have no (fresh) status for.
     pub(super) fn git_tick(&mut self) {
-        while let Ok((side, dir, status)) = self.git_rx.try_recv() {
+        while let Ok(git::Scanned { side, dir, status }) = self.git_rx.try_recv() {
             let panel = &self.panels[side];
             if panel.is_local() && panel.cwd == dir {
                 self.git_info[side] = status.map(|s| (dir, s));

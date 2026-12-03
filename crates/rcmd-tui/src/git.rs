@@ -21,9 +21,14 @@ pub struct GitStatus {
     pub marks: HashMap<OsString, char>,
 }
 
-/// A finished scan: which side asked, for which directory, and what it
-/// found (`None` outside a repository).
-pub type Scanned = (usize, PathBuf, Option<GitStatus>);
+/// A finished scan.
+pub struct Scanned {
+    /// The panel side that asked.
+    pub side: usize,
+    pub dir: PathBuf,
+    /// `None` outside a repository.
+    pub status: Option<GitStatus>,
+}
 
 /// One panel side's git scans, on one thread that lives as long as this
 /// does. A directory asked for while another is being scanned waits;
@@ -77,7 +82,7 @@ impl Scanner {
                     }
                 };
                 let status = scan(&dir);
-                if results.send((side, dir, status)).is_err() {
+                if results.send(Scanned { side, dir, status }).is_err() {
                     return;
                 }
             }
@@ -715,7 +720,7 @@ mod index_tests {
         }
         let got: Vec<_> = (0..2)
             .map(|_| rx.recv_timeout(wait).unwrap())
-            .map(|(side, dir, _)| (side, dir))
+            .map(|scanned| (scanned.side, scanned.dir))
             .collect();
         assert_eq!(
             got,

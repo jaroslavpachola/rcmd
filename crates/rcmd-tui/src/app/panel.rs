@@ -3633,7 +3633,7 @@ impl App {
     /// in the viewer - where it can be searched and scrolled like any
     /// file. The count on the status line said how many; this says what.
     fn show_job_report(&mut self) {
-        let Some((title, skips)) = &self.last_report else {
+        let Some(SkipReport { title, skips }) = &self.last_report else {
             self.status = Some(" no job has skipped anything ".into());
             return;
         };
