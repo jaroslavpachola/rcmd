@@ -61,6 +61,60 @@ pub const ESC_TIMEOUT_MS: u64 = 250;
 /// Command lines kept across sessions (in the state file).
 const HISTORY_CAP: usize = 100;
 
+/// Everything that moves on its own, each with how [`App::tick`] takes
+/// in its news and whether it is still going - which keeps the loop
+/// polling briskly. A new one is added here, once: the two halves were
+/// two lists, a call in `tick` and a term in its `busy`, kept in step
+/// by hand.
+type Source = (fn(&mut App), fn(&App) -> bool);
+const SOURCES: &[Source] = &[
+    (App::drain_remote, |_| false),
+    (App::drain_job, |app| !app.jobs.is_empty()),
+    (App::drain_find, |app| app.find.is_some()),
+    (
+        |app| {
+            app.drain_fuzzy();
+        },
+        |app| matches!(&app.dialog, Some(Dialog::Fuzzy(d)) if d.walking.is_some()),
+    ),
+    (App::drain_connect, |app| app.connect.is_some()),
+    (App::drain_du, |app| app.du.is_some()),
+    (App::drain_compare, |app| app.compare.is_some()),
+    (App::drain_sync_scan, |app| app.sync_scan.is_some()),
+    (
+        |app| {
+            if app.poll_diff() {
+                app.dirty = true;
+            }
+        },
+        |app| app.diff().is_some_and(DiffView::is_pending),
+    ),
+    (App::drain_panelize, |app| app.panelize.is_some()),
+    (App::poll_loads, |app| {
+        app.panels.iter().any(Panel::is_loading)
+    }),
+    (App::update_watches, |_| false),
+    // a change waiting on a dialog to close is not something to spin
+    // over: it cannot be acted on until the dialog goes
+    (App::tick_watch, |app| {
+        app.watch_can_fire()
+            && app
+                .watch
+                .as_ref()
+                .is_some_and(|w| w.dirty.iter().any(Option::is_some))
+    }),
+    (App::follow_tick, |app| {
+        app.viewer().is_some_and(|v| v.follow)
+    }),
+    (App::update_quick_view, |_| false),
+    (App::git_tick, |_| false),
+    (App::du_tick, |_| false),
+    (App::disk_tick, |_| false),
+    (App::subshell_tick, |app| {
+        app.subshell.as_ref().is_some_and(|s| !s.ready())
+    }),
+];
+
 /// What a job left alone: its title, and each path it skipped with why.
 pub struct SkipReport {
     pub title: String,
@@ -1085,27 +1139,9 @@ impl App {
         // arrive with nothing else moving to draw them
         let status_before = self.status.clone();
         self.note_visits();
-        self.drain_remote();
-        self.drain_job();
-        self.drain_find();
-        let fuzzy = self.drain_fuzzy();
-        self.drain_connect();
-        self.drain_du();
-        self.drain_compare();
-        self.drain_sync_scan();
-        if self.poll_diff() {
-            self.dirty = true;
+        for (take_in, _) in SOURCES {
+            take_in(self);
         }
-        self.drain_panelize();
-        self.poll_loads();
-        self.update_watches();
-        self.tick_watch();
-        self.follow_tick();
-        self.update_quick_view();
-        self.git_tick();
-        self.du_tick();
-        self.disk_tick();
-        self.subshell_tick();
         // an abandoned ESC prefix becomes a real Escape, like MC
         if let Some(at) = self.esc_at
             && at.elapsed() >= Duration::from_millis(self.config.esc_timeout_ms)
@@ -1117,30 +1153,10 @@ impl App {
         if self.status != status_before {
             self.dirty = true;
         }
-        let loading = self.panels.iter().any(Panel::is_loading);
-        // a change waiting on a dialog to close is not something
-        // to spin over: it cannot be acted on until the dialog goes
-        let watch_pending = self.watch_can_fire()
-            && self
-                .watch
-                .as_ref()
-                .is_some_and(|w| w.dirty.iter().any(Option::is_some));
-        // "busy" is anything that moves on its own: a job's
-        // progress, a listing still arriving, a followed file
-        !self.jobs.is_empty()
-            || self.compare.is_some()
-            || self.sync_scan.is_some()
-            || self.panelize.is_some()
-            || self.find.is_some()
-            || (fuzzy && matches!(&self.dialog, Some(Dialog::Fuzzy(d)) if d.walking.is_some()))
-            || self.connect.is_some()
-            || self.du.is_some()
-            || loading
-            || watch_pending
-            || self.esc_at.is_some()
-            || self.subshell.as_ref().is_some_and(|s| !s.ready())
-            || self.viewer().is_some_and(|v| v.follow)
-            || self.diff().is_some_and(DiffView::is_pending)
+        // "busy" is anything that moves on its own: a job's progress, a
+        // listing still arriving, a followed file - or a lone Esc
+        // waiting to see whether a key follows it
+        self.esc_at.is_some() || SOURCES.iter().any(|(_, going)| going(self))
     }
 
     /// The session is over: quit was asked for, or the last screen of a
