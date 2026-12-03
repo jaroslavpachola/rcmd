@@ -2155,7 +2155,13 @@ def test_diskusage():
     s = Session(play, home)
     s.send(b"\x1bx", wait=STEP)
     s.send(b"disk-usage\r", wait=STEP * 2)
-    wait_for(s, "[##########]", timeout=10)
+    # the files show their sizes at once and mid.bin the whole bar; the
+    # directories are summed after, and the order is right once zzz-big
+    # has the bar
+    deadline = time.time() + 10
+    while time.time() < deadline and not any(
+            "zzz-big" in l and "[##########]" in l for l in s.screen().split("\n")):
+        s.drain(0.2)
     left = [line[:COLS // 2] for line in s.screen().split("\n")]
     # listing rows carry a bar; the status line names a directory too
     names = [l for l in left if "[" in l and ("zzz-big" in l or "mid.bin" in l
