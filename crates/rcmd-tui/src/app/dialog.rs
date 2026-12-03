@@ -1070,7 +1070,7 @@ impl App {
                 let warning = ui::init_theme(name);
                 self.repaint = true;
                 let saved = name.clone();
-                if let Err(err) = state::update(|s| s.theme = Some(saved)) {
+                if let Err(err) = self.update_state(|s| s.theme = Some(saved)) {
                     self.status = Some(format!(" could not save state: {err} "));
                 } else {
                     self.status = Some(match warning {
@@ -1851,7 +1851,7 @@ impl App {
         // does not hold keeps following the config, so an edit there
         // is not shadowed by a value nobody chose in the UI.
         let after = self.config.clone();
-        if let Err(err) = state::update(move |s| {
+        if let Err(err) = self.update_state(move |s| {
             macro_rules! changed {
                 ($($field:ident),+ $(,)?) => {$(
                     if before.$field != after.$field {
@@ -2303,7 +2303,7 @@ impl App {
             .collect();
         let (groups, warnings) = crate::config::SortGroupRule::compile(&rules);
         let groups = (!groups.is_empty()).then(|| Arc::new(groups));
-        let saved = crate::state::update(|s| s.sort_group = Some(rules.clone()));
+        let saved = self.update_state(|s| s.sort_group = Some(rules.clone()));
         self.config.sort_group = rules;
         // disk usage mode has them off for now, and puts back what it
         // found

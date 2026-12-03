@@ -355,7 +355,7 @@ impl App {
             }
         }
         let memory = dialog.memory();
-        if let Err(err) = state::update(move |s| s.find = Some(memory)) {
+        if let Err(err) = self.update_state(move |s| s.find = Some(memory)) {
             self.status = Some(format!(" could not save state: {err} "));
         }
         let max_depth = match (dialog.recursive, dialog.depth.value.trim()) {
@@ -523,7 +523,7 @@ impl App {
         }
         let start = self.panels[self.active].local_cwd().display().to_string();
         // the last question, from this session or the one before
-        let last = state::load().0.find.unwrap_or_default();
+        let last = self.load_state().find.unwrap_or_default();
         self.dialog = Some(Dialog::Find(Box::new(FindDialog::from_memory(start, last))));
     }
 
@@ -566,7 +566,7 @@ impl App {
             self.config.panelize.remove(row);
         }
         let list = self.config.panelize.clone();
-        if let Err(err) = state::update(move |s| s.panelize = Some(list)) {
+        if let Err(err) = self.update_state(move |s| s.panelize = Some(list)) {
             self.status = Some(format!(" could not save state: {err} "));
         }
     }

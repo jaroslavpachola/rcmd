@@ -108,7 +108,7 @@ impl App {
     }
 
     pub fn saved_connections(&self) -> Vec<crate::state::SavedConnection> {
-        crate::state::load().0.connections
+        self.load_state().connections
     }
 
     pub(super) fn on_connections_key(&mut self, mut row: usize, key: KeyEvent) {
@@ -138,7 +138,7 @@ impl App {
                 if let Some(conn) = saved.get(row) {
                     let name = conn.name.clone();
                     crate::keyring::forget(&conn.url);
-                    let _ = crate::state::update(|s| s.connections.retain(|c| c.name != name));
+                    let _ = self.update_state(|s| s.connections.retain(|c| c.name != name));
                     self.status = Some(format!(" forgot {name} "));
                 }
                 self.dialog = Some(Dialog::Connections(row.min(last.saturating_sub(1))));
@@ -150,7 +150,7 @@ impl App {
                     if !keep {
                         crate::keyring::forget(&url);
                     }
-                    let _ = crate::state::update(|s| {
+                    let _ = self.update_state(|s| {
                         for c in s.connections.iter_mut().filter(|c| c.name == name) {
                             c.keyring = keep;
                         }
@@ -193,7 +193,7 @@ impl App {
             key: words.next().map(str::to_string),
             keyring: false,
         };
-        let _ = crate::state::update(|s| {
+        let _ = self.update_state(|s| {
             s.connections.retain(|c| c.name != saved.name);
             s.connections.push(saved.clone());
         });

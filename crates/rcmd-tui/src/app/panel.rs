@@ -390,7 +390,7 @@ impl App {
                 self.dialog = Some(Dialog::Charset(charset_row(now)));
             }
             Action::EditConfig => {
-                let Some(path) = config::config_path() else {
+                let Some(path) = self.files.config.clone() else {
                     self.status = Some(" no config directory to put one in ".into());
                     return;
                 };
@@ -650,7 +650,7 @@ impl App {
                 let horizontal = !self.config.horizontal_split();
                 self.config.split = if horizontal { "horizontal" } else { "vertical" }.into();
                 let split = self.config.split.clone();
-                if let Err(err) = state::update(move |s| s.split = Some(split)) {
+                if let Err(err) = self.update_state(move |s| s.split = Some(split)) {
                     self.status = Some(format!(" could not save state: {err} "));
                 }
             }
@@ -1361,7 +1361,7 @@ impl App {
         let over = self.file_history.len().saturating_sub(FILE_HISTORY);
         self.file_history.drain(..over);
         let keep = self.file_history.clone();
-        let _ = state::update(move |s| s.file_history = keep);
+        let _ = self.update_state(move |s| s.file_history = keep);
     }
 
     /// Far's M-F11: what has been viewed and edited, newest first.

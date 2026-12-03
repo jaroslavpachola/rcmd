@@ -700,7 +700,7 @@ impl App {
             .editor()
             .map(|st| (st.ed.line_count(), st.ed.cursor.line));
         // on config.toml: when it was last written, to see a save
-        let config = config::config_path();
+        let config = self.files.config.clone();
         let on_config = self
             .editor()
             .is_some_and(|st| Some(&st.ed.path) == config.as_ref());
@@ -1486,7 +1486,7 @@ impl App {
             d.show_whitespace,
             d.margin,
         );
-        if let Err(err) = state::update(move |s| {
+        if let Err(err) = self.update_state(move |s| {
             s.edit_trim_trailing = Some(trim);
             s.edit_final_newline = Some(final_nl);
             s.edit_show_whitespace = Some(ws);

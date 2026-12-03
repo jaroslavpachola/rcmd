@@ -745,8 +745,20 @@ pub fn config_path() -> Option<PathBuf> {
 /// overlaid on top. Missing file → defaults; unparsable file → defaults
 /// plus a warning (never refuse to start over a config typo).
 pub fn load() -> (Config, Option<String>) {
+    load_at(
+        config_path().as_deref(),
+        crate::state::state_path().as_deref(),
+    )
+}
+
+/// [`load`] from files of the caller's choosing, for an App given its
+/// own (`App::new_in`); `None` is no such file.
+pub fn load_at(
+    config: Option<&std::path::Path>,
+    state: Option<&std::path::Path>,
+) -> (Config, Option<String>) {
     let mut warnings: Vec<String> = Vec::new();
-    let text = config_path().and_then(|path| std::fs::read_to_string(&path).ok());
+    let text = config.and_then(|path| std::fs::read_to_string(path).ok());
     let mut config = match &text {
         Some(text) => match toml::from_str(text) {
             Ok(config) => config,
@@ -758,7 +770,7 @@ pub fn load() -> (Config, Option<String>) {
         None => Config::default(),
     };
 
-    let (state, state_warning) = crate::state::load();
+    let (state, state_warning) = state.map_or_else(Default::default, crate::state::load_at);
     warnings.extend(state_warning);
     crate::state::apply(&state, &mut config);
 

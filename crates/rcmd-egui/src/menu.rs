@@ -275,15 +275,30 @@ mod tests {
     }
 
     /// A headless egui context, frame by frame. A real App underneath:
-    /// the bar is nothing without one to run its entries on.
-    fn app() -> App {
+    /// the bar is nothing without one to run its entries on - in a
+    /// directory of its own, with no config and its own state file, so
+    /// what the user has saved neither shapes the test nor is written
+    /// over by it. The directory goes with the guard.
+    fn app() -> (App, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
         let cfg = rcmd_tui::config::Config {
             subshell: false,
             ..Default::default()
         };
-        let mut app = App::new(&[], cfg, Vec::new(), &rcmd_tui::app::Startup::Panels).unwrap();
+        let files = rcmd_tui::app::AppFiles {
+            state: Some(dir.path().join("state.toml")),
+            config: None,
+        };
+        let mut app = App::new_in(
+            &[dir.path().to_path_buf()],
+            cfg,
+            Vec::new(),
+            &rcmd_tui::app::Startup::Panels,
+            files,
+        )
+        .unwrap();
         app.set_external_menubar();
-        app
+        (app, dir)
     }
 
     fn frame(
@@ -322,7 +337,7 @@ mod tests {
     fn the_windows_font_entry_is_reached_by_letter() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let ctx = egui::Context::default();
-        let mut app = app();
+        let (mut app, _dir) = app();
         let mut focus = false;
         frame(&ctx, &mut app, Vec::new(), &mut focus);
         app.on_key(KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
@@ -356,7 +371,7 @@ mod tests {
     fn f9_opens_the_bar_and_letters_walk_it() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let ctx = egui::Context::default();
-        let mut app = app();
+        let (mut app, _dir) = app();
         let mut focus = false;
         frame(&ctx, &mut app, Vec::new(), &mut focus);
         assert!(!Popup::is_any_open(&ctx));

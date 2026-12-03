@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3 (all four).
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3 (all four), C4.4 and C2.8's rest.
 C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -265,8 +265,8 @@ release when it is ready; the round need not ship at once.
   editor's 8192-byte binary sniff [read].
 - **C2.8 the env in tests.** complete.rs DONE (2026-12-03): completion
   reads `$PATH`, the variable names and `$HOME` into an `Env` once, and
-  a test builds its own; no test sets a variable now. **Left:** the
-  egui menu tests' `$HOME` (C4.4). Was: complete.rs:328 `set_var`s while other
+  a test builds its own; no test sets a variable now. The egui menu
+  tests build their App with `new_in` in a temp directory (2026-12-03). Was: complete.rs:328 `set_var`s while other
   tests read the environment; the completion takes the variables it
   looks at as an argument. rcmd-egui's menu tests (menu.rs:279) build
   an `App` from the real `$HOME`'s config and state; they get a temp
@@ -338,7 +338,14 @@ The terminal's `App::run` (app/mod.rs:4338) and the window's `Gui::ui`
   both `main.rs` make (theme, colour spec, tab size, formats, user
   syntax dir, syntax theme), returning the warnings. `set_tab_size`
   once, not twice. egui says why it skips `-l` or takes it.
-- **C4.4** `App::new_in(dirs)` taking its config and state paths, so
+- **C4.4** - DONE (2026-12-03): `App::new_in(.., AppFiles)`, the state
+  and config paths an App keeps and reads; `App::new` takes them from
+  the environment. The state file is read once at start, and the App's
+  own reads and writes - the hotlist, the find memory, the split,
+  connections, sort groups, the session - go through `load_state` and
+  `update_state`; `config::load_at` reloads from the App's config. A
+  text field's history still reads the state file itself. Was:
+  `App::new_in(dirs)` taking its config and state paths, so
   tests build an `App` in a temp directory; `App::new` reads
   `state.toml` once instead of five times (app/mod.rs:3860-3965).
 - **C4.5** Unit tests for what moved: the frame decision, the exec

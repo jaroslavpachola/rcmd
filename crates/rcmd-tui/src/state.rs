@@ -472,7 +472,8 @@ pub fn save_session(app: &crate::app::App) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    update(|s| {
+    // the App's own state file: a test's App writes to its own
+    app.update_state(|s| {
         s.show_hidden = Some(show_hidden);
         s.sort_key = Some(sort_key);
         s.sort_reverse = Some(sort_reverse);

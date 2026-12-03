@@ -569,7 +569,28 @@ impl Startup {
     }
 }
 
+/// Where an App keeps its state and reads its config: the user's own,
+/// as the environment names them, or a test's.
+#[derive(Clone, Debug, Default)]
+pub struct AppFiles {
+    pub state: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+}
+
+impl AppFiles {
+    /// `$XDG_STATE_HOME/rcmd/state.toml` and `$XDG_CONFIG_HOME/rcmd/config.toml`,
+    /// or their fallbacks under `$HOME`.
+    pub fn from_env() -> AppFiles {
+        AppFiles {
+            state: state::state_path(),
+            config: config::config_path(),
+        }
+    }
+}
+
 pub struct App {
+    /// Where its state and config live.
+    files: AppFiles,
     pub panels: [Panel; 2],
     pub table_states: [TableState; 2],
     pub active: usize,
@@ -757,9 +778,29 @@ impl App {
     pub fn new(
         dirs: &[PathBuf],
         config: Config,
-        mut warnings: Vec<String>,
+        warnings: Vec<String>,
         startup: &Startup,
     ) -> Result<Self> {
+        App::new_in(dirs, config, warnings, startup, AppFiles::from_env())
+    }
+
+    /// [`App::new`] keeping its state and reading its config where
+    /// `files` says rather than where the environment does: a test's
+    /// App lives in a directory of its own, and never touches the
+    /// user's files.
+    pub fn new_in(
+        dirs: &[PathBuf],
+        config: Config,
+        mut warnings: Vec<String>,
+        startup: &Startup,
+        files: AppFiles,
+    ) -> Result<Self> {
+        // read once: what the panels, the command line and the logs
+        // start from
+        let saved = files
+            .state
+            .as_deref()
+            .map_or_else(state::State::default, |path| state::load_at(path).0);
         let cwd = std::env::current_dir().context("cannot determine current directory")?;
         let (dirs, cursors) = startup.panels(dirs)?;
         let dirs = &dirs[..];
@@ -779,7 +820,7 @@ impl App {
         } else {
             config
                 .restore_other_dir
-                .then(|| state::load().0.other_dir)
+                .then(|| saved.other_dir.clone())
                 .flatten()
                 .map(PathBuf::from)
                 .filter(|dir| dir.is_dir())
@@ -792,7 +833,7 @@ impl App {
         // each panel as it was left, where the state file says; the
         // shared settings where it does not (a first run, or a state
         // file older than per-panel looks)
-        let looks = state::load().0.panels;
+        let looks = saved.panels.clone();
         let (groups, group_warnings) = config::SortGroupRule::compile(&config.sort_group);
         warnings.extend(group_warnings);
         let groups = (!groups.is_empty()).then(|| Arc::new(groups));
@@ -861,10 +902,11 @@ impl App {
         let (git_tx, git_rx) = std::sync::mpsc::channel();
         // command history survives sessions (it lives in the state file)
         let mut cmdline = CmdLine::default();
-        cmdline.restore_history(state::load().0.cmd_history);
+        cmdline.restore_history(saved.cmd_history.clone());
         // both front ends: the window never sets these any other way
         ui::set_editor_look(&config);
         Ok(App {
+            files,
             panels: [left, right],
             table_states: [TableState::default(), TableState::default()],
             active: 0,
@@ -877,14 +919,14 @@ impl App {
             procs: None,
             disks: None,
             filter_sets_on: [Vec::new(), Vec::new()],
-            file_history: state::load().0.file_history,
+            file_history: saved.file_history.clone(),
             du_queue: std::collections::VecDeque::new(),
             hidden: None,
             marks_before: [None, None],
             remote: None,
             subscribers: Vec::new(),
             told: Default::default(),
-            visits: state::load().0.visits,
+            visits: saved.visits.clone(),
             visited: [String::new(), String::new()],
             compare_then_sync: false,
             sync_scan: None,
@@ -949,6 +991,28 @@ impl App {
             standalone: !startup.is_panels(),
             quit: false,
         })
+    }
+
+    /// Where this App keeps its state and reads its config.
+    pub fn files(&self) -> &AppFiles {
+        &self.files
+    }
+
+    /// The state file as it is now: another instance may have saved
+    /// since this one started.
+    pub(crate) fn load_state(&self) -> state::State {
+        self.files
+            .state
+            .as_deref()
+            .map_or_else(state::State::default, |path| state::load_at(path).0)
+    }
+
+    /// Change the state file, this App's: read, changed, written whole.
+    pub(crate) fn update_state(&self, f: impl FnOnce(&mut state::State)) -> Result<()> {
+        match &self.files.state {
+            Some(path) => state::update_at(path, f),
+            None => Ok(()),
+        }
     }
 
     /// Open what the command line asked to come up on. Fails rather
@@ -1614,6 +1678,37 @@ fn normalize(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An App given its own files keeps its state in them: a test's App
+    /// is in a directory of its own, and the user's state file is not
+    /// read for it nor written by it.
+    #[test]
+    fn an_app_in_a_directory_of_its_own_keeps_its_state_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.toml");
+        let files = AppFiles {
+            state: Some(state.clone()),
+            config: None,
+        };
+        let config = Config {
+            subshell: false,
+            ..Config::default()
+        };
+        let mut app = App::new_in(
+            &[dir.path().to_path_buf()],
+            config,
+            Vec::new(),
+            &Startup::Panels,
+            files,
+        )
+        .unwrap();
+        app.cmdline.push_history("echo kept");
+        crate::state::save_session(&app).unwrap();
+        let (saved, warning) = crate::state::load_at(&state);
+        assert!(warning.is_none(), "{warning:?}");
+        assert_eq!(saved.cmd_history, ["echo kept"]);
+        assert_eq!(app.load_state().cmd_history, ["echo kept"]);
+    }
 
     /// Every setting must have a row, or it exists in the config and in
     /// the values array while being unreachable in the form - which is

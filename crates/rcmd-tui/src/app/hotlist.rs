@@ -230,7 +230,7 @@ impl App {
 
     pub(super) fn save_hotlist(&mut self) {
         let hotlist = self.config.hotlist.clone();
-        if let Err(err) = state::update(move |s| s.hotlist = Some(hotlist)) {
+        if let Err(err) = self.update_state(move |s| s.hotlist = Some(hotlist)) {
             self.status = Some(format!(" could not save state: {err} "));
         }
     }

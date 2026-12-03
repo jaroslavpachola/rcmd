@@ -16,7 +16,8 @@ impl App {
     /// running config and take effect; the answer is what went wrong,
     /// or how much changed.
     pub fn reload_config(&mut self) -> String {
-        let (fresh, warning) = config::load();
+        let (fresh, warning) =
+            config::load_at(self.files.config.as_deref(), self.files.state.as_deref());
         let mut warnings: Vec<String> = warning.into_iter().collect();
         // a file that does not parse loads as the defaults; applying
         // those would undo the whole file over one typo
@@ -45,8 +46,9 @@ impl App {
     /// how that went on the editor's note line.
     pub(super) fn reload_after_save(&mut self) {
         let said = self.reload_config();
+        let config = self.files.config.clone().unwrap_or_default();
         match self.editor_mut() {
-            Some(st) if st.ed.path == config::config_path().unwrap_or_default() => {
+            Some(st) if st.ed.path == config => {
                 st.note = Some(format!(" {said} "));
             }
             // saved on the way out: the panels are what is on screen
