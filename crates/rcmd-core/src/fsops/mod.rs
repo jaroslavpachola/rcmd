@@ -87,8 +87,9 @@ pub enum JobEvent {
     },
 }
 
+/// The answer to "the target exists" (`JobEvent::AskOverwrite`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reply {
+pub enum ExistsReply {
     Overwrite,
     OverwriteAll,
     /// mc's Update: from here on, overwrite only where the source is
@@ -104,8 +105,26 @@ pub enum Reply {
     Reget,
     Skip,
     SkipAll,
-    Retry,
     Abort,
+}
+
+/// The answer to "this failed" (`JobEvent::AskError`). Its own type, on
+/// its own channel: the two questions shared one `Reply`, and an answer
+/// that made sense only to the other was an abort.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorReply {
+    Retry,
+    Skip,
+    SkipAll,
+    Abort,
+}
+
+/// Either answer, for a front end that holds whichever question the job
+/// asked; [`JobHandle::answer`] sends it where it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Exists(ExistsReply),
+    Error(ErrorReply),
 }
 
 /// The size and modification time of one side of an overwrite question.
@@ -253,7 +272,8 @@ enum Policy {
 
 pub struct JobHandle {
     pub events: Receiver<JobEvent>,
-    pub replies: Sender<Reply>,
+    exists: Sender<ExistsReply>,
+    errors: Sender<ErrorReply>,
     flags: Arc<JobFlags>,
     pub thread: Option<JoinHandle<()>>,
 }
@@ -308,6 +328,14 @@ impl JobFlags {
 }
 
 impl JobHandle {
+    /// Answer the question the job is waiting on.
+    pub fn answer(&self, answer: Answer) {
+        let _ = match answer {
+            Answer::Exists(reply) => self.exists.send(reply).is_ok(),
+            Answer::Error(reply) => self.errors.send(reply).is_ok(),
+        };
+    }
+
     pub fn cancel(&self) {
         self.flags.set(&self.flags.cancel, true);
     }
@@ -363,7 +391,8 @@ enum CopyErr {
 
 struct Ctx {
     tx: Sender<JobEvent>,
-    rx: Receiver<Reply>,
+    exists: Receiver<ExistsReply>,
+    errors: Receiver<ErrorReply>,
     flags: Arc<JobFlags>,
     files_done: u64,
     bytes_done: u64,
@@ -448,20 +477,21 @@ impl Ctx {
         {
             return Err(Aborted);
         }
-        match self.rx.recv() {
-            Ok(Reply::Retry) => Ok(Decision::Retry),
-            Ok(Reply::Skip) => {
+        match self.errors.recv() {
+            Ok(ErrorReply::Retry) => Ok(Decision::Retry),
+            Ok(ErrorReply::Skip) => {
                 self.skipped += 1;
                 self.report(path, &message);
                 Ok(Decision::Skip)
             }
-            Ok(Reply::SkipAll) => {
+            Ok(ErrorReply::SkipAll) => {
                 self.skip_all_errors = true;
                 self.skipped += 1;
                 self.report(path, &message);
                 Ok(Decision::Skip)
             }
-            _ => Err(Aborted),
+            // Abort, or nobody left to answer
+            Ok(ErrorReply::Abort) | Err(_) => Err(Aborted),
         }
     }
 
@@ -565,29 +595,29 @@ impl Ctx {
         {
             return Err(Aborted);
         }
-        match self.rx.recv() {
-            Ok(Reply::Overwrite) => Ok(Overwrite::Replace),
-            Ok(Reply::Append) => Ok(Overwrite::Append),
-            Ok(Reply::Reget) => Ok(Overwrite::Reget),
-            Ok(Reply::OverwriteAll) => {
+        match self.exists.recv() {
+            Ok(ExistsReply::Overwrite) => Ok(Overwrite::Replace),
+            Ok(ExistsReply::Append) => Ok(Overwrite::Append),
+            Ok(ExistsReply::Reget) => Ok(Overwrite::Reget),
+            Ok(ExistsReply::OverwriteAll) => {
                 self.policy = Policy::All;
                 Ok(Overwrite::Replace)
             }
             // the sticky answers decide this file too, not just the rest
-            Ok(Reply::UpdateAll) => {
+            Ok(ExistsReply::UpdateAll) => {
                 self.policy = Policy::Newer;
                 Ok(self.sticky(src.newer_than(dst_facts), dst))
             }
-            Ok(Reply::SizeDiffersAll) => {
+            Ok(ExistsReply::SizeDiffersAll) => {
                 self.policy = Policy::SizeDiffers;
                 Ok(self.sticky(src.size != dst_facts.size, dst))
             }
-            Ok(Reply::Skip) => Ok(self.skip(dst)),
-            Ok(Reply::SkipAll) => {
+            Ok(ExistsReply::Skip) => Ok(self.skip(dst)),
+            Ok(ExistsReply::SkipAll) => {
                 self.policy = Policy::None;
                 Ok(self.skip(dst))
             }
-            _ => Err(Aborted),
+            Ok(ExistsReply::Abort) | Err(_) => Err(Aborted),
         }
     }
 
@@ -623,7 +653,8 @@ fn spawn_with(
     work: impl FnOnce(&mut Ctx) -> Result<(), Aborted> + Send + 'static,
 ) -> JobHandle {
     let (event_tx, event_rx) = mpsc::channel();
-    let (reply_tx, reply_rx) = mpsc::channel();
+    let (exists_tx, exists_rx) = mpsc::channel();
+    let (errors_tx, errors_rx) = mpsc::channel();
     let flags = Arc::new(JobFlags {
         held: AtomicBool::new(HOLD.with(std::cell::Cell::get)),
         ..JobFlags::default()
@@ -633,7 +664,8 @@ fn spawn_with(
         worker_flags.wait_while(|f| JobFlags::is(&f.held) && !JobFlags::is(&f.cancel));
         let mut ctx = Ctx {
             tx: event_tx,
-            rx: reply_rx,
+            exists: exists_rx,
+            errors: errors_rx,
             flags: worker_flags,
             files_done: 0,
             bytes_done: 0,
@@ -655,7 +687,8 @@ fn spawn_with(
     });
     JobHandle {
         events: event_rx,
-        replies: reply_tx,
+        exists: exists_tx,
+        errors: errors_tx,
         flags,
         thread: Some(thread),
     }
@@ -855,6 +888,49 @@ fn verify_fs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A test's answers, in the order the questions come: one list for
+    /// both, each answer routed by [`answer`] to the question asked.
+    #[derive(Debug, Clone, Copy)]
+    enum Reply {
+        Overwrite,
+        UpdateAll,
+        SizeDiffersAll,
+        Append,
+        Reget,
+        Skip,
+        Abort,
+    }
+
+    /// `reply` as the answer to "the target exists".
+    fn exists(reply: Reply) -> ExistsReply {
+        match reply {
+            Reply::Overwrite => ExistsReply::Overwrite,
+            Reply::UpdateAll => ExistsReply::UpdateAll,
+            Reply::SizeDiffersAll => ExistsReply::SizeDiffersAll,
+            Reply::Append => ExistsReply::Append,
+            Reply::Reget => ExistsReply::Reget,
+            Reply::Skip => ExistsReply::Skip,
+            Reply::Abort => ExistsReply::Abort,
+        }
+    }
+
+    /// `reply` as the answer to "this failed".
+    fn error(reply: Reply) -> ErrorReply {
+        match reply {
+            Reply::Skip => ErrorReply::Skip,
+            Reply::Abort => ErrorReply::Abort,
+            other => panic!("{other:?} does not answer an error"),
+        }
+    }
+
+    /// `reply` to the question `event` asked.
+    fn answer(handle: &JobHandle, event: &JobEvent, reply: Reply) {
+        handle.answer(match event {
+            JobEvent::AskError { .. } => Answer::Error(error(reply)),
+            _ => Answer::Exists(exists(reply)),
+        });
+    }
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
@@ -872,11 +948,11 @@ mod tests {
             match handle.events.recv().expect("job died without Done") {
                 JobEvent::AskOverwrite { path, .. } => {
                     asks.push(format!("overwrite:{}", path.display()));
-                    handle.replies.send(replies.remove(0)).unwrap();
+                    handle.answer(Answer::Exists(exists(replies.remove(0))));
                 }
                 JobEvent::AskError { path, message } => {
                     asks.push(format!("error:{}:{message}", path.display()));
-                    handle.replies.send(replies.remove(0)).unwrap();
+                    handle.answer(Answer::Error(error(replies.remove(0))));
                 }
                 JobEvent::Done {
                     files_done,
@@ -901,8 +977,8 @@ mod tests {
         loop {
             match handle.events.recv().expect("job died without Done") {
                 JobEvent::Moved { from, to } => moved.push((from, to)),
-                JobEvent::AskOverwrite { .. } | JobEvent::AskError { .. } => {
-                    handle.replies.send(replies.remove(0)).unwrap();
+                event @ (JobEvent::AskOverwrite { .. } | JobEvent::AskError { .. }) => {
+                    answer(&handle, &event, replies.remove(0));
                 }
                 JobEvent::Done {
                     files_done,
@@ -1525,7 +1601,7 @@ mod tests {
                 JobEvent::Restored { path } => restored.push(path),
                 JobEvent::AskError { .. } => {
                     asks += 1;
-                    handle.replies.send(Reply::Skip).unwrap();
+                    handle.answer(Answer::Error(ErrorReply::Skip));
                 }
                 JobEvent::Done { files_done, .. } => {
                     assert_eq!(files_done, 1);
@@ -1556,7 +1632,7 @@ mod tests {
         let mut report = Vec::new();
         loop {
             match handle.events.recv().unwrap() {
-                JobEvent::AskOverwrite { .. } => handle.replies.send(Reply::Skip).unwrap(),
+                JobEvent::AskOverwrite { .. } => handle.answer(Answer::Exists(ExistsReply::Skip)),
                 JobEvent::Skipped { path, reason } => report.push((path, reason)),
                 JobEvent::Done { .. } => break,
                 _ => {}
@@ -1602,7 +1678,7 @@ mod tests {
             match handle.events.recv().unwrap() {
                 JobEvent::AskOverwrite { can_append, .. } => {
                     offered = can_append;
-                    handle.replies.send(Reply::Reget).unwrap();
+                    handle.answer(Answer::Exists(ExistsReply::Reget));
                 }
                 JobEvent::Done { aborted, .. } => {
                     assert!(!aborted);
@@ -2339,7 +2415,7 @@ mod tests {
                     asked_src = src.size;
                     asked_dst = dst.size;
                     appendable = can_append;
-                    handle.replies.send(Reply::Skip).unwrap();
+                    handle.answer(Answer::Exists(ExistsReply::Skip));
                 }
                 JobEvent::Done { .. } => break,
                 _ => {}

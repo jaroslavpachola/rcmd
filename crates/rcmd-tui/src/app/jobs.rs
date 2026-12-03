@@ -32,16 +32,16 @@ const OVERWRITE_BUTTONS: &[&str] = &[
     "None",
     "Abort",
 ];
-const OVERWRITE_REPLIES: &[Reply] = &[
-    Reply::Overwrite,
-    Reply::Append,
-    Reply::Reget,
-    Reply::Skip,
-    Reply::OverwriteAll,
-    Reply::UpdateAll,
-    Reply::SizeDiffersAll,
-    Reply::SkipAll,
-    Reply::Abort,
+const OVERWRITE_REPLIES: &[ExistsReply] = &[
+    ExistsReply::Overwrite,
+    ExistsReply::Append,
+    ExistsReply::Reget,
+    ExistsReply::Skip,
+    ExistsReply::OverwriteAll,
+    ExistsReply::UpdateAll,
+    ExistsReply::SizeDiffersAll,
+    ExistsReply::SkipAll,
+    ExistsReply::Abort,
 ];
 /// The same without Append and Reget, for a target that is not a local
 /// file.
@@ -54,14 +54,14 @@ const OVERWRITE_BUTTONS_PLAIN: &[&str] = &[
     "None",
     "Abort",
 ];
-const OVERWRITE_REPLIES_PLAIN: &[Reply] = &[
-    Reply::Overwrite,
-    Reply::Skip,
-    Reply::OverwriteAll,
-    Reply::UpdateAll,
-    Reply::SizeDiffersAll,
-    Reply::SkipAll,
-    Reply::Abort,
+const OVERWRITE_REPLIES_PLAIN: &[ExistsReply] = &[
+    ExistsReply::Overwrite,
+    ExistsReply::Skip,
+    ExistsReply::OverwriteAll,
+    ExistsReply::UpdateAll,
+    ExistsReply::SizeDiffersAll,
+    ExistsReply::SkipAll,
+    ExistsReply::Abort,
 ];
 
 impl Ask {
@@ -103,13 +103,38 @@ impl Ask {
         button
     }
 
-    fn reply(&self, button: usize) -> Reply {
+    fn reply(&self, button: usize) -> Answer {
         match self {
             Ask::Overwrite {
                 can_append: true, ..
-            } => OVERWRITE_REPLIES[button],
-            Ask::Overwrite { .. } => OVERWRITE_REPLIES_PLAIN[button],
-            Ask::Error { .. } => [Reply::Retry, Reply::Skip, Reply::SkipAll, Reply::Abort][button],
+            } => Answer::Exists(OVERWRITE_REPLIES[button]),
+            Ask::Overwrite { .. } => Answer::Exists(OVERWRITE_REPLIES_PLAIN[button]),
+            Ask::Error { .. } => Answer::Error(
+                [
+                    ErrorReply::Retry,
+                    ErrorReply::Skip,
+                    ErrorReply::SkipAll,
+                    ErrorReply::Abort,
+                ][button],
+            ),
+        }
+    }
+
+    /// Skip this one (or `all` from here on), in this question's terms.
+    fn skip(&self, all: bool) -> Answer {
+        match (self, all) {
+            (Ask::Overwrite { .. }, false) => Answer::Exists(ExistsReply::Skip),
+            (Ask::Overwrite { .. }, true) => Answer::Exists(ExistsReply::SkipAll),
+            (Ask::Error { .. }, false) => Answer::Error(ErrorReply::Skip),
+            (Ask::Error { .. }, true) => Answer::Error(ErrorReply::SkipAll),
+        }
+    }
+
+    /// Stop the job, in this question's terms.
+    fn abort(&self) -> Answer {
+        match self {
+            Ask::Overwrite { .. } => Answer::Exists(ExistsReply::Abort),
+            Ask::Error { .. } => Answer::Error(ErrorReply::Abort),
         }
     }
 }
@@ -314,7 +339,7 @@ impl App {
                         if !confirm_overwrite {
                             // the user turned the question off: answer it
                             // once, for every remaining file in this job
-                            let _ = job.handle.replies.send(Reply::OverwriteAll);
+                            job.handle.answer(Answer::Exists(ExistsReply::OverwriteAll));
                             continue;
                         }
                         job.ask = Some(Ask::Overwrite {
@@ -443,18 +468,20 @@ impl App {
                 None
             }
             KeyCode::Enter => Some(ask.reply(job.button)),
-            KeyCode::Esc => Some(Reply::Abort),
-            KeyCode::Char('o') => matches!(ask, Ask::Overwrite { .. }).then_some(Reply::Overwrite),
-            KeyCode::Char('a') => {
-                matches!(ask, Ask::Overwrite { .. }).then_some(Reply::OverwriteAll)
+            KeyCode::Esc => Some(ask.abort()),
+            KeyCode::Char('o') => matches!(ask, Ask::Overwrite { .. })
+                .then_some(Answer::Exists(ExistsReply::Overwrite)),
+            KeyCode::Char('a') => matches!(ask, Ask::Overwrite { .. })
+                .then_some(Answer::Exists(ExistsReply::OverwriteAll)),
+            KeyCode::Char('r') => {
+                matches!(ask, Ask::Error { .. }).then_some(Answer::Error(ErrorReply::Retry))
             }
-            KeyCode::Char('r') => matches!(ask, Ask::Error { .. }).then_some(Reply::Retry),
-            KeyCode::Char('s') => Some(Reply::Skip),
-            KeyCode::Char('S') => Some(Reply::SkipAll),
+            KeyCode::Char('s') => Some(ask.skip(false)),
+            KeyCode::Char('S') => Some(ask.skip(true)),
             _ => None,
         };
         if let Some(reply) = reply {
-            let _ = job.handle.replies.send(reply);
+            job.handle.answer(reply);
             job.ask = None;
         }
     }

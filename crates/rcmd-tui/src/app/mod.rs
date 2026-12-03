@@ -20,7 +20,9 @@ use ratatui::widgets::TableState;
 use rcmd_core::entry;
 use rcmd_core::find::{self, FindEvent, FindHandle};
 use rcmd_core::fish;
-use rcmd_core::fsops::{self, FileFacts, JobEvent, JobHandle, Rename, Reply, TransferOpts};
+use rcmd_core::fsops::{
+    self, Answer, ErrorReply, ExistsReply, FileFacts, JobEvent, JobHandle, Rename, TransferOpts,
+};
 use rcmd_core::ftp::{self, FtpUrl};
 use rcmd_core::mask::{self, Mask};
 use rcmd_core::panel::{ListMode, LoadKind, Panel, SortKey};
