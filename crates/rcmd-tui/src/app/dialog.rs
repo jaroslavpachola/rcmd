@@ -300,1382 +300,1474 @@ impl App {
         };
         match dialog {
             Dialog::Fuzzy(d) => self.on_fuzzy_key(d, key),
-            Dialog::Input(mut d) => match key.code {
-                KeyCode::Esc => {}
-                KeyCode::Enter => self.submit_input(d),
-                // one field and nowhere else to go: Tab completes, as it
-                // does on the command line
-                KeyCode::Tab => {
-                    self.dialog = Some(Dialog::Input(d));
-                    self.complete_focused(false);
-                }
-                // the pack form's level: M-0 to M-9, M-- for the default
-                KeyCode::Char(c @ ('0'..='9' | '-'))
-                    if key.modifiers.contains(KeyModifiers::ALT)
-                        && matches!(d.action, InputAction::Pack { .. }) =>
-                {
-                    if let InputAction::Pack { level, .. } = &mut d.action {
-                        *level = c.to_digit(10);
-                    }
-                    self.dialog = Some(Dialog::Input(d));
-                }
-                _ => {
-                    d.field.key(key);
-                    self.dialog = Some(Dialog::Input(d));
-                }
-            },
-            Dialog::RenamePreview(mut d) => match key.code {
-                KeyCode::Esc | KeyCode::Char('n' | 'N') => {
-                    self.status = Some(" bulk rename cancelled ".into());
-                }
-                KeyCode::Char('y' | 'Y') => self.apply_bulk_rename(d),
-                KeyCode::Enter => {
-                    if d.yes {
-                        self.apply_bulk_rename(d);
-                    } else {
-                        self.status = Some(" bulk rename cancelled ".into());
-                    }
-                }
-                KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
-                    d.yes = !d.yes;
-                    self.dialog = Some(Dialog::RenamePreview(d));
-                }
-                _ => self.dialog = Some(Dialog::RenamePreview(d)),
-            },
-            Dialog::History(mut selected) => {
-                // rows are newest first; Enter puts one on the line
-                let len = self.cmdline.history().len();
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        let history = self.cmdline.history();
-                        if let Some(cmd) = history.get(len.saturating_sub(1) - selected).cloned() {
-                            self.cmdline.set_line(&cmd);
-                        }
-                    }
-                    KeyCode::Up => {
-                        self.dialog = Some(Dialog::History(selected.saturating_sub(1)));
-                    }
-                    KeyCode::Down => {
-                        if selected + 1 < len {
-                            selected += 1;
-                        }
-                        self.dialog = Some(Dialog::History(selected));
-                    }
-                    _ => self.dialog = Some(Dialog::History(selected)),
-                }
-            }
-            Dialog::DirHistory(mut selected) => {
-                // rows are newest first; Enter moves the history cursor
-                // there, so Alt+←/→ carry on from that stop
-                let len = self.panels[self.active].history_entries().0.len();
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        let idx = len.saturating_sub(1).saturating_sub(selected);
-                        if let Some(loc) = self.panels[self.active].hist_goto(idx) {
-                            self.navigate(&loc);
-                        }
-                    }
-                    KeyCode::Up => {
-                        self.dialog = Some(Dialog::DirHistory(selected.saturating_sub(1)));
-                    }
-                    KeyCode::Down => {
-                        if selected + 1 < len {
-                            selected += 1;
-                        }
-                        self.dialog = Some(Dialog::DirHistory(selected));
-                    }
-                    _ => self.dialog = Some(Dialog::DirHistory(selected)),
-                }
-            }
-            Dialog::Vfs(mut d) => {
-                let len = d.rows.len();
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        if let Some(row) = d.rows.get(d.selected) {
-                            let (target, kind) = (row.target.clone(), row.kind);
-                            let at = d.panel;
-                            match kind {
-                                // through the cache: no second login
-                                VfsKind::Remote => {
-                                    self.active = at;
-                                    self.connect_remote(&target);
-                                }
-                                VfsKind::Archive => {
-                                    if let Err(err) =
-                                        self.panels[at].open_archive(PathBuf::from(&target))
-                                    {
-                                        self.status = Some(format!(" {err} "));
-                                    }
-                                }
-                                VfsKind::Mount => self.navigate_panel(at, &target),
-                            }
-                        }
-                    }
-                    KeyCode::F(8) | KeyCode::Delete | KeyCode::Char('f' | 'F') => {
-                        let panel = d.panel;
-                        match d.rows.get(d.selected) {
-                            // a mount point is the machine's, not ours
-                            Some(row) if row.kind == VfsKind::Mount => {
-                                self.status = Some(" a mount point is not rcmd's to free ".into());
-                                self.dialog = Some(Dialog::Vfs(d));
-                                return;
-                            }
-                            Some(row) => {
-                                let row = VfsRow {
-                                    label: row.label.clone(),
-                                    detail: row.detail.clone(),
-                                    target: row.target.clone(),
-                                    used_by: row.used_by.clone(),
-                                    kind: row.kind,
-                                };
-                                self.free_vfs(&row);
-                            }
-                            None => {}
-                        }
-                        // freeing changes the list under the cursor
-                        let rows = self.vfs_rows();
-                        if !rows.is_empty() {
-                            let selected = d.selected.min(rows.len() - 1);
-                            self.dialog = Some(Dialog::Vfs(VfsDialog {
-                                rows,
-                                selected,
-                                panel,
-                            }));
-                        }
-                    }
-                    KeyCode::Up => {
-                        d.selected = d.selected.saturating_sub(1);
-                        self.dialog = Some(Dialog::Vfs(d));
-                    }
-                    KeyCode::Down => {
-                        if d.selected + 1 < len {
-                            d.selected += 1;
-                        }
-                        self.dialog = Some(Dialog::Vfs(d));
-                    }
-                    _ => self.dialog = Some(Dialog::Vfs(d)),
-                }
-            }
-            Dialog::FindResults(mut d) => {
-                let shown = ui::find_list_rows(self.areas.screen);
-                let page = shown.saturating_sub(1).max(1) as isize;
-                match key.code {
-                    KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => self.close_find(),
-                    KeyCode::Up => {
-                        d.step(-1, shown);
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::Down => {
-                        d.step(1, shown);
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::PageUp => {
-                        d.step(-page, shown);
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::PageDown => {
-                        d.step(page, shown);
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::Home => {
-                        d.step(isize::MIN / 2, shown);
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::End => {
-                        d.step(isize::MAX / 2, shown);
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::Left | KeyCode::BackTab => {
-                        d.button = (d.button + FIND_BUTTONS.len() - 1) % FIND_BUTTONS.len();
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::Right | KeyCode::Tab => {
-                        d.button = (d.button + 1) % FIND_BUTTONS.len();
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    // Enter on the list is Chdir, which is what mc's
-                    // default button does and what the row invites
-                    KeyCode::Enter => self.find_button(*d, None),
-                    // marks, as in a panel, for the keys below
-                    KeyCode::Insert | KeyCode::Char(' ') => {
-                        if let Some(row) = d.rows.get_mut(d.selected) {
-                            row.marked = !row.marked;
-                        }
-                        d.step(1, shown);
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::Char('*') => {
-                        for row in &mut d.rows {
-                            row.marked = !row.marked;
-                        }
-                        self.dialog = Some(Dialog::FindResults(d));
-                    }
-                    KeyCode::F(5 | 6 | 8) => {
-                        self.find_operate(*d, key.code);
-                    }
-                    KeyCode::F(3) => self.find_button(*d, Some(3)),
-                    KeyCode::F(4) => self.find_button(*d, Some(4)),
-                    KeyCode::Char(c) => {
-                        let c = c.to_ascii_lowercase();
-                        match FIND_BUTTONS.iter().position(|b| {
-                            b.chars()
-                                .next()
-                                .is_some_and(|f| f.to_ascii_lowercase() == c)
-                        }) {
-                            Some(at) => self.find_button(*d, Some(at)),
-                            None => self.dialog = Some(Dialog::FindResults(d)),
-                        }
-                    }
-                    _ => self.dialog = Some(Dialog::FindResults(d)),
-                }
-            }
-            Dialog::Pattern(mut d) => match key.code {
-                KeyCode::Esc => {}
-                KeyCode::Enter => {
-                    if d.row != PATTERN_ROWS || d.ok {
-                        self.submit_pattern(&d);
-                    }
-                }
-                KeyCode::Up | KeyCode::BackTab => {
-                    d.step(-1);
-                    self.dialog = Some(Dialog::Pattern(d));
-                }
-                KeyCode::Down | KeyCode::Tab => {
-                    d.step(1);
-                    self.dialog = Some(Dialog::Pattern(d));
-                }
-                KeyCode::Char(' ') if d.row >= PATTERN_FIELDS => {
-                    if d.row == PATTERN_ROWS {
-                        d.ok = !d.ok;
-                    } else {
-                        d.toggle();
-                    }
-                    self.dialog = Some(Dialog::Pattern(d));
-                }
-                KeyCode::Left | KeyCode::Right if d.row == PATTERN_ROWS => {
-                    d.ok = !d.ok;
-                    self.dialog = Some(Dialog::Pattern(d));
-                }
-                _ if d.row < PATTERN_FIELDS => {
-                    if let Some(field) = d.field_mut() {
-                        field.key(key);
-                    }
-                    self.dialog = Some(Dialog::Pattern(d));
-                }
-                _ => self.dialog = Some(Dialog::Pattern(d)),
-            },
-            Dialog::Panelize(mut d) => {
-                let presets = self.config.panelize.clone();
-                // saving asks for a name in the same field: there is
-                // one dialog slot, and a name is one line of typing
-                if let Some((mut name, mut cursor)) = d.naming.take() {
-                    match key.code {
-                        KeyCode::Esc => {
-                            self.dialog = Some(Dialog::Panelize(d));
-                        }
-                        KeyCode::Enter => {
-                            let name = name.trim().to_string();
-                            if !name.is_empty() {
-                                self.save_panelize(
-                                    Some(crate::config::PanelizePreset {
-                                        name,
-                                        run: d.command.value.clone(),
-                                    }),
-                                    None,
-                                );
-                            }
-                            d.row = self.config.panelize.len().saturating_sub(1);
-                            self.dialog = Some(Dialog::Panelize(d));
-                        }
-                        code => {
-                            edit_line(&mut name, &mut cursor, code, key.modifiers);
-                            d.naming = Some((name, cursor));
-                            self.dialog = Some(Dialog::Panelize(d));
-                        }
-                    }
-                    return;
-                }
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        let command = match (d.on_list, presets.get(d.row)) {
-                            (true, Some(preset)) => preset.run.clone(),
-                            _ => d.command.value.trim().to_string(),
-                        };
-                        if command.is_empty() {
-                            self.dialog = Some(Dialog::Panelize(d));
-                        } else {
-                            if !d.on_list {
-                                self.remember(&d.command);
-                            }
-                            self.run_panelize(&command);
-                        }
-                    }
-                    KeyCode::Tab | KeyCode::BackTab if !presets.is_empty() => {
-                        d.on_list = !d.on_list;
-                        self.dialog = Some(Dialog::Panelize(d));
-                    }
-                    KeyCode::Up | KeyCode::Down if d.on_list => {
-                        let last = presets.len().saturating_sub(1);
-                        d.row = match key.code {
-                            KeyCode::Up => d.row.saturating_sub(1),
-                            _ => (d.row + 1).min(last),
-                        };
-                        // the highlighted command is what Enter runs,
-                        // so it shows in the field as well
-                        if let Some(preset) = presets.get(d.row) {
-                            d.command.set(preset.run.clone());
-                        }
-                        self.dialog = Some(Dialog::Panelize(d));
-                    }
-                    // C-s saves what is typed, F8 drops what is picked
-                    KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        if !d.command.value.trim().is_empty() {
-                            d.naming = Some((String::new(), 0));
-                        }
-                        self.dialog = Some(Dialog::Panelize(d));
-                    }
-                    KeyCode::F(8) | KeyCode::Delete if d.on_list && !presets.is_empty() => {
-                        self.save_panelize(None, Some(d.row));
-                        d.row = d.row.min(self.config.panelize.len().saturating_sub(1));
-                        d.on_list = !self.config.panelize.is_empty();
-                        self.dialog = Some(Dialog::Panelize(d));
-                    }
-                    _ => {
-                        if !d.on_list {
-                            d.command.key(key);
-                        }
-                        self.dialog = Some(Dialog::Panelize(d));
-                    }
-                }
-            }
-            Dialog::Compare(row) => {
-                let last = COMPARE_MODES.len() - 1;
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Up => self.dialog = Some(Dialog::Compare(row.saturating_sub(1))),
-                    KeyCode::Down | KeyCode::Tab => {
-                        self.dialog = Some(Dialog::Compare((row + 1).min(last)));
-                    }
-                    KeyCode::Enter | KeyCode::Char(' ') => self.compare_dirs(COMPARE_MODES[row].1),
-                    // q, s, t: the first letter of each answer
-                    KeyCode::Char(c) => {
-                        let c = c.to_ascii_lowercase();
-                        match COMPARE_MODES.iter().position(|(label, _)| {
-                            label
-                                .chars()
-                                .next()
-                                .is_some_and(|f| f.to_ascii_lowercase() == c)
-                        }) {
-                            Some(at) => self.compare_dirs(COMPARE_MODES[at].1),
-                            None => self.dialog = Some(Dialog::Compare(row)),
-                        }
-                    }
-                    _ => self.dialog = Some(Dialog::Compare(row)),
-                }
-            }
-            Dialog::Sync(mut d) => {
-                let last = d.rows.len().saturating_sub(1);
-                // `+` or `-` asked for a mask: the keys are its
-                if let Some((field, on)) = d.mask.as_mut() {
-                    match key.code {
-                        KeyCode::Esc => d.mask = None,
-                        KeyCode::Enter => {
-                            let (mask, on) = (Mask::new(&field.value), *on);
-                            let field = std::mem::replace(field, TextField::new(""));
-                            d.mask = None;
-                            for row in &mut d.rows {
-                                let name =
-                                    row.rel.file_name().unwrap_or_default().to_string_lossy();
-                                if mask.matches(&name) || mask.matches(&row.rel.to_string_lossy()) {
-                                    row.on = on;
-                                }
-                            }
-                            self.remember(&field);
-                        }
-                        _ => {
-                            field.key(key);
-                        }
-                    }
-                    self.dialog = Some(Dialog::Sync(d));
-                    return;
-                }
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => self.start_sync(&d),
-                    KeyCode::F(3) => self.sync_row_diff(d),
-                    KeyCode::Up => {
-                        d.cursor = d.cursor.saturating_sub(1);
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    KeyCode::Down => {
-                        d.cursor = (d.cursor + 1).min(last);
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    KeyCode::PageUp => {
-                        d.cursor = d.cursor.saturating_sub(10);
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    KeyCode::PageDown => {
-                        d.cursor = (d.cursor + 10).min(last);
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    KeyCode::Home => {
-                        d.cursor = 0;
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    KeyCode::End => {
-                        d.cursor = last;
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    // Space skips a row, the arrows say which way it
-                    // goes: a plan you cannot argue with is a plan you
-                    // have to accept whole
-                    KeyCode::Char(' ') => {
-                        if let Some(row) = d.rows.get_mut(d.cursor) {
-                            row.on = !row.on;
-                        }
-                        d.cursor = (d.cursor + 1).min(last);
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    // an arrow towards the side that has it copies it
-                    // there; towards the side that has nothing, it
-                    // deletes it where it is
-                    KeyCode::Left | KeyCode::Right => {
-                        use fsops::SyncStep::*;
-                        if let Some(row) = d.rows.get_mut(d.cursor) {
-                            row.step = match (key.code == KeyCode::Right, row.left, row.right) {
-                                (true, Some(_), _) => ToRight,
-                                (true, None, _) => DeleteRight,
-                                (false, _, Some(_)) => ToLeft,
-                                (false, _, None) => DeleteLeft,
-                            };
-                            row.on = true;
-                        }
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    KeyCode::Char('a' | 'A') => {
-                        let all_on = d.rows.iter().all(|r| r.on);
-                        for row in &mut d.rows {
-                            row.on = !all_on;
-                        }
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    // m: no preference, the right a mirror of the left,
-                    // the left a mirror of the right - planned afresh
-                    KeyCode::Char('m' | 'M') => {
-                        d.mirror = match d.mirror {
-                            Mirror::Off => Mirror::Right,
-                            Mirror::Right => Mirror::Left,
-                            Mirror::Left => Mirror::Off,
-                        };
-                        d.rows = d.diffs.iter().map(|x| SyncRow::plan(x, d.mirror)).collect();
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    KeyCode::Char(c @ ('+' | '-')) => {
-                        let field = TextField::new("*").with_history("sync-mask");
-                        d.mask = Some((field, c == '+'));
-                        self.dialog = Some(Dialog::Sync(d));
-                    }
-                    _ => self.dialog = Some(Dialog::Sync(d)),
-                }
-            }
+            Dialog::Input(d) => self.on_input_dialog_key(d, key),
+            Dialog::RenamePreview(d) => self.on_rename_preview_dialog_key(d, key),
+            Dialog::History(selected) => self.on_history_dialog_key(selected, key),
+            Dialog::DirHistory(selected) => self.on_dir_history_dialog_key(selected, key),
+            Dialog::Vfs(d) => self.on_vfs_dialog_key(d, key),
+            Dialog::FindResults(d) => self.on_find_results_dialog_key(d, key),
+            Dialog::Pattern(d) => self.on_pattern_dialog_key(d, key),
+            Dialog::Panelize(d) => self.on_panelize_dialog_key(d, key),
+            Dialog::Compare(row) => self.on_compare_dialog_key(row, key),
+            Dialog::Sync(d) => self.on_sync_dialog_key(d, key),
             Dialog::Palette(d) => self.on_palette_key(d, key),
             Dialog::Connections(row) => self.on_connections_key(row, key),
-            Dialog::RemoteMenu(mut d) => {
-                let last = d.items.len().saturating_sub(1);
-                match key.code {
-                    // dropping the reply unanswered is the script's cancel
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        let _ = d.reply.send(d.items[d.selected].clone());
-                    }
-                    KeyCode::Up => {
-                        d.selected = d.selected.saturating_sub(1);
-                        self.dialog = Some(Dialog::RemoteMenu(d));
-                    }
-                    KeyCode::Down => {
-                        d.selected = (d.selected + 1).min(last);
-                        self.dialog = Some(Dialog::RemoteMenu(d));
-                    }
-                    KeyCode::Home => {
-                        d.selected = 0;
-                        self.dialog = Some(Dialog::RemoteMenu(d));
-                    }
-                    KeyCode::End => {
-                        d.selected = last;
-                        self.dialog = Some(Dialog::RemoteMenu(d));
-                    }
-                    _ => self.dialog = Some(Dialog::RemoteMenu(d)),
+            Dialog::RemoteMenu(d) => self.on_remote_menu_dialog_key(d, key),
+            Dialog::Undo(row) => self.on_undo_dialog_key(row, key),
+            Dialog::FileHistory(row) => self.on_file_history_dialog_key(row, key),
+            Dialog::Filters(d) => self.on_filters_dialog_key(d, key),
+            Dialog::SortGroups(d) => self.on_sort_groups_dialog_key(d, key),
+            Dialog::Learn(d) => self.on_learn_dialog_key(d, key),
+            Dialog::Skin(row) => self.on_skin_dialog_key(row, key),
+            Dialog::Branches(d) => self.on_branches_dialog_key(d, key),
+            Dialog::Charset(row) => self.on_charset_dialog_key(row, key),
+            Dialog::Jobs(selected) => self.on_jobs_dialog_key(selected, key),
+            Dialog::Confirm(d) => self.on_confirm_dialog_key(d, key),
+            Dialog::Hotlist(d) => self.on_hotlist_dialog_key(d, key),
+            Dialog::Link(d) => self.on_link_dialog_key(d, key),
+            Dialog::Chown(d) => self.on_chown_dialog_key(d, key),
+            Dialog::Chmod(d) => self.on_chmod_dialog_key(d, key),
+            Dialog::Chattr(d) => self.on_chattr_dialog_key(d, key),
+            Dialog::Transfer(d) => self.on_transfer_dialog_key(d, key),
+            Dialog::Tree(tree) => self.on_tree_dialog_key(tree, key),
+            Dialog::UserMenu(d) => self.on_user_menu_dialog_key(d, key),
+            Dialog::Options(d) => self.on_options_dialog_key(d, key),
+            Dialog::Find(d) => self.on_find_dialog_key(d, key),
+        }
+    }
+
+    /// A key in the input dialog.
+    fn on_input_dialog_key(&mut self, mut d: InputDialog, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => self.submit_input(d),
+            // one field and nowhere else to go: Tab completes, as it
+            // does on the command line
+            KeyCode::Tab => {
+                self.dialog = Some(Dialog::Input(d));
+                self.complete_focused(false);
+            }
+            // the pack form's level: M-0 to M-9, M-- for the default
+            KeyCode::Char(c @ ('0'..='9' | '-'))
+                if key.modifiers.contains(KeyModifiers::ALT)
+                    && matches!(d.action, InputAction::Pack { .. }) =>
+            {
+                if let InputAction::Pack { level, .. } = &mut d.action {
+                    *level = c.to_digit(10);
+                }
+                self.dialog = Some(Dialog::Input(d));
+            }
+            _ => {
+                d.field.key(key);
+                self.dialog = Some(Dialog::Input(d));
+            }
+        }
+    }
+
+    /// A key in the rename preview dialog.
+    fn on_rename_preview_dialog_key(&mut self, mut d: RenamePreview, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('n' | 'N') => {
+                self.status = Some(" bulk rename cancelled ".into());
+            }
+            KeyCode::Char('y' | 'Y') => self.apply_bulk_rename(d),
+            KeyCode::Enter => {
+                if d.yes {
+                    self.apply_bulk_rename(d);
+                } else {
+                    self.status = Some(" bulk rename cancelled ".into());
                 }
             }
-            Dialog::Undo(mut row) => {
-                // newest first on screen, newest last on the stack
-                let last = self.undo_rows().len().saturating_sub(1);
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => self.start_undo(last.saturating_sub(row)),
-                    KeyCode::Up => {
-                        row = row.saturating_sub(1);
-                        self.dialog = Some(Dialog::Undo(row));
-                    }
-                    KeyCode::Down => {
-                        row = (row + 1).min(last);
-                        self.dialog = Some(Dialog::Undo(row));
-                    }
-                    KeyCode::Home => self.dialog = Some(Dialog::Undo(0)),
-                    KeyCode::End => self.dialog = Some(Dialog::Undo(last)),
-                    _ => self.dialog = Some(Dialog::Undo(row)),
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
+                d.yes = !d.yes;
+                self.dialog = Some(Dialog::RenamePreview(d));
+            }
+            _ => self.dialog = Some(Dialog::RenamePreview(d)),
+        }
+    }
+
+    /// A key in the history dialog.
+    fn on_history_dialog_key(&mut self, mut selected: usize, key: KeyEvent) {
+        // rows are newest first; Enter puts one on the line
+        let len = self.cmdline.history().len();
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                let history = self.cmdline.history();
+                if let Some(cmd) = history.get(len.saturating_sub(1) - selected).cloned() {
+                    self.cmdline.set_line(&cmd);
                 }
             }
-            Dialog::FileHistory(mut row) => {
-                let files = self.file_history.clone();
-                let last = files.len().saturating_sub(1);
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        // newest first on screen, newest last in the list
-                        if let Some(path) = files.get(last.saturating_sub(row)) {
-                            let path = PathBuf::from(path);
-                            self.go_to_file(&path);
+            KeyCode::Up => {
+                self.dialog = Some(Dialog::History(selected.saturating_sub(1)));
+            }
+            KeyCode::Down => {
+                if selected + 1 < len {
+                    selected += 1;
+                }
+                self.dialog = Some(Dialog::History(selected));
+            }
+            _ => self.dialog = Some(Dialog::History(selected)),
+        }
+    }
+
+    /// A key in the dir history dialog.
+    fn on_dir_history_dialog_key(&mut self, mut selected: usize, key: KeyEvent) {
+        // rows are newest first; Enter moves the history cursor
+        // there, so Alt+←/→ carry on from that stop
+        let len = self.panels[self.active].history_entries().0.len();
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                let idx = len.saturating_sub(1).saturating_sub(selected);
+                if let Some(loc) = self.panels[self.active].hist_goto(idx) {
+                    self.navigate(&loc);
+                }
+            }
+            KeyCode::Up => {
+                self.dialog = Some(Dialog::DirHistory(selected.saturating_sub(1)));
+            }
+            KeyCode::Down => {
+                if selected + 1 < len {
+                    selected += 1;
+                }
+                self.dialog = Some(Dialog::DirHistory(selected));
+            }
+            _ => self.dialog = Some(Dialog::DirHistory(selected)),
+        }
+    }
+
+    /// A key in the vfs dialog.
+    fn on_vfs_dialog_key(&mut self, mut d: VfsDialog, key: KeyEvent) {
+        let len = d.rows.len();
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                if let Some(row) = d.rows.get(d.selected) {
+                    let (target, kind) = (row.target.clone(), row.kind);
+                    let at = d.panel;
+                    match kind {
+                        // through the cache: no second login
+                        VfsKind::Remote => {
+                            self.active = at;
+                            self.connect_remote(&target);
                         }
+                        VfsKind::Archive => {
+                            if let Err(err) = self.panels[at].open_archive(PathBuf::from(&target)) {
+                                self.status = Some(format!(" {err} "));
+                            }
+                        }
+                        VfsKind::Mount => self.navigate_panel(at, &target),
                     }
-                    KeyCode::Up => {
-                        row = row.saturating_sub(1);
-                        self.dialog = Some(Dialog::FileHistory(row));
-                    }
-                    KeyCode::Down => {
-                        row = (row + 1).min(last);
-                        self.dialog = Some(Dialog::FileHistory(row));
-                    }
-                    KeyCode::Home => self.dialog = Some(Dialog::FileHistory(0)),
-                    KeyCode::End => self.dialog = Some(Dialog::FileHistory(last)),
-                    _ => self.dialog = Some(Dialog::FileHistory(row)),
                 }
             }
-            Dialog::Filters(mut d) => {
-                let last = d.on.len().saturating_sub(1);
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => self.apply_filters(&d),
-                    KeyCode::Up => {
-                        d.row = d.row.saturating_sub(1);
-                        self.dialog = Some(Dialog::Filters(d));
-                    }
-                    KeyCode::Down | KeyCode::Tab => {
-                        d.row = (d.row + 1).min(last);
-                        self.dialog = Some(Dialog::Filters(d));
-                    }
-                    KeyCode::Home => {
-                        d.row = 0;
-                        self.dialog = Some(Dialog::Filters(d));
-                    }
-                    KeyCode::End => {
-                        d.row = last;
-                        self.dialog = Some(Dialog::Filters(d));
-                    }
-                    KeyCode::Char(' ') => {
-                        if let Some(on) = d.on.get_mut(d.row) {
-                            *on = !*on;
-                        }
-                        self.dialog = Some(Dialog::Filters(d));
-                    }
-                    // one key for "show everything again"
-                    KeyCode::Char('a' | 'A') => {
-                        let all_off = d.on.iter().all(|on| !on);
-                        d.on.fill(all_off);
-                        self.dialog = Some(Dialog::Filters(d));
-                    }
-                    _ => self.dialog = Some(Dialog::Filters(d)),
-                }
-            }
-            Dialog::SortGroups(mut d) => {
-                let alt = key.modifiers.contains(KeyModifiers::ALT);
-                let buttons = d.buttons_row();
-                let on_buttons = d.row == buttons;
-                match key.code {
-                    KeyCode::Esc => return,
-                    // Enter is OK wherever the focus is, as in mc's
-                    // dialogs - unless it is on Cancel
-                    KeyCode::Enter => {
-                        if !on_buttons || d.ok {
-                            self.apply_sort_groups(&d);
-                        }
+            KeyCode::F(8) | KeyCode::Delete | KeyCode::Char('f' | 'F') => {
+                let panel = d.panel;
+                match d.rows.get(d.selected) {
+                    // a mount point is the machine's, not ours
+                    Some(row) if row.kind == VfsKind::Mount => {
+                        self.status = Some(" a mount point is not rcmd's to free ".into());
+                        self.dialog = Some(Dialog::Vfs(d));
                         return;
                     }
-                    // the order is the point of the list, so the row
-                    // moves as the hotlist's entries do
-                    KeyCode::Up if alt => {
-                        if let Some(at) = d.group().filter(|&at| at > 0) {
-                            d.rows.swap(at, at - 1);
-                            d.row -= 1;
-                        }
-                    }
-                    KeyCode::Down if alt => {
-                        if let Some(at) = d.group().filter(|&at| at + 1 < d.rows.len()) {
-                            d.rows.swap(at, at + 1);
-                            d.row += 1;
-                        }
-                    }
-                    KeyCode::Up => d.row = d.row.saturating_sub(1),
-                    KeyCode::Down => d.row = (d.row + 1).min(buttons),
-                    // Tab goes switch, list, buttons, and round
-                    KeyCode::Tab => {
-                        d.row = match d.row {
-                            0 => 1,
-                            row if row < buttons => buttons,
-                            _ => 0,
-                        }
-                    }
-                    KeyCode::BackTab => {
-                        d.row = match d.row {
-                            0 => buttons,
-                            row if row < buttons => 0,
-                            _ => 1,
-                        }
-                    }
-                    KeyCode::Home if !on_buttons => d.row = 1.min(buttons),
-                    KeyCode::End if !on_buttons => d.row = d.rows.len(),
-                    KeyCode::Left | KeyCode::Right if on_buttons => d.ok = !d.ok,
-                    KeyCode::Char(' ') => match d.group() {
-                        Some(at) => d.rows[at].on = !d.rows[at].on,
-                        None if d.row == 0 => d.use_here = !d.use_here,
-                        // Space on a button presses it
-                        None => {
-                            if d.ok {
-                                self.apply_sort_groups(&d);
-                            }
-                            return;
-                        }
-                    },
-                    KeyCode::Char('l' | 'L') => {
-                        if let Some(at) = d.group() {
-                            let rule = &mut d.rows[at].rule;
-                            rule.place = match rule.is_last() {
-                                true => "first".into(),
-                                false => "last".into(),
-                            };
-                        }
-                    }
-                    KeyCode::Char('+') => self.sort_group_from_cursor(&mut d),
-                    _ => {}
-                }
-                self.dialog = Some(Dialog::SortGroups(d));
-            }
-            Dialog::Learn(mut d) => {
-                let name = keymap::key_name(key.code, key.modifiers);
-                // Esc closes: it is the one key a dialog cannot also be
-                // learning, and F10 is in the list
-                if key.code == KeyCode::Esc {
-                    return;
-                }
-                match LEARN_KEYS.iter().position(|k| *k == name) {
-                    Some(at) => {
-                        d.seen[at] = true;
-                        d.last = Some((name, at == d.row));
-                        // move on to the next one still unanswered
-                        let next = (d.row + 1..LEARN_KEYS.len())
-                            .chain(0..d.row)
-                            .find(|i| !d.seen[*i]);
-                        d.row = next.unwrap_or(d.row);
-                    }
-                    // any other key still gets named - that is what the
-                    // dialog is for, as much as the checklist is
-                    None => d.last = Some((name, false)),
-                }
-                self.dialog = Some(Dialog::Learn(d));
-            }
-            Dialog::Skin(row) => {
-                let names = crate::theme::list();
-                match pick_key(&names, row, key) {
-                    PickKey::Move(to) => self.dialog = Some(Dialog::Skin(to)),
-                    PickKey::Close => {}
-                    PickKey::Ignored => self.dialog = Some(Dialog::Skin(row)),
-                    PickKey::Chose(to) => {
-                        let Some(name) = names.get(to) else { return };
-                        self.config.theme = name.clone();
-                        let warning = ui::init_theme(name);
-                        self.repaint = true;
-                        let saved = name.clone();
-                        if let Err(err) = state::update(|s| s.theme = Some(saved)) {
-                            self.status = Some(format!(" could not save state: {err} "));
-                        } else {
-                            self.status = Some(match warning {
-                                Some(warning) => format!(" {warning} "),
-                                None => format!(" theme: {name} "),
-                            });
-                        }
-                    }
-                }
-            }
-            Dialog::Branches(mut d) => match pick_key(&d.rows, d.row, key) {
-                PickKey::Move(to) => {
-                    d.row = to;
-                    self.dialog = Some(Dialog::Branches(d));
-                }
-                PickKey::Close => {}
-                PickKey::Chose(at) => {
-                    let name = d.names[at].clone();
-                    self.status = Some(match crate::git::switch(&d.dir, &name) {
-                        Ok(()) => format!(" on {name} now "),
-                        Err(err) => format!(" git: {err} "),
-                    });
-                    self.git_refresh();
-                    self.reload_panels();
-                }
-                PickKey::Ignored => self.dialog = Some(Dialog::Branches(d)),
-            },
-            Dialog::Charset(row) => match charset_pick_key(row, key) {
-                PickKey::Move(to) => self.dialog = Some(Dialog::Charset(to)),
-                PickKey::Close => {}
-                PickKey::Chose(to) => {
-                    let side = self.active;
-                    self.panels[side].charset = charset_at(to);
-                    self.status = Some(format!(" {} ", CHARSET_ROWS[to]));
-                }
-                PickKey::Ignored => self.dialog = Some(Dialog::Charset(row)),
-            },
-            Dialog::Jobs(mut selected) => {
-                let len = self.jobs.len();
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        // bring it to the front: its dialog returns
-                        if let Some(job) = self.jobs.get_mut(selected) {
-                            job.background = false;
-                        }
-                    }
-                    KeyCode::Char('c' | 'C') | KeyCode::Delete => {
-                        if let Some(job) = self.jobs.get(selected) {
-                            job.handle.cancel();
-                        }
-                        self.dialog = Some(Dialog::Jobs(selected));
-                    }
-                    KeyCode::Char('p' | 'P') => {
-                        if let Some(job) = self.jobs.get(selected) {
-                            job.handle.set_paused(!job.handle.is_paused());
-                        }
-                        self.dialog = Some(Dialog::Jobs(selected));
-                    }
-                    KeyCode::Up => {
-                        selected = selected.saturating_sub(1);
-                        self.dialog = Some(Dialog::Jobs(selected));
-                    }
-                    KeyCode::Down => {
-                        if selected + 1 < len {
-                            selected += 1;
-                        }
-                        self.dialog = Some(Dialog::Jobs(selected));
-                    }
-                    _ => self.dialog = Some(Dialog::Jobs(selected)),
-                }
-            }
-            Dialog::Confirm(mut d) => match key.code {
-                KeyCode::Esc | KeyCode::Char('n') => self.confirm_no(&d),
-                KeyCode::Char('y') => self.confirm_yes(d),
-                KeyCode::Enter => {
-                    if d.yes {
-                        self.confirm_yes(d);
-                    } else {
-                        self.confirm_no(&d);
-                    }
-                }
-                KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
-                    d.yes = !d.yes;
-                    self.dialog = Some(Dialog::Confirm(d));
-                }
-                _ => self.dialog = Some(Dialog::Confirm(d)),
-            },
-            Dialog::Hotlist(mut d) => {
-                let rows = self.hotlist_rows(&d);
-                let alt = key.modifiers.contains(KeyModifiers::ALT);
-                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-                let last = rows.len().saturating_sub(1);
-                // while a filter is being typed the letters are the
-                // filter, not the commands: the same bargain the panel's
-                // own quick search makes
-                if d.filter.is_some() {
-                    match key.code {
-                        KeyCode::Char(c) if !ctrl && !alt => {
-                            if let Some(f) = d.filter.as_mut() {
-                                f.push(c);
-                            }
-                            d.row = 0;
-                            self.dialog = Some(Dialog::Hotlist(d));
-                            return;
-                        }
-                        KeyCode::Backspace => {
-                            match d.filter.as_mut() {
-                                Some(f) if !f.is_empty() => {
-                                    f.pop();
-                                }
-                                // backspacing past the start leaves the
-                                // field rather than closing the dialog
-                                _ => d.filter = None,
-                            }
-                            d.row = 0;
-                            self.dialog = Some(Dialog::Hotlist(d));
-                            return;
-                        }
-                        // the first Esc drops the filter, a second one
-                        // closes the hotlist
-                        KeyCode::Esc => {
-                            d.filter = None;
-                            d.row = 0;
-                            self.dialog = Some(Dialog::Hotlist(d));
-                            return;
-                        }
-                        _ => {}
-                    }
-                }
-                match key.code {
-                    KeyCode::Esc => {}
-                    // C-s: narrow the list by what you type, which on a
-                    // list ranked by where you actually go is the whole
-                    // of "take me there"
-                    KeyCode::Char('s') if ctrl => {
-                        d.filter = Some(String::new());
-                        d.row = 0;
-                        self.dialog = Some(Dialog::Hotlist(d));
-                    }
-                    KeyCode::Up if alt => {
-                        self.hotlist_reorder(&mut d, &rows, false);
-                        self.dialog = Some(Dialog::Hotlist(d));
-                    }
-                    KeyCode::Down if alt => {
-                        self.hotlist_reorder(&mut d, &rows, true);
-                        self.dialog = Some(Dialog::Hotlist(d));
-                    }
-                    KeyCode::Up => {
-                        d.row = d.row.saturating_sub(1);
-                        self.dialog = Some(Dialog::Hotlist(d));
-                    }
-                    KeyCode::Down => {
-                        d.row = (d.row + 1).min(last);
-                        self.dialog = Some(Dialog::Hotlist(d));
-                    }
-                    KeyCode::Home => {
-                        d.row = 0;
-                        self.dialog = Some(Dialog::Hotlist(d));
-                    }
-                    KeyCode::End => {
-                        d.row = last;
-                        self.dialog = Some(Dialog::Hotlist(d));
-                    }
-                    KeyCode::Enter => match rows.get(d.row) {
-                        Some(HotRow::Up) => {
-                            let was = d.group.pop();
-                            d.row = was.unwrap_or(0);
-                            self.dialog = Some(Dialog::Hotlist(d));
-                        }
-                        Some(HotRow::Group(at)) => {
-                            d.group.push(*at);
-                            d.row = 0;
-                            self.dialog = Some(Dialog::Hotlist(d));
-                        }
-                        Some(HotRow::Entry(at)) => {
-                            let path = self
-                                .hot_group(&d.group)
-                                .get(*at)
-                                .map(|e| e.path.clone())
-                                .unwrap_or_default();
-                            self.hotlist_go(&path);
-                        }
-                        Some(HotRow::Recent(loc)) => {
-                            let loc = loc.clone();
-                            self.navigate(&loc);
-                        }
-                        None => {}
-                    },
-                    // add the panel's directory, asking what to call it
-                    KeyCode::Char('a') => {
-                        let panel = &self.panels[self.active];
-                        let path = match panel.is_remote() {
-                            true => panel.display_path(),
-                            false => panel.local_cwd().display().to_string(),
+                    Some(row) => {
+                        let row = VfsRow {
+                            label: row.label.clone(),
+                            detail: row.detail.clone(),
+                            target: row.target.clone(),
+                            used_by: row.used_by.clone(),
+                            kind: row.kind,
                         };
-                        let label = Path::new(&path)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.clone());
-                        self.ask_hotlist_label(" Add to hotlist ", label, d.group, None, path);
+                        self.free_vfs(&row);
                     }
-                    // ...a group to put things in...
-                    KeyCode::Char('g') => {
-                        self.ask_hotlist_label(
-                            " New group ",
-                            String::new(),
-                            d.group,
+                    None => {}
+                }
+                // freeing changes the list under the cursor
+                let rows = self.vfs_rows();
+                if !rows.is_empty() {
+                    let selected = d.selected.min(rows.len() - 1);
+                    self.dialog = Some(Dialog::Vfs(VfsDialog {
+                        rows,
+                        selected,
+                        panel,
+                    }));
+                }
+            }
+            KeyCode::Up => {
+                d.selected = d.selected.saturating_sub(1);
+                self.dialog = Some(Dialog::Vfs(d));
+            }
+            KeyCode::Down => {
+                if d.selected + 1 < len {
+                    d.selected += 1;
+                }
+                self.dialog = Some(Dialog::Vfs(d));
+            }
+            _ => self.dialog = Some(Dialog::Vfs(d)),
+        }
+    }
+
+    /// A key in the find results dialog.
+    fn on_find_results_dialog_key(&mut self, mut d: Box<FindResults>, key: KeyEvent) {
+        let shown = ui::find_list_rows(self.areas.screen);
+        let page = shown.saturating_sub(1).max(1) as isize;
+        match key.code {
+            KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => self.close_find(),
+            KeyCode::Up => {
+                d.step(-1, shown);
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::Down => {
+                d.step(1, shown);
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::PageUp => {
+                d.step(-page, shown);
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::PageDown => {
+                d.step(page, shown);
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::Home => {
+                d.step(isize::MIN / 2, shown);
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::End => {
+                d.step(isize::MAX / 2, shown);
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::Left | KeyCode::BackTab => {
+                d.button = (d.button + FIND_BUTTONS.len() - 1) % FIND_BUTTONS.len();
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::Right | KeyCode::Tab => {
+                d.button = (d.button + 1) % FIND_BUTTONS.len();
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            // Enter on the list is Chdir, which is what mc's
+            // default button does and what the row invites
+            KeyCode::Enter => self.find_button(*d, None),
+            // marks, as in a panel, for the keys below
+            KeyCode::Insert | KeyCode::Char(' ') => {
+                if let Some(row) = d.rows.get_mut(d.selected) {
+                    row.marked = !row.marked;
+                }
+                d.step(1, shown);
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::Char('*') => {
+                for row in &mut d.rows {
+                    row.marked = !row.marked;
+                }
+                self.dialog = Some(Dialog::FindResults(d));
+            }
+            KeyCode::F(5 | 6 | 8) => {
+                self.find_operate(*d, key.code);
+            }
+            KeyCode::F(3) => self.find_button(*d, Some(3)),
+            KeyCode::F(4) => self.find_button(*d, Some(4)),
+            KeyCode::Char(c) => {
+                let c = c.to_ascii_lowercase();
+                match FIND_BUTTONS.iter().position(|b| {
+                    b.chars()
+                        .next()
+                        .is_some_and(|f| f.to_ascii_lowercase() == c)
+                }) {
+                    Some(at) => self.find_button(*d, Some(at)),
+                    None => self.dialog = Some(Dialog::FindResults(d)),
+                }
+            }
+            _ => self.dialog = Some(Dialog::FindResults(d)),
+        }
+    }
+
+    /// A key in the pattern dialog.
+    fn on_pattern_dialog_key(&mut self, mut d: Box<PatternDialog>, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                if d.row != PATTERN_ROWS || d.ok {
+                    self.submit_pattern(&d);
+                }
+            }
+            KeyCode::Up | KeyCode::BackTab => {
+                d.step(-1);
+                self.dialog = Some(Dialog::Pattern(d));
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                d.step(1);
+                self.dialog = Some(Dialog::Pattern(d));
+            }
+            KeyCode::Char(' ') if d.row >= PATTERN_FIELDS => {
+                if d.row == PATTERN_ROWS {
+                    d.ok = !d.ok;
+                } else {
+                    d.toggle();
+                }
+                self.dialog = Some(Dialog::Pattern(d));
+            }
+            KeyCode::Left | KeyCode::Right if d.row == PATTERN_ROWS => {
+                d.ok = !d.ok;
+                self.dialog = Some(Dialog::Pattern(d));
+            }
+            _ if d.row < PATTERN_FIELDS => {
+                if let Some(field) = d.field_mut() {
+                    field.key(key);
+                }
+                self.dialog = Some(Dialog::Pattern(d));
+            }
+            _ => self.dialog = Some(Dialog::Pattern(d)),
+        }
+    }
+
+    /// A key in the panelize dialog.
+    fn on_panelize_dialog_key(&mut self, mut d: Box<PanelizeDialog>, key: KeyEvent) {
+        let presets = self.config.panelize.clone();
+        // saving asks for a name in the same field: there is
+        // one dialog slot, and a name is one line of typing
+        if let Some((mut name, mut cursor)) = d.naming.take() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.dialog = Some(Dialog::Panelize(d));
+                }
+                KeyCode::Enter => {
+                    let name = name.trim().to_string();
+                    if !name.is_empty() {
+                        self.save_panelize(
+                            Some(crate::config::PanelizePreset {
+                                name,
+                                run: d.command.value.clone(),
+                            }),
                             None,
-                            String::new(),
                         );
                     }
-                    // ...and a new name for whatever is under the cursor
-                    KeyCode::Char('e') => match rows.get(d.row) {
-                        Some(HotRow::Entry(at) | HotRow::Group(at)) => {
-                            let at = *at;
-                            let entry = self.hot_group(&d.group)[at].clone();
-                            self.ask_hotlist_label(
-                                " Rename ",
-                                entry.label,
-                                d.group,
-                                Some(at),
-                                entry.path,
-                            );
+                    d.row = self.config.panelize.len().saturating_sub(1);
+                    self.dialog = Some(Dialog::Panelize(d));
+                }
+                code => {
+                    edit_line(&mut name, &mut cursor, code, key.modifiers);
+                    d.naming = Some((name, cursor));
+                    self.dialog = Some(Dialog::Panelize(d));
+                }
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                let command = match (d.on_list, presets.get(d.row)) {
+                    (true, Some(preset)) => preset.run.clone(),
+                    _ => d.command.value.trim().to_string(),
+                };
+                if command.is_empty() {
+                    self.dialog = Some(Dialog::Panelize(d));
+                } else {
+                    if !d.on_list {
+                        self.remember(&d.command);
+                    }
+                    self.run_panelize(&command);
+                }
+            }
+            KeyCode::Tab | KeyCode::BackTab if !presets.is_empty() => {
+                d.on_list = !d.on_list;
+                self.dialog = Some(Dialog::Panelize(d));
+            }
+            KeyCode::Up | KeyCode::Down if d.on_list => {
+                let last = presets.len().saturating_sub(1);
+                d.row = match key.code {
+                    KeyCode::Up => d.row.saturating_sub(1),
+                    _ => (d.row + 1).min(last),
+                };
+                // the highlighted command is what Enter runs,
+                // so it shows in the field as well
+                if let Some(preset) = presets.get(d.row) {
+                    d.command.set(preset.run.clone());
+                }
+                self.dialog = Some(Dialog::Panelize(d));
+            }
+            // C-s saves what is typed, F8 drops what is picked
+            KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if !d.command.value.trim().is_empty() {
+                    d.naming = Some((String::new(), 0));
+                }
+                self.dialog = Some(Dialog::Panelize(d));
+            }
+            KeyCode::F(8) | KeyCode::Delete if d.on_list && !presets.is_empty() => {
+                self.save_panelize(None, Some(d.row));
+                d.row = d.row.min(self.config.panelize.len().saturating_sub(1));
+                d.on_list = !self.config.panelize.is_empty();
+                self.dialog = Some(Dialog::Panelize(d));
+            }
+            _ => {
+                if !d.on_list {
+                    d.command.key(key);
+                }
+                self.dialog = Some(Dialog::Panelize(d));
+            }
+        }
+    }
+
+    /// A key in the compare dialog.
+    fn on_compare_dialog_key(&mut self, row: usize, key: KeyEvent) {
+        let last = COMPARE_MODES.len() - 1;
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up => self.dialog = Some(Dialog::Compare(row.saturating_sub(1))),
+            KeyCode::Down | KeyCode::Tab => {
+                self.dialog = Some(Dialog::Compare((row + 1).min(last)));
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => self.compare_dirs(COMPARE_MODES[row].1),
+            // q, s, t: the first letter of each answer
+            KeyCode::Char(c) => {
+                let c = c.to_ascii_lowercase();
+                match COMPARE_MODES.iter().position(|(label, _)| {
+                    label
+                        .chars()
+                        .next()
+                        .is_some_and(|f| f.to_ascii_lowercase() == c)
+                }) {
+                    Some(at) => self.compare_dirs(COMPARE_MODES[at].1),
+                    None => self.dialog = Some(Dialog::Compare(row)),
+                }
+            }
+            _ => self.dialog = Some(Dialog::Compare(row)),
+        }
+    }
+
+    /// A key in the sync dialog.
+    fn on_sync_dialog_key(&mut self, mut d: Box<SyncDialog>, key: KeyEvent) {
+        let last = d.rows.len().saturating_sub(1);
+        // `+` or `-` asked for a mask: the keys are its
+        if let Some((field, on)) = d.mask.as_mut() {
+            match key.code {
+                KeyCode::Esc => d.mask = None,
+                KeyCode::Enter => {
+                    let (mask, on) = (Mask::new(&field.value), *on);
+                    let field = std::mem::replace(field, TextField::new(""));
+                    d.mask = None;
+                    for row in &mut d.rows {
+                        let name = row.rel.file_name().unwrap_or_default().to_string_lossy();
+                        if mask.matches(&name) || mask.matches(&row.rel.to_string_lossy()) {
+                            row.on = on;
                         }
-                        _ => self.dialog = Some(Dialog::Hotlist(d)),
-                    },
-                    // pick an entry up, walk to a group, put it down
-                    KeyCode::Char('m') => {
-                        match d.moving.take() {
-                            Some(entry) => self.hot_group_mut(&d.group).push(entry),
-                            None => {
-                                if let Some(HotRow::Entry(at) | HotRow::Group(at)) = rows.get(d.row)
-                                {
-                                    d.moving = Some(self.hot_group_mut(&d.group).remove(*at));
-                                }
-                            }
+                    }
+                    self.remember(&field);
+                }
+                _ => {
+                    field.key(key);
+                }
+            }
+            self.dialog = Some(Dialog::Sync(d));
+            return;
+        }
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => self.start_sync(&d),
+            KeyCode::F(3) => self.sync_row_diff(d),
+            KeyCode::Up => {
+                d.cursor = d.cursor.saturating_sub(1);
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            KeyCode::Down => {
+                d.cursor = (d.cursor + 1).min(last);
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            KeyCode::PageUp => {
+                d.cursor = d.cursor.saturating_sub(10);
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            KeyCode::PageDown => {
+                d.cursor = (d.cursor + 10).min(last);
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            KeyCode::Home => {
+                d.cursor = 0;
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            KeyCode::End => {
+                d.cursor = last;
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            // Space skips a row, the arrows say which way it
+            // goes: a plan you cannot argue with is a plan you
+            // have to accept whole
+            KeyCode::Char(' ') => {
+                if let Some(row) = d.rows.get_mut(d.cursor) {
+                    row.on = !row.on;
+                }
+                d.cursor = (d.cursor + 1).min(last);
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            // an arrow towards the side that has it copies it
+            // there; towards the side that has nothing, it
+            // deletes it where it is
+            KeyCode::Left | KeyCode::Right => {
+                use fsops::SyncStep::*;
+                if let Some(row) = d.rows.get_mut(d.cursor) {
+                    row.step = match (key.code == KeyCode::Right, row.left, row.right) {
+                        (true, Some(_), _) => ToRight,
+                        (true, None, _) => DeleteRight,
+                        (false, _, Some(_)) => ToLeft,
+                        (false, _, None) => DeleteLeft,
+                    };
+                    row.on = true;
+                }
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            KeyCode::Char('a' | 'A') => {
+                let all_on = d.rows.iter().all(|r| r.on);
+                for row in &mut d.rows {
+                    row.on = !all_on;
+                }
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            // m: no preference, the right a mirror of the left,
+            // the left a mirror of the right - planned afresh
+            KeyCode::Char('m' | 'M') => {
+                d.mirror = match d.mirror {
+                    Mirror::Off => Mirror::Right,
+                    Mirror::Right => Mirror::Left,
+                    Mirror::Left => Mirror::Off,
+                };
+                d.rows = d.diffs.iter().map(|x| SyncRow::plan(x, d.mirror)).collect();
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            KeyCode::Char(c @ ('+' | '-')) => {
+                let field = TextField::new("*").with_history("sync-mask");
+                d.mask = Some((field, c == '+'));
+                self.dialog = Some(Dialog::Sync(d));
+            }
+            _ => self.dialog = Some(Dialog::Sync(d)),
+        }
+    }
+
+    /// A key in the remote menu dialog.
+    fn on_remote_menu_dialog_key(&mut self, mut d: Box<RemoteMenu>, key: KeyEvent) {
+        let last = d.items.len().saturating_sub(1);
+        match key.code {
+            // dropping the reply unanswered is the script's cancel
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                let _ = d.reply.send(d.items[d.selected].clone());
+            }
+            KeyCode::Up => {
+                d.selected = d.selected.saturating_sub(1);
+                self.dialog = Some(Dialog::RemoteMenu(d));
+            }
+            KeyCode::Down => {
+                d.selected = (d.selected + 1).min(last);
+                self.dialog = Some(Dialog::RemoteMenu(d));
+            }
+            KeyCode::Home => {
+                d.selected = 0;
+                self.dialog = Some(Dialog::RemoteMenu(d));
+            }
+            KeyCode::End => {
+                d.selected = last;
+                self.dialog = Some(Dialog::RemoteMenu(d));
+            }
+            _ => self.dialog = Some(Dialog::RemoteMenu(d)),
+        }
+    }
+
+    /// A key in the undo dialog.
+    fn on_undo_dialog_key(&mut self, mut row: usize, key: KeyEvent) {
+        // newest first on screen, newest last on the stack
+        let last = self.undo_rows().len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => self.start_undo(last.saturating_sub(row)),
+            KeyCode::Up => {
+                row = row.saturating_sub(1);
+                self.dialog = Some(Dialog::Undo(row));
+            }
+            KeyCode::Down => {
+                row = (row + 1).min(last);
+                self.dialog = Some(Dialog::Undo(row));
+            }
+            KeyCode::Home => self.dialog = Some(Dialog::Undo(0)),
+            KeyCode::End => self.dialog = Some(Dialog::Undo(last)),
+            _ => self.dialog = Some(Dialog::Undo(row)),
+        }
+    }
+
+    /// A key in the file history dialog.
+    fn on_file_history_dialog_key(&mut self, mut row: usize, key: KeyEvent) {
+        let files = self.file_history.clone();
+        let last = files.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                // newest first on screen, newest last in the list
+                if let Some(path) = files.get(last.saturating_sub(row)) {
+                    let path = PathBuf::from(path);
+                    self.go_to_file(&path);
+                }
+            }
+            KeyCode::Up => {
+                row = row.saturating_sub(1);
+                self.dialog = Some(Dialog::FileHistory(row));
+            }
+            KeyCode::Down => {
+                row = (row + 1).min(last);
+                self.dialog = Some(Dialog::FileHistory(row));
+            }
+            KeyCode::Home => self.dialog = Some(Dialog::FileHistory(0)),
+            KeyCode::End => self.dialog = Some(Dialog::FileHistory(last)),
+            _ => self.dialog = Some(Dialog::FileHistory(row)),
+        }
+    }
+
+    /// A key in the filters dialog.
+    fn on_filters_dialog_key(&mut self, mut d: Box<FiltersDialog>, key: KeyEvent) {
+        let last = d.on.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => self.apply_filters(&d),
+            KeyCode::Up => {
+                d.row = d.row.saturating_sub(1);
+                self.dialog = Some(Dialog::Filters(d));
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                d.row = (d.row + 1).min(last);
+                self.dialog = Some(Dialog::Filters(d));
+            }
+            KeyCode::Home => {
+                d.row = 0;
+                self.dialog = Some(Dialog::Filters(d));
+            }
+            KeyCode::End => {
+                d.row = last;
+                self.dialog = Some(Dialog::Filters(d));
+            }
+            KeyCode::Char(' ') => {
+                if let Some(on) = d.on.get_mut(d.row) {
+                    *on = !*on;
+                }
+                self.dialog = Some(Dialog::Filters(d));
+            }
+            // one key for "show everything again"
+            KeyCode::Char('a' | 'A') => {
+                let all_off = d.on.iter().all(|on| !on);
+                d.on.fill(all_off);
+                self.dialog = Some(Dialog::Filters(d));
+            }
+            _ => self.dialog = Some(Dialog::Filters(d)),
+        }
+    }
+
+    /// A key in the sort groups dialog.
+    fn on_sort_groups_dialog_key(&mut self, mut d: Box<SortGroupsDialog>, key: KeyEvent) {
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let buttons = d.buttons_row();
+        let on_buttons = d.row == buttons;
+        match key.code {
+            KeyCode::Esc => return,
+            // Enter is OK wherever the focus is, as in mc's
+            // dialogs - unless it is on Cancel
+            KeyCode::Enter => {
+                if !on_buttons || d.ok {
+                    self.apply_sort_groups(&d);
+                }
+                return;
+            }
+            // the order is the point of the list, so the row
+            // moves as the hotlist's entries do
+            KeyCode::Up if alt => {
+                if let Some(at) = d.group().filter(|&at| at > 0) {
+                    d.rows.swap(at, at - 1);
+                    d.row -= 1;
+                }
+            }
+            KeyCode::Down if alt => {
+                if let Some(at) = d.group().filter(|&at| at + 1 < d.rows.len()) {
+                    d.rows.swap(at, at + 1);
+                    d.row += 1;
+                }
+            }
+            KeyCode::Up => d.row = d.row.saturating_sub(1),
+            KeyCode::Down => d.row = (d.row + 1).min(buttons),
+            // Tab goes switch, list, buttons, and round
+            KeyCode::Tab => {
+                d.row = match d.row {
+                    0 => 1,
+                    row if row < buttons => buttons,
+                    _ => 0,
+                }
+            }
+            KeyCode::BackTab => {
+                d.row = match d.row {
+                    0 => buttons,
+                    row if row < buttons => 0,
+                    _ => 1,
+                }
+            }
+            KeyCode::Home if !on_buttons => d.row = 1.min(buttons),
+            KeyCode::End if !on_buttons => d.row = d.rows.len(),
+            KeyCode::Left | KeyCode::Right if on_buttons => d.ok = !d.ok,
+            KeyCode::Char(' ') => match d.group() {
+                Some(at) => d.rows[at].on = !d.rows[at].on,
+                None if d.row == 0 => d.use_here = !d.use_here,
+                // Space on a button presses it
+                None => {
+                    if d.ok {
+                        self.apply_sort_groups(&d);
+                    }
+                    return;
+                }
+            },
+            KeyCode::Char('l' | 'L') => {
+                if let Some(at) = d.group() {
+                    let rule = &mut d.rows[at].rule;
+                    rule.place = match rule.is_last() {
+                        true => "first".into(),
+                        false => "last".into(),
+                    };
+                }
+            }
+            KeyCode::Char('+') => self.sort_group_from_cursor(&mut d),
+            _ => {}
+        }
+        self.dialog = Some(Dialog::SortGroups(d));
+    }
+
+    /// A key in the learn dialog.
+    fn on_learn_dialog_key(&mut self, mut d: Box<LearnDialog>, key: KeyEvent) {
+        let name = keymap::key_name(key.code, key.modifiers);
+        // Esc closes: it is the one key a dialog cannot also be
+        // learning, and F10 is in the list
+        if key.code == KeyCode::Esc {
+            return;
+        }
+        match LEARN_KEYS.iter().position(|k| *k == name) {
+            Some(at) => {
+                d.seen[at] = true;
+                d.last = Some((name, at == d.row));
+                // move on to the next one still unanswered
+                let next = (d.row + 1..LEARN_KEYS.len())
+                    .chain(0..d.row)
+                    .find(|i| !d.seen[*i]);
+                d.row = next.unwrap_or(d.row);
+            }
+            // any other key still gets named - that is what the
+            // dialog is for, as much as the checklist is
+            None => d.last = Some((name, false)),
+        }
+        self.dialog = Some(Dialog::Learn(d));
+    }
+
+    /// A key in the skin dialog.
+    fn on_skin_dialog_key(&mut self, row: usize, key: KeyEvent) {
+        let names = crate::theme::list();
+        match pick_key(&names, row, key) {
+            PickKey::Move(to) => self.dialog = Some(Dialog::Skin(to)),
+            PickKey::Close => {}
+            PickKey::Ignored => self.dialog = Some(Dialog::Skin(row)),
+            PickKey::Chose(to) => {
+                let Some(name) = names.get(to) else { return };
+                self.config.theme = name.clone();
+                let warning = ui::init_theme(name);
+                self.repaint = true;
+                let saved = name.clone();
+                if let Err(err) = state::update(|s| s.theme = Some(saved)) {
+                    self.status = Some(format!(" could not save state: {err} "));
+                } else {
+                    self.status = Some(match warning {
+                        Some(warning) => format!(" {warning} "),
+                        None => format!(" theme: {name} "),
+                    });
+                }
+            }
+        }
+    }
+
+    /// A key in the branches dialog.
+    fn on_branches_dialog_key(&mut self, mut d: Box<BranchPick>, key: KeyEvent) {
+        match pick_key(&d.rows, d.row, key) {
+            PickKey::Move(to) => {
+                d.row = to;
+                self.dialog = Some(Dialog::Branches(d));
+            }
+            PickKey::Close => {}
+            PickKey::Chose(at) => {
+                let name = d.names[at].clone();
+                self.status = Some(match crate::git::switch(&d.dir, &name) {
+                    Ok(()) => format!(" on {name} now "),
+                    Err(err) => format!(" git: {err} "),
+                });
+                self.git_refresh();
+                self.reload_panels();
+            }
+            PickKey::Ignored => self.dialog = Some(Dialog::Branches(d)),
+        }
+    }
+
+    /// A key in the charset dialog.
+    fn on_charset_dialog_key(&mut self, row: usize, key: KeyEvent) {
+        match charset_pick_key(row, key) {
+            PickKey::Move(to) => self.dialog = Some(Dialog::Charset(to)),
+            PickKey::Close => {}
+            PickKey::Chose(to) => {
+                let side = self.active;
+                self.panels[side].charset = charset_at(to);
+                self.status = Some(format!(" {} ", CHARSET_ROWS[to]));
+            }
+            PickKey::Ignored => self.dialog = Some(Dialog::Charset(row)),
+        }
+    }
+
+    /// A key in the jobs dialog.
+    fn on_jobs_dialog_key(&mut self, mut selected: usize, key: KeyEvent) {
+        let len = self.jobs.len();
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                // bring it to the front: its dialog returns
+                if let Some(job) = self.jobs.get_mut(selected) {
+                    job.background = false;
+                }
+            }
+            KeyCode::Char('c' | 'C') | KeyCode::Delete => {
+                if let Some(job) = self.jobs.get(selected) {
+                    job.handle.cancel();
+                }
+                self.dialog = Some(Dialog::Jobs(selected));
+            }
+            KeyCode::Char('p' | 'P') => {
+                if let Some(job) = self.jobs.get(selected) {
+                    job.handle.set_paused(!job.handle.is_paused());
+                }
+                self.dialog = Some(Dialog::Jobs(selected));
+            }
+            KeyCode::Up => {
+                selected = selected.saturating_sub(1);
+                self.dialog = Some(Dialog::Jobs(selected));
+            }
+            KeyCode::Down => {
+                if selected + 1 < len {
+                    selected += 1;
+                }
+                self.dialog = Some(Dialog::Jobs(selected));
+            }
+            _ => self.dialog = Some(Dialog::Jobs(selected)),
+        }
+    }
+
+    /// A key in the confirm dialog.
+    fn on_confirm_dialog_key(&mut self, mut d: ConfirmDialog, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('n') => self.confirm_no(&d),
+            KeyCode::Char('y') => self.confirm_yes(d),
+            KeyCode::Enter => {
+                if d.yes {
+                    self.confirm_yes(d);
+                } else {
+                    self.confirm_no(&d);
+                }
+            }
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
+                d.yes = !d.yes;
+                self.dialog = Some(Dialog::Confirm(d));
+            }
+            _ => self.dialog = Some(Dialog::Confirm(d)),
+        }
+    }
+
+    /// A key in the hotlist dialog.
+    fn on_hotlist_dialog_key(&mut self, mut d: Box<HotlistDialog>, key: KeyEvent) {
+        let rows = self.hotlist_rows(&d);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let last = rows.len().saturating_sub(1);
+        // while a filter is being typed the letters are the
+        // filter, not the commands: the same bargain the panel's
+        // own quick search makes
+        if d.filter.is_some() {
+            match key.code {
+                KeyCode::Char(c) if !ctrl && !alt => {
+                    if let Some(f) = d.filter.as_mut() {
+                        f.push(c);
+                    }
+                    d.row = 0;
+                    self.dialog = Some(Dialog::Hotlist(d));
+                    return;
+                }
+                KeyCode::Backspace => {
+                    match d.filter.as_mut() {
+                        Some(f) if !f.is_empty() => {
+                            f.pop();
                         }
-                        self.save_hotlist();
+                        // backspacing past the start leaves the
+                        // field rather than closing the dialog
+                        _ => d.filter = None,
+                    }
+                    d.row = 0;
+                    self.dialog = Some(Dialog::Hotlist(d));
+                    return;
+                }
+                // the first Esc drops the filter, a second one
+                // closes the hotlist
+                KeyCode::Esc => {
+                    d.filter = None;
+                    d.row = 0;
+                    self.dialog = Some(Dialog::Hotlist(d));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match key.code {
+            KeyCode::Esc => {}
+            // C-s: narrow the list by what you type, which on a
+            // list ranked by where you actually go is the whole
+            // of "take me there"
+            KeyCode::Char('s') if ctrl => {
+                d.filter = Some(String::new());
+                d.row = 0;
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::Up if alt => {
+                self.hotlist_reorder(&mut d, &rows, false);
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::Down if alt => {
+                self.hotlist_reorder(&mut d, &rows, true);
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::Up => {
+                d.row = d.row.saturating_sub(1);
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::Down => {
+                d.row = (d.row + 1).min(last);
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::Home => {
+                d.row = 0;
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::End => {
+                d.row = last;
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::Enter => match rows.get(d.row) {
+                Some(HotRow::Up) => {
+                    let was = d.group.pop();
+                    d.row = was.unwrap_or(0);
+                    self.dialog = Some(Dialog::Hotlist(d));
+                }
+                Some(HotRow::Group(at)) => {
+                    d.group.push(*at);
+                    d.row = 0;
+                    self.dialog = Some(Dialog::Hotlist(d));
+                }
+                Some(HotRow::Entry(at)) => {
+                    let path = self
+                        .hot_group(&d.group)
+                        .get(*at)
+                        .map(|e| e.path.clone())
+                        .unwrap_or_default();
+                    self.hotlist_go(&path);
+                }
+                Some(HotRow::Recent(loc)) => {
+                    let loc = loc.clone();
+                    self.navigate(&loc);
+                }
+                None => {}
+            },
+            // add the panel's directory, asking what to call it
+            KeyCode::Char('a') => {
+                let panel = &self.panels[self.active];
+                let path = match panel.is_remote() {
+                    true => panel.display_path(),
+                    false => panel.local_cwd().display().to_string(),
+                };
+                let label = Path::new(&path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone());
+                self.ask_hotlist_label(" Add to hotlist ", label, d.group, None, path);
+            }
+            // ...a group to put things in...
+            KeyCode::Char('g') => {
+                self.ask_hotlist_label(" New group ", String::new(), d.group, None, String::new());
+            }
+            // ...and a new name for whatever is under the cursor
+            KeyCode::Char('e') => match rows.get(d.row) {
+                Some(HotRow::Entry(at) | HotRow::Group(at)) => {
+                    let at = *at;
+                    let entry = self.hot_group(&d.group)[at].clone();
+                    self.ask_hotlist_label(" Rename ", entry.label, d.group, Some(at), entry.path);
+                }
+                _ => self.dialog = Some(Dialog::Hotlist(d)),
+            },
+            // pick an entry up, walk to a group, put it down
+            KeyCode::Char('m') => {
+                match d.moving.take() {
+                    Some(entry) => self.hot_group_mut(&d.group).push(entry),
+                    None => {
+                        if let Some(HotRow::Entry(at) | HotRow::Group(at)) = rows.get(d.row) {
+                            d.moving = Some(self.hot_group_mut(&d.group).remove(*at));
+                        }
+                    }
+                }
+                self.save_hotlist();
+                let last = self.hotlist_rows(&d).len().saturating_sub(1);
+                d.row = d.row.min(last);
+                self.dialog = Some(Dialog::Hotlist(d));
+            }
+            KeyCode::Char('d') => match rows.get(d.row) {
+                Some(HotRow::Entry(at) | HotRow::Group(at)) => {
+                    let at = *at;
+                    let entry = self.hot_group(&d.group)[at].clone();
+                    if self.config.confirm_hotlist_delete {
+                        let what = match entry.is_group() {
+                            true => "group",
+                            false => "entry",
+                        };
+                        self.dialog = Some(Dialog::Confirm(ConfirmDialog {
+                            title: " Hotlist ".into(),
+                            message: format!(
+                                "Drop the {what} \"{}\" from the hotlist?",
+                                entry.label
+                            ),
+                            yes: true,
+                            paths: Vec::new(),
+                            permanent: false,
+                            kind: ConfirmKind::HotlistDelete {
+                                group: d.group.clone(),
+                                index: at,
+                            },
+                            command: None,
+                        }));
+                    } else {
+                        self.hotlist_drop(&d.group, at);
                         let last = self.hotlist_rows(&d).len().saturating_sub(1);
                         d.row = d.row.min(last);
                         self.dialog = Some(Dialog::Hotlist(d));
                     }
-                    KeyCode::Char('d') => match rows.get(d.row) {
-                        Some(HotRow::Entry(at) | HotRow::Group(at)) => {
-                            let at = *at;
-                            let entry = self.hot_group(&d.group)[at].clone();
-                            if self.config.confirm_hotlist_delete {
-                                let what = match entry.is_group() {
-                                    true => "group",
-                                    false => "entry",
-                                };
-                                self.dialog = Some(Dialog::Confirm(ConfirmDialog {
-                                    title: " Hotlist ".into(),
-                                    message: format!(
-                                        "Drop the {what} \"{}\" from the hotlist?",
-                                        entry.label
-                                    ),
-                                    yes: true,
-                                    paths: Vec::new(),
-                                    permanent: false,
-                                    kind: ConfirmKind::HotlistDelete {
-                                        group: d.group.clone(),
-                                        index: at,
-                                    },
-                                    command: None,
-                                }));
-                            } else {
-                                self.hotlist_drop(&d.group, at);
-                                let last = self.hotlist_rows(&d).len().saturating_sub(1);
-                                d.row = d.row.min(last);
-                                self.dialog = Some(Dialog::Hotlist(d));
-                            }
-                        }
-                        // the recent half is a log, not a list
-                        _ => self.dialog = Some(Dialog::Hotlist(d)),
-                    },
-                    _ => self.dialog = Some(Dialog::Hotlist(d)),
+                }
+                // the recent half is a log, not a list
+                _ => self.dialog = Some(Dialog::Hotlist(d)),
+            },
+            _ => self.dialog = Some(Dialog::Hotlist(d)),
+        }
+    }
+
+    /// A key in the link dialog.
+    fn on_link_dialog_key(&mut self, mut d: Box<LinkDialog>, key: KeyEvent) {
+        let last = d.rows(); // the button row
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up => {
+                d.row = d.row.checked_sub(1).unwrap_or(last);
+                self.dialog = Some(Dialog::Link(d));
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                d.row = if d.row >= last { 0 } else { d.row + 1 };
+                self.dialog = Some(Dialog::Link(d));
+            }
+            KeyCode::Left | KeyCode::Right if d.row == last => {
+                d.ok = !d.ok;
+                self.dialog = Some(Dialog::Link(d));
+            }
+            KeyCode::Enter => {
+                if d.ok {
+                    self.submit_link(*d);
                 }
             }
-            Dialog::Link(mut d) => {
-                let last = d.rows(); // the button row
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Up => {
-                        d.row = d.row.checked_sub(1).unwrap_or(last);
-                        self.dialog = Some(Dialog::Link(d));
-                    }
-                    KeyCode::Down | KeyCode::Tab => {
-                        d.row = if d.row >= last { 0 } else { d.row + 1 };
-                        self.dialog = Some(Dialog::Link(d));
-                    }
-                    KeyCode::Left | KeyCode::Right if d.row == last => {
-                        d.ok = !d.ok;
-                        self.dialog = Some(Dialog::Link(d));
-                    }
-                    KeyCode::Enter => {
-                        if d.ok {
-                            self.submit_link(*d);
-                        }
-                    }
-                    _ => {
-                        match d.row {
-                            0 => d.target.key(key),
-                            1 => d.name.key(key),
-                            _ => false,
-                        };
-                        self.dialog = Some(Dialog::Link(d));
-                    }
-                }
+            _ => {
+                match d.row {
+                    0 => d.target.key(key),
+                    1 => d.name.key(key),
+                    _ => false,
+                };
+                self.dialog = Some(Dialog::Link(d));
             }
-            Dialog::Chown(mut d) => {
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Up if d.column < 2 => {
-                        d.move_by(-1);
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::Down if d.column < 2 => {
-                        d.move_by(1);
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::PageUp if d.column < 2 => {
-                        d.move_by(-(CHOWN_ROWS as isize));
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::PageDown if d.column < 2 => {
-                        d.move_by(CHOWN_ROWS as isize);
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::Home if d.column < 2 => {
-                        d.move_by(isize::MIN / 2);
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::End if d.column < 2 => {
-                        d.move_by(isize::MAX / 2);
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    // Tab walks user list -> group list -> recurse -> buttons
-                    KeyCode::Tab => {
-                        d.column = (d.column + 1) % CHOWN_STOPS;
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    // ...and only the box itself takes Space. A letter
-                    // key must never flip it: names get typed at these
-                    // lists, and "jarda" would tick it on the r
-                    KeyCode::Char(' ') if d.column == CHOWN_RECURSE_COL => {
-                        d.recurse = !d.recurse;
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::Left | KeyCode::Right => {
-                        if d.column == CHOWN_BUTTON_COL {
-                            let count = CHOWN_BUTTONS.len();
-                            d.button = if key.code == KeyCode::Left {
-                                d.button.checked_sub(1).unwrap_or(count - 1)
-                            } else {
-                                (d.button + 1) % count
-                            };
-                        } else {
-                            d.column = if key.code == KeyCode::Left { 0 } else { 1 };
-                        }
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::Down | KeyCode::Up => {
-                        // on the button row, up returns to the lists
-                        d.column = 0;
-                        self.dialog = Some(Dialog::Chown(d));
-                    }
-                    KeyCode::Enter => {
-                        if d.column == CHOWN_RECURSE_COL {
-                            // Enter on the box is a Set, as it is on any
-                            // other row of a form
-                            d.column = CHOWN_BUTTON_COL;
-                        }
-                        if CHOWN_BUTTONS.get(d.button) != Some(&"Cancel") {
-                            let (uid, gid) = d.picked();
-                            let paths = d.paths.clone();
-                            if d.recurse {
-                                self.start_attrs_job(
-                                    paths,
-                                    fsops::Attrs {
-                                        uid,
-                                        gid,
-                                        ..Default::default()
-                                    },
-                                    "chown",
-                                );
-                            } else {
-                                self.apply_fs_op(&paths, "chown", |w, p| w.set_owner(p, uid, gid));
-                            }
-                        }
-                    }
-                    _ => self.dialog = Some(Dialog::Chown(d)),
-                }
+        }
+    }
+
+    /// A key in the chown dialog.
+    fn on_chown_dialog_key(&mut self, mut d: Box<ChownDialog>, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up if d.column < 2 => {
+                d.move_by(-1);
+                self.dialog = Some(Dialog::Chown(d));
             }
-            Dialog::Chmod(mut d) => {
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Up => {
-                        d.row = d.row.checked_sub(1).unwrap_or(CHMOD_ROWS);
-                        self.dialog = Some(Dialog::Chmod(d));
-                    }
-                    KeyCode::Down | KeyCode::Tab => {
-                        d.row = if d.row >= CHMOD_ROWS { 0 } else { d.row + 1 };
-                        self.dialog = Some(Dialog::Chmod(d));
-                    }
-                    KeyCode::Left | KeyCode::Right if d.row == CHMOD_ROWS => {
-                        let count = CHMOD_BUTTONS.len();
-                        d.button = if key.code == KeyCode::Left {
-                            d.button.checked_sub(1).unwrap_or(count - 1)
-                        } else {
-                            (d.button + 1) % count
-                        };
-                        self.dialog = Some(Dialog::Chmod(d));
-                    }
-                    // Space flips a bit, and the octal follows along
-                    KeyCode::Char(' ') if d.row < CHMOD_BITS.len() => {
-                        d.mode ^= CHMOD_BITS[d.row].1;
-                        d.sync_octal();
-                        self.dialog = Some(Dialog::Chmod(d));
-                    }
-                    KeyCode::Char(' ') if d.row == CHMOD_RECURSE_ROW => {
-                        d.recurse = !d.recurse;
-                        self.dialog = Some(Dialog::Chmod(d));
-                    }
-                    KeyCode::Enter => self.submit_chmod(*d),
-                    code => {
-                        // ...and typing in the octal moves the bits
-                        if d.row == CHMOD_OCTAL_ROW {
-                            edit_line(&mut d.octal, &mut d.octal_cursor, code, key.modifiers);
-                            d.sync_mode();
-                        }
-                        self.dialog = Some(Dialog::Chmod(d));
-                    }
-                }
+            KeyCode::Down if d.column < 2 => {
+                d.move_by(1);
+                self.dialog = Some(Dialog::Chown(d));
             }
-            Dialog::Chattr(mut d) => match key.code {
-                KeyCode::Esc => {}
-                KeyCode::Up => {
-                    d.row = d.row.checked_sub(1).unwrap_or(CHATTR_ROWS);
-                    self.dialog = Some(Dialog::Chattr(d));
-                }
-                KeyCode::Down | KeyCode::Tab => {
-                    d.row = if d.row >= CHATTR_ROWS { 0 } else { d.row + 1 };
-                    self.dialog = Some(Dialog::Chattr(d));
-                }
-                KeyCode::Left | KeyCode::Right if d.row == CHATTR_ROWS => {
-                    let count = CHATTR_BUTTONS.len();
+            KeyCode::PageUp if d.column < 2 => {
+                d.move_by(-(CHOWN_ROWS as isize));
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            KeyCode::PageDown if d.column < 2 => {
+                d.move_by(CHOWN_ROWS as isize);
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            KeyCode::Home if d.column < 2 => {
+                d.move_by(isize::MIN / 2);
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            KeyCode::End if d.column < 2 => {
+                d.move_by(isize::MAX / 2);
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            // Tab walks user list -> group list -> recurse -> buttons
+            KeyCode::Tab => {
+                d.column = (d.column + 1) % CHOWN_STOPS;
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            // ...and only the box itself takes Space. A letter
+            // key must never flip it: names get typed at these
+            // lists, and "jarda" would tick it on the r
+            KeyCode::Char(' ') if d.column == CHOWN_RECURSE_COL => {
+                d.recurse = !d.recurse;
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            KeyCode::Left | KeyCode::Right => {
+                if d.column == CHOWN_BUTTON_COL {
+                    let count = CHOWN_BUTTONS.len();
                     d.button = if key.code == KeyCode::Left {
                         d.button.checked_sub(1).unwrap_or(count - 1)
                     } else {
                         (d.button + 1) % count
                     };
-                    self.dialog = Some(Dialog::Chattr(d));
+                } else {
+                    d.column = if key.code == KeyCode::Left { 0 } else { 1 };
                 }
-                KeyCode::Char(' ') if d.row < CHATTR_ROWS => {
-                    d.flags ^= rcmd_core::attrs::FLAGS[d.row].1;
-                    self.dialog = Some(Dialog::Chattr(d));
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            KeyCode::Down | KeyCode::Up => {
+                // on the button row, up returns to the lists
+                d.column = 0;
+                self.dialog = Some(Dialog::Chown(d));
+            }
+            KeyCode::Enter => {
+                if d.column == CHOWN_RECURSE_COL {
+                    // Enter on the box is a Set, as it is on any
+                    // other row of a form
+                    d.column = CHOWN_BUTTON_COL;
                 }
-                KeyCode::Enter => self.submit_chattr(*d),
-                _ => self.dialog = Some(Dialog::Chattr(d)),
-            },
-            Dialog::Transfer(mut d) => {
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Up => {
-                        d.row = d.row.checked_sub(1).unwrap_or(TRANSFER_ROWS);
-                        self.dialog = Some(Dialog::Transfer(d));
-                    }
-                    KeyCode::Down | KeyCode::Tab => {
-                        d.row = if d.row >= TRANSFER_ROWS { 0 } else { d.row + 1 };
-                        self.dialog = Some(Dialog::Transfer(d));
-                    }
-                    KeyCode::Enter => self.submit_transfer(*d),
-                    // on the button row the arrows pick a button, on a
-                    // checkbox row Space flips it, and the destination
-                    // line takes everything else as typing
-                    KeyCode::Left | KeyCode::Right if d.row == TRANSFER_ROWS => {
-                        d.button = if key.code == KeyCode::Left {
-                            d.button
-                                .checked_sub(1)
-                                .unwrap_or(TRANSFER_BUTTONS.len() - 1)
-                        } else {
-                            (d.button + 1) % TRANSFER_BUTTONS.len()
-                        };
-                        self.dialog = Some(Dialog::Transfer(d));
-                    }
-                    KeyCode::Char(' ')
-                        if (TRANSFER_DEST_ROW + 1..TRANSFER_ROWS).contains(&d.row) =>
-                    {
-                        let row = d.row - TRANSFER_DEST_ROW - 1;
-                        d.toggle(row);
-                        self.dialog = Some(Dialog::Transfer(d));
-                    }
-                    _ => {
-                        match d.row {
-                            0 => d.mask.key(key),
-                            TRANSFER_DEST_ROW => d.dest.key(key),
-                            _ => false,
-                        };
-                        self.dialog = Some(Dialog::Transfer(d));
+                if CHOWN_BUTTONS.get(d.button) != Some(&"Cancel") {
+                    let (uid, gid) = d.picked();
+                    let paths = d.paths.clone();
+                    if d.recurse {
+                        self.start_attrs_job(
+                            paths,
+                            fsops::Attrs {
+                                uid,
+                                gid,
+                                ..Default::default()
+                            },
+                            "chown",
+                        );
+                    } else {
+                        self.apply_fs_op(&paths, "chown", |w, p| w.set_owner(p, uid, gid));
                     }
                 }
             }
-            Dialog::Tree(mut tree) => {
-                let plain = !key.modifiers.contains(KeyModifiers::ALT)
-                    && !key.modifiers.contains(KeyModifiers::CONTROL);
-                match key.code {
-                    KeyCode::Esc => {}
-                    // mc: Enter leaves the tree and takes *this* panel
-                    // to the selected directory
-                    KeyCode::Enter => {
-                        if let Some(target) = tree.selected_path() {
-                            let panel = &mut self.panels[self.active];
-                            let moved = if panel.is_remote() {
-                                panel.to_local(target)
-                            } else {
-                                panel.cd(target)
-                            };
-                            if let Err(err) = moved {
-                                self.status = Some(format!(" tree: {err} "));
-                            }
-                        }
-                    }
-                    code => {
-                        match code {
-                            KeyCode::Up => tree.up(),
-                            KeyCode::Down => tree.down(),
-                            KeyCode::PageUp => tree.page_up(TREE_ROWS),
-                            KeyCode::PageDown => tree.page_down(TREE_ROWS),
-                            KeyCode::Home => tree.first(),
-                            KeyCode::End => tree.last(),
-                            KeyCode::Left => tree.left(),
-                            KeyCode::Right => tree.right(),
-                            KeyCode::F(2) => tree.rescan(),
-                            KeyCode::F(3) => tree.forget(),
-                            KeyCode::F(4) => tree.toggle_mode(),
-                            KeyCode::Char('r') if !plain => tree.rescan(),
-                            KeyCode::Char('s') if !plain => tree.search_next(),
-                            KeyCode::Backspace => tree.search_pop(),
-                            // mc's type-to-search: any other character
-                            // jumps to the next directory starting with
-                            // what has been typed so far
-                            KeyCode::Char(c) if plain => {
-                                tree.search_push(c);
-                            }
-                            _ => {}
-                        }
-                        self.dialog = Some(Dialog::Tree(tree));
-                    }
-                }
+            _ => self.dialog = Some(Dialog::Chown(d)),
+        }
+    }
+
+    /// A key in the chmod dialog.
+    fn on_chmod_dialog_key(&mut self, mut d: Box<ChmodDialog>, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up => {
+                d.row = d.row.checked_sub(1).unwrap_or(CHMOD_ROWS);
+                self.dialog = Some(Dialog::Chmod(d));
             }
-            Dialog::UserMenu(mut d) => {
-                let len = d.entries().len();
-                let run =
-                    |app: &mut Self, d: Box<UserMenuDialog>, at: usize| match d.entries().get(at) {
-                        Some(entry) if entry.is_submenu() => {
-                            let mut d = d;
-                            d.path.push(at);
-                            d.row = 0;
-                            app.dialog = Some(Dialog::UserMenu(d));
-                        }
-                        Some(entry) => {
-                            let run = entry.run.clone();
-                            app.run_macro_command(&run, false);
-                        }
-                        None => app.dialog = Some(Dialog::UserMenu(d)),
+            KeyCode::Down | KeyCode::Tab => {
+                d.row = if d.row >= CHMOD_ROWS { 0 } else { d.row + 1 };
+                self.dialog = Some(Dialog::Chmod(d));
+            }
+            KeyCode::Left | KeyCode::Right if d.row == CHMOD_ROWS => {
+                let count = CHMOD_BUTTONS.len();
+                d.button = if key.code == KeyCode::Left {
+                    d.button.checked_sub(1).unwrap_or(count - 1)
+                } else {
+                    (d.button + 1) % count
+                };
+                self.dialog = Some(Dialog::Chmod(d));
+            }
+            // Space flips a bit, and the octal follows along
+            KeyCode::Char(' ') if d.row < CHMOD_BITS.len() => {
+                d.mode ^= CHMOD_BITS[d.row].1;
+                d.sync_octal();
+                self.dialog = Some(Dialog::Chmod(d));
+            }
+            KeyCode::Char(' ') if d.row == CHMOD_RECURSE_ROW => {
+                d.recurse = !d.recurse;
+                self.dialog = Some(Dialog::Chmod(d));
+            }
+            KeyCode::Enter => self.submit_chmod(*d),
+            code => {
+                // ...and typing in the octal moves the bits
+                if d.row == CHMOD_OCTAL_ROW {
+                    edit_line(&mut d.octal, &mut d.octal_cursor, code, key.modifiers);
+                    d.sync_mode();
+                }
+                self.dialog = Some(Dialog::Chmod(d));
+            }
+        }
+    }
+
+    /// A key in the chattr dialog.
+    fn on_chattr_dialog_key(&mut self, mut d: Box<ChattrDialog>, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up => {
+                d.row = d.row.checked_sub(1).unwrap_or(CHATTR_ROWS);
+                self.dialog = Some(Dialog::Chattr(d));
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                d.row = if d.row >= CHATTR_ROWS { 0 } else { d.row + 1 };
+                self.dialog = Some(Dialog::Chattr(d));
+            }
+            KeyCode::Left | KeyCode::Right if d.row == CHATTR_ROWS => {
+                let count = CHATTR_BUTTONS.len();
+                d.button = if key.code == KeyCode::Left {
+                    d.button.checked_sub(1).unwrap_or(count - 1)
+                } else {
+                    (d.button + 1) % count
+                };
+                self.dialog = Some(Dialog::Chattr(d));
+            }
+            KeyCode::Char(' ') if d.row < CHATTR_ROWS => {
+                d.flags ^= rcmd_core::attrs::FLAGS[d.row].1;
+                self.dialog = Some(Dialog::Chattr(d));
+            }
+            KeyCode::Enter => self.submit_chattr(*d),
+            _ => self.dialog = Some(Dialog::Chattr(d)),
+        }
+    }
+
+    /// A key in the transfer dialog.
+    fn on_transfer_dialog_key(&mut self, mut d: Box<TransferDialog>, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up => {
+                d.row = d.row.checked_sub(1).unwrap_or(TRANSFER_ROWS);
+                self.dialog = Some(Dialog::Transfer(d));
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                d.row = if d.row >= TRANSFER_ROWS { 0 } else { d.row + 1 };
+                self.dialog = Some(Dialog::Transfer(d));
+            }
+            KeyCode::Enter => self.submit_transfer(*d),
+            // on the button row the arrows pick a button, on a
+            // checkbox row Space flips it, and the destination
+            // line takes everything else as typing
+            KeyCode::Left | KeyCode::Right if d.row == TRANSFER_ROWS => {
+                d.button = if key.code == KeyCode::Left {
+                    d.button
+                        .checked_sub(1)
+                        .unwrap_or(TRANSFER_BUTTONS.len() - 1)
+                } else {
+                    (d.button + 1) % TRANSFER_BUTTONS.len()
+                };
+                self.dialog = Some(Dialog::Transfer(d));
+            }
+            KeyCode::Char(' ') if (TRANSFER_DEST_ROW + 1..TRANSFER_ROWS).contains(&d.row) => {
+                let row = d.row - TRANSFER_DEST_ROW - 1;
+                d.toggle(row);
+                self.dialog = Some(Dialog::Transfer(d));
+            }
+            _ => {
+                match d.row {
+                    0 => d.mask.key(key),
+                    TRANSFER_DEST_ROW => d.dest.key(key),
+                    _ => false,
+                };
+                self.dialog = Some(Dialog::Transfer(d));
+            }
+        }
+    }
+
+    /// A key in the tree dialog.
+    fn on_tree_dialog_key(&mut self, mut tree: Box<Tree>, key: KeyEvent) {
+        let plain = !key.modifiers.contains(KeyModifiers::ALT)
+            && !key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {}
+            // mc: Enter leaves the tree and takes *this* panel
+            // to the selected directory
+            KeyCode::Enter => {
+                if let Some(target) = tree.selected_path() {
+                    let panel = &mut self.panels[self.active];
+                    let moved = if panel.is_remote() {
+                        panel.to_local(target)
+                    } else {
+                        panel.cd(target)
                     };
-                match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Enter => {
-                        let at = d.row;
-                        run(self, d, at);
+                    if let Err(err) = moved {
+                        self.status = Some(format!(" tree: {err} "));
                     }
-                    KeyCode::Left | KeyCode::Backspace if !d.path.is_empty() => {
-                        let was = d.path.pop().unwrap_or(0);
-                        d.row = was;
-                        self.dialog = Some(Dialog::UserMenu(d));
-                    }
-                    KeyCode::Char(c @ '1'..='9') => {
-                        let at = c as usize - '1' as usize;
-                        match at < len {
-                            true => run(self, d, at),
-                            false => self.dialog = Some(Dialog::UserMenu(d)),
-                        }
-                    }
-                    KeyCode::Up => {
-                        d.row = d.row.saturating_sub(1);
-                        self.dialog = Some(Dialog::UserMenu(d));
-                    }
-                    KeyCode::Down => {
-                        d.row = (d.row + 1).min(len.saturating_sub(1));
-                        self.dialog = Some(Dialog::UserMenu(d));
-                    }
-                    KeyCode::Home => {
-                        d.row = 0;
-                        self.dialog = Some(Dialog::UserMenu(d));
-                    }
-                    KeyCode::End => {
-                        d.row = len.saturating_sub(1);
-                        self.dialog = Some(Dialog::UserMenu(d));
-                    }
-                    _ => self.dialog = Some(Dialog::UserMenu(d)),
                 }
             }
-            Dialog::Options(mut d) => match key.code {
-                KeyCode::Esc => {}
-                KeyCode::Enter => {
-                    if d.cursor != OPTION_ROWS.len() || d.ok {
-                        self.apply_options(&d);
+            code => {
+                match code {
+                    KeyCode::Up => tree.up(),
+                    KeyCode::Down => tree.down(),
+                    KeyCode::PageUp => tree.page_up(TREE_ROWS),
+                    KeyCode::PageDown => tree.page_down(TREE_ROWS),
+                    KeyCode::Home => tree.first(),
+                    KeyCode::End => tree.last(),
+                    KeyCode::Left => tree.left(),
+                    KeyCode::Right => tree.right(),
+                    KeyCode::F(2) => tree.rescan(),
+                    KeyCode::F(3) => tree.forget(),
+                    KeyCode::F(4) => tree.toggle_mode(),
+                    KeyCode::Char('r') if !plain => tree.rescan(),
+                    KeyCode::Char('s') if !plain => tree.search_next(),
+                    KeyCode::Backspace => tree.search_pop(),
+                    // mc's type-to-search: any other character
+                    // jumps to the next directory starting with
+                    // what has been typed so far
+                    KeyCode::Char(c) if plain => {
+                        tree.search_push(c);
                     }
+                    _ => {}
                 }
-                KeyCode::Char(' ') if d.cursor == OPTION_ROWS.len() => {
-                    // Space presses the focused button, like MC
-                    if d.ok {
-                        self.apply_options(&d);
-                    }
+                self.dialog = Some(Dialog::Tree(tree));
+            }
+        }
+    }
+
+    /// A key in the user menu dialog.
+    fn on_user_menu_dialog_key(&mut self, mut d: Box<UserMenuDialog>, key: KeyEvent) {
+        let len = d.entries().len();
+        let run = |app: &mut Self, d: Box<UserMenuDialog>, at: usize| match d.entries().get(at) {
+            Some(entry) if entry.is_submenu() => {
+                let mut d = d;
+                d.path.push(at);
+                d.row = 0;
+                app.dialog = Some(Dialog::UserMenu(d));
+            }
+            Some(entry) => {
+                let run = entry.run.clone();
+                app.run_macro_command(&run, false);
+            }
+            None => app.dialog = Some(Dialog::UserMenu(d)),
+        };
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                let at = d.row;
+                run(self, d, at);
+            }
+            KeyCode::Left | KeyCode::Backspace if !d.path.is_empty() => {
+                let was = d.path.pop().unwrap_or(0);
+                d.row = was;
+                self.dialog = Some(Dialog::UserMenu(d));
+            }
+            KeyCode::Char(c @ '1'..='9') => {
+                let at = c as usize - '1' as usize;
+                match at < len {
+                    true => run(self, d, at),
+                    false => self.dialog = Some(Dialog::UserMenu(d)),
                 }
-                KeyCode::Up => {
-                    d.step(-1);
-                    self.dialog = Some(Dialog::Options(d));
+            }
+            KeyCode::Up => {
+                d.row = d.row.saturating_sub(1);
+                self.dialog = Some(Dialog::UserMenu(d));
+            }
+            KeyCode::Down => {
+                d.row = (d.row + 1).min(len.saturating_sub(1));
+                self.dialog = Some(Dialog::UserMenu(d));
+            }
+            KeyCode::Home => {
+                d.row = 0;
+                self.dialog = Some(Dialog::UserMenu(d));
+            }
+            KeyCode::End => {
+                d.row = len.saturating_sub(1);
+                self.dialog = Some(Dialog::UserMenu(d));
+            }
+            _ => self.dialog = Some(Dialog::UserMenu(d)),
+        }
+    }
+
+    /// A key in the options dialog.
+    fn on_options_dialog_key(&mut self, mut d: OptionsDialog, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                if d.cursor != OPTION_ROWS.len() || d.ok {
+                    self.apply_options(&d);
                 }
-                KeyCode::Down | KeyCode::Tab => {
-                    d.step(1);
-                    self.dialog = Some(Dialog::Options(d));
+            }
+            KeyCode::Char(' ') if d.cursor == OPTION_ROWS.len() => {
+                // Space presses the focused button, like MC
+                if d.ok {
+                    self.apply_options(&d);
                 }
-                KeyCode::Left | KeyCode::Right
-                    if d.nudge(if key.code == KeyCode::Left { -5 } else { 5 }) =>
-                {
-                    self.dialog = Some(Dialog::Options(d));
-                }
-                KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
-                    if d.cursor == OPTION_ROWS.len() {
-                        d.ok = !d.ok;
-                    } else {
-                        d.toggle();
-                    }
-                    self.dialog = Some(Dialog::Options(d));
-                }
-                _ => self.dialog = Some(Dialog::Options(d)),
-            },
-            Dialog::Find(mut d) => match key.code {
-                KeyCode::Esc => {}
-                KeyCode::Enter => {
-                    if d.row != FIND_ROWS || d.ok {
-                        self.submit_find(*d);
-                    }
-                }
-                KeyCode::Tab | KeyCode::Down => {
-                    d.step(1);
-                    self.dialog = Some(Dialog::Find(d));
-                }
-                KeyCode::BackTab | KeyCode::Up => {
-                    d.step(-1);
-                    self.dialog = Some(Dialog::Find(d));
-                }
-                KeyCode::Char(' ') if d.row >= FIND_FIELDS => {
-                    if d.row == FIND_ROWS {
-                        d.ok = !d.ok;
-                    } else {
-                        d.toggle();
-                    }
-                    self.dialog = Some(Dialog::Find(d));
-                }
-                KeyCode::Left | KeyCode::Right if d.row == FIND_ROWS => {
+            }
+            KeyCode::Up => {
+                d.step(-1);
+                self.dialog = Some(Dialog::Options(d));
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                d.step(1);
+                self.dialog = Some(Dialog::Options(d));
+            }
+            KeyCode::Left | KeyCode::Right
+                if d.nudge(if key.code == KeyCode::Left { -5 } else { 5 }) =>
+            {
+                self.dialog = Some(Dialog::Options(d));
+            }
+            KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
+                if d.cursor == OPTION_ROWS.len() {
                     d.ok = !d.ok;
-                    self.dialog = Some(Dialog::Find(d));
+                } else {
+                    d.toggle();
                 }
-                _ => {
-                    if let Some(field) = d.field() {
-                        field.key(key);
-                    }
-                    self.dialog = Some(Dialog::Find(d));
+                self.dialog = Some(Dialog::Options(d));
+            }
+            _ => self.dialog = Some(Dialog::Options(d)),
+        }
+    }
+
+    /// A key in the find dialog.
+    fn on_find_dialog_key(&mut self, mut d: Box<FindDialog>, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                if d.row != FIND_ROWS || d.ok {
+                    self.submit_find(*d);
                 }
-            },
+            }
+            KeyCode::Tab | KeyCode::Down => {
+                d.step(1);
+                self.dialog = Some(Dialog::Find(d));
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                d.step(-1);
+                self.dialog = Some(Dialog::Find(d));
+            }
+            KeyCode::Char(' ') if d.row >= FIND_FIELDS => {
+                if d.row == FIND_ROWS {
+                    d.ok = !d.ok;
+                } else {
+                    d.toggle();
+                }
+                self.dialog = Some(Dialog::Find(d));
+            }
+            KeyCode::Left | KeyCode::Right if d.row == FIND_ROWS => {
+                d.ok = !d.ok;
+                self.dialog = Some(Dialog::Find(d));
+            }
+            _ => {
+                if let Some(field) = d.field() {
+                    field.key(key);
+                }
+                self.dialog = Some(Dialog::Find(d));
+            }
         }
     }
 
