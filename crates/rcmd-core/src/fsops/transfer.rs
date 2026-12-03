@@ -1,0 +1,660 @@
+//! Between filesystems: a remote panel or an archive to anywhere, by
+//! the providers' reads and writes; sizes, sync plans and extraction.
+
+use super::*;
+
+/// Copy out of a read-only [`FsProvider`] (an archive) onto the local
+/// filesystem, with the same progress/overwrite/error protocol as copy.
+pub fn spawn_extract(fs: Arc<dyn FsProvider>, sources: Vec<PathBuf>, dest: PathBuf) -> JobHandle {
+    spawn(move |ctx| {
+        let mut sources = sources;
+        fs.read_order(&mut sources);
+        let (files, bytes) = scan_provider(&*fs, &sources);
+        let _ = ctx.tx.send(JobEvent::Total { files, bytes });
+        let _unpacked = prefetch(ctx, &*fs, &sources, Some(&dest))?;
+        let into_dir = dest.is_dir() || sources.len() > 1;
+        for src in &sources {
+            if ctx.cancelled() {
+                return Err(Aborted);
+            }
+            extract_tree(ctx, &*fs, src, &target_for(src, &dest, into_dir))?;
+        }
+        Ok(())
+    })
+}
+
+/// Recursive size of one tree (files, bytes) for Ctrl+Space; one message
+/// on completion, receiver-drop cancels nothing but the result is cheap.
+pub fn spawn_dir_size(path: PathBuf) -> Receiver<(u64, u64)> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let totals = scan(std::slice::from_ref(&path));
+        let _ = tx.send(totals);
+    });
+    rx
+}
+
+/// Ctrl+Space on a non-local panel: the same totals via [`FsProvider`]
+/// traversal (sftp round-trips, archive walks) on a worker thread.
+pub fn spawn_dir_size_fs(fs: Arc<dyn FsProvider>, path: PathBuf) -> Receiver<(u64, u64)> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let totals = scan_provider(&*fs, std::slice::from_ref(&path));
+        let _ = tx.send(totals);
+    });
+    rx
+}
+
+/// Copy or move across providers: upload (local→remote), download
+/// (remote→local) and remote↔remote all stream through the same chunk
+/// loop; the dialogs protocol is identical to the local jobs. A move on
+/// one provider tries `rename` first and degrades to copy+delete.
+pub fn spawn_transfer(
+    src_fs: Arc<dyn FsProvider>,
+    sources: Vec<PathBuf>,
+    dst_fs: Arc<dyn FsProvider>,
+    dest: PathBuf,
+    move_mode: bool,
+    opts: TransferOpts,
+    rename: Option<Rename>,
+) -> JobHandle {
+    spawn_with(opts, move |ctx| {
+        let mut sources = filter_sources(sources, rename.as_ref());
+        src_fs.read_order(&mut sources);
+        let multiple = sources.len() > 1;
+        // where each source lands, the masks and the dive switch asked
+        // of the provider rather than of a local path
+        let target = |src: &Path, into_dir: bool| -> PathBuf {
+            if let Some(name) = rename.as_ref().and_then(|r| r.name_for(src)) {
+                return dest.join(name);
+            }
+            let dir = src_fs.stat(src).map(|e| e.is_dir()).unwrap_or(false);
+            if !multiple && !opts.dive && into_dir && dir {
+                return dest.clone();
+            }
+            target_for(src, &dest, into_dir)
+        };
+        if dst_fs.writer().is_none() {
+            return ctx.error(&dest, "destination is read-only");
+        }
+        if move_mode && src_fs.writer().is_none() {
+            return ctx.error(&dest, "source is read-only - copy instead");
+        }
+        let same_fs = Arc::ptr_eq(&src_fs, &dst_fs);
+        let into_dir = sources.len() > 1 || dst_fs.stat(&dest).map(|e| e.is_dir()).unwrap_or(false);
+        if move_mode && same_fs {
+            // rename-first, like the local move job: totals are items,
+            // a copy fallback re-announces real numbers for its subtree
+            let mut totals = (sources.len() as u64, 0u64);
+            let _ = ctx.tx.send(JobEvent::Total {
+                files: totals.0,
+                bytes: totals.1,
+            });
+            for src in &sources {
+                if ctx.cancelled() {
+                    return Err(Aborted);
+                }
+                transfer_move_one(ctx, &*src_fs, src, &target(src, into_dir), &mut totals)?;
+            }
+        } else {
+            let (files, bytes) = scan_provider(&*src_fs, &sources);
+            let _ = ctx.tx.send(JobEvent::Total { files, bytes });
+            let near = dst_fs.is_local().then_some(dest.as_path());
+            let _unpacked = prefetch(ctx, &*src_fs, &sources, near)?;
+            for src in &sources {
+                if ctx.cancelled() {
+                    return Err(Aborted);
+                }
+                transfer_tree(
+                    ctx,
+                    &*src_fs,
+                    &*dst_fs,
+                    src,
+                    &target(src, into_dir),
+                    same_fs,
+                    move_mode,
+                )?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// One step of a synchronize plan, for the path both roots have under
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncStep {
+    ToRight,
+    ToLeft,
+    DeleteLeft,
+    DeleteRight,
+}
+
+/// Run a synchronize plan between two roots, each on its own provider.
+/// A copy replaces what it lands on - opening the plan and leaving the
+/// row on was the answer to that question. A delete on a local side
+/// goes to the trash, where C-x u can fetch it; a server has no trash,
+/// and deletes for good.
+pub fn spawn_sync(
+    left: (Arc<dyn FsProvider>, PathBuf),
+    right: (Arc<dyn FsProvider>, PathBuf),
+    steps: Vec<(PathBuf, SyncStep)>,
+) -> JobHandle {
+    let opts = TransferOpts {
+        overwrite: true,
+        ..TransferOpts::default()
+    };
+    spawn_with(opts, move |ctx| {
+        let side = |to_right: bool| match to_right {
+            true => (&left, &right),
+            false => (&right, &left),
+        };
+        let (mut files, mut bytes) = (0u64, 0u64);
+        for (rel, step) in &steps {
+            match step {
+                SyncStep::ToRight | SyncStep::ToLeft => {
+                    let ((fs, root), _) = side(*step == SyncStep::ToRight);
+                    let (f, b) = scan_provider(&**fs, &[root.join(rel)]);
+                    files += f;
+                    bytes += b;
+                }
+                _ => files += 1,
+            }
+        }
+        let _ = ctx.tx.send(JobEvent::Total { files, bytes });
+        for (rel, step) in &steps {
+            if ctx.cancelled() {
+                return Err(Aborted);
+            }
+            match step {
+                SyncStep::ToRight | SyncStep::ToLeft => {
+                    let ((src_fs, src_root), (dst_fs, dst_root)) = side(*step == SyncStep::ToRight);
+                    let (src, dst) = (src_root.join(rel), dst_root.join(rel));
+                    if dst_fs.writer().is_none() {
+                        ctx.error(&dst, "that side is read-only")?;
+                        continue;
+                    }
+                    if src_fs.is_local() && dst_fs.is_local() {
+                        ctx.copy_root = Some(src.clone());
+                        copy_tree(ctx, &src, &dst)?;
+                    } else {
+                        transfer_tree(ctx, &**src_fs, &**dst_fs, &src, &dst, false, false)?;
+                    }
+                }
+                SyncStep::DeleteLeft | SyncStep::DeleteRight => {
+                    let (fs, root) = match step {
+                        SyncStep::DeleteLeft => &left,
+                        _ => &right,
+                    };
+                    let path = root.join(rel);
+                    ctx.progress(&path);
+                    if fs.is_local() {
+                        if ctx.with_retry(&path, || trash::delete(&path))?.is_some() {
+                            ctx.files_done += 1;
+                            let _ = ctx.tx.send(JobEvent::Trashed { path: path.clone() });
+                        }
+                    } else if fs.writer().is_none() {
+                        ctx.error(&path, "that side is read-only")?;
+                    } else {
+                        delete_tree_fs(ctx, &**fs, &path)?;
+                    }
+                    ctx.progress(&path);
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn transfer_move_one(
+    ctx: &mut Ctx,
+    fs: &dyn FsProvider,
+    src: &Path,
+    dst: &Path,
+    totals: &mut (u64, u64),
+) -> Result<(), Aborted> {
+    ctx.progress(src);
+    if src == dst {
+        return ctx.error(src, "source and destination are the same file");
+    }
+    if dst.starts_with(src) {
+        return ctx.error(src, "cannot move a directory into itself");
+    }
+    if ctx.may_overwrite_fs(fs, FileFacts::of_path(src), dst)? == Overwrite::Skip {
+        return Ok(());
+    }
+    let writer = fs.writer().expect("checked in spawn_transfer");
+    match writer.rename(src, dst) {
+        Ok(()) => {
+            ctx.files_done += 1;
+            ctx.progress(src);
+            Ok(())
+        }
+        Err(_) => {
+            // fall back to copy + delete, with honest totals for it
+            let (files, bytes) = scan_provider(fs, std::slice::from_ref(&src.to_path_buf()));
+            totals.0 = totals.0.saturating_sub(1) + files;
+            totals.1 += bytes;
+            let _ = ctx.tx.send(JobEvent::Total {
+                files: totals.0,
+                bytes: totals.1,
+            });
+            transfer_tree(ctx, fs, fs, src, dst, true, true)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer_tree(
+    ctx: &mut Ctx,
+    src_fs: &dyn FsProvider,
+    dst_fs: &dyn FsProvider,
+    src: &Path,
+    dst: &Path,
+    same_fs: bool,
+    move_mode: bool,
+) -> Result<(), Aborted> {
+    if ctx.cancelled() {
+        return Err(Aborted);
+    }
+    let Some(entry) = ctx.with_retry(src, || src_fs.stat(src))? else {
+        return Ok(());
+    };
+    let writer = dst_fs.writer().expect("checked in spawn_transfer");
+    // "follow links" copies what a link points at: reading the link's
+    // path through the provider reaches its target
+    let kind = match (entry.kind, ctx.opts.follow_links) {
+        (EntryKind::SymlinkFile, true) => EntryKind::File,
+        (EntryKind::SymlinkDir, true) => EntryKind::Dir,
+        (kind, _) => kind,
+    };
+    match kind {
+        EntryKind::Dir => {
+            if same_fs && dst.starts_with(src) {
+                return ctx.error(src, "cannot copy a directory into itself");
+            }
+            let created = ctx.with_retry(dst, || match writer.mkdir(dst) {
+                Err(_) if dst_fs.stat(dst).map(|e| e.is_dir()).unwrap_or(false) => Ok(()),
+                other => other,
+            })?;
+            if created.is_none() {
+                return Ok(());
+            }
+            let Some(children) = ctx.with_retry(src, || src_fs.read_dir(src))? else {
+                return Ok(());
+            };
+            for child in children {
+                transfer_tree(
+                    ctx,
+                    src_fs,
+                    dst_fs,
+                    &src.join(&child.name),
+                    &dst.join(&child.name),
+                    same_fs,
+                    move_mode,
+                )?;
+            }
+            if ctx.opts.preserve
+                && let Some(modified) = entry.mtime
+            {
+                let _ = writer.set_mtime(dst, modified);
+            }
+            if move_mode && let Some(sw) = src_fs.writer() {
+                let _ = ctx.with_retry(src, || sw.remove_dir(src))?;
+            }
+            Ok(())
+        }
+        EntryKind::SymlinkDir | EntryKind::SymlinkFile | EntryKind::SymlinkBroken => {
+            ctx.progress(src);
+            if ctx.may_overwrite_fs(dst_fs, FileFacts::of_entry(&entry), dst)? == Overwrite::Skip {
+                return Ok(());
+            }
+            let target = entry.link_target.clone().unwrap_or_default();
+            let done = ctx.with_retry(src, || {
+                let _ = writer.remove_file(dst); // overwrite was approved above
+                writer.symlink(&target, dst)
+            })?;
+            if done.is_some() {
+                ctx.files_done += 1;
+                ctx.progress(src);
+                if move_mode && let Some(sw) = src_fs.writer() {
+                    let _ = ctx.with_retry(src, || sw.remove_file(src))?;
+                }
+            }
+            Ok(())
+        }
+        EntryKind::File => {
+            ctx.progress(src);
+            if same_fs && src == dst {
+                return ctx.error(src, "source and destination are the same file");
+            }
+            let mode = ctx.may_overwrite_fs(dst_fs, FileFacts::of_entry(&entry), dst)?;
+            if mode == Overwrite::Skip {
+                return Ok(());
+            }
+            transfer_file(ctx, src_fs, dst_fs, src, dst, &entry, move_mode, mode)?;
+            Ok(())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer_file(
+    ctx: &mut Ctx,
+    src_fs: &dyn FsProvider,
+    dst_fs: &dyn FsProvider,
+    src: &Path,
+    dst: &Path,
+    entry: &crate::entry::Entry,
+    move_mode: bool,
+    mode: Overwrite,
+) -> Result<(), Aborted> {
+    loop {
+        if ctx.cancelled() {
+            return Err(Aborted);
+        }
+        let start = ctx.bytes_done;
+        match try_transfer_file(ctx, src_fs, dst_fs, src, dst, entry, mode) {
+            Ok(()) => {
+                ctx.files_done += 1;
+                ctx.bytes_done = start + entry.size;
+                ctx.progress(src);
+                if move_mode && let Some(sw) = src_fs.writer() {
+                    let _ = ctx.with_retry(src, || sw.remove_file(src))?;
+                }
+                return Ok(());
+            }
+            Err(CopyErr::Cancelled) => return Err(Aborted),
+            Err(CopyErr::Io(err)) => {
+                ctx.bytes_done = start;
+                match ctx.ask_error(src, err.to_string())? {
+                    Decision::Retry => continue,
+                    Decision::Skip => return Ok(()),
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_transfer_file(
+    ctx: &mut Ctx,
+    src_fs: &dyn FsProvider,
+    dst_fs: &dyn FsProvider,
+    src: &Path,
+    dst: &Path,
+    entry: &crate::entry::Entry,
+    mode: Overwrite,
+) -> Result<(), CopyErr> {
+    let writer = dst_fs.writer().expect("checked in spawn_transfer");
+    ctx.begin_file(entry.size);
+    // Reget: what is there is taken to be the head of the source
+    let have = match mode {
+        Overwrite::Reget => dst_fs.stat(dst).map(|e| e.size).unwrap_or(0),
+        _ => 0,
+    };
+    if mode == Overwrite::Reget && have >= entry.size {
+        return Ok(());
+    }
+    let fresh = mode == Overwrite::Replace;
+    // a fresh copy over a file already there is written beside it and
+    // put in its place once complete: a copy that fails leaves the old
+    // file as it was, where writing in place had already truncated it
+    let staged = fresh && dst_fs.stat(dst).is_ok();
+    let written = match staged {
+        true => staging_name(dst),
+        false => dst.to_path_buf(),
+    };
+    let mut input = match mode {
+        Overwrite::Reget => src_fs.open_read_at(src, have),
+        _ => src_fs.open_read(src),
+    }
+    .map_err(CopyErr::Io)?;
+    let mut output = match fresh {
+        true => writer.open_write(&written),
+        false => writer.open_append(&written),
+    }
+    .map_err(CopyErr::Io)?;
+    ctx.bytes_done += have;
+    ctx.file_done += have;
+    let mut buf = vec![0u8; CHUNK];
+    let copied = (|| {
+        loop {
+            if ctx.cancelled() {
+                return Err(CopyErr::Cancelled);
+            }
+            let n = input.read(&mut buf).map_err(CopyErr::Io)?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&buf[..n]).map_err(CopyErr::Io)?;
+            ctx.bytes_done += n as u64;
+            ctx.file_done += n as u64;
+            ctx.progress(src);
+        }
+        output.flush().map_err(CopyErr::Io)
+    })();
+    drop(output); // remote handles must close before setstat
+    if copied.is_err() {
+        // cancelled or failed: don't leave a torso behind - but an
+        // append keeps what it was adding to
+        if fresh {
+            let _ = writer.remove_file(&written);
+        }
+        return copied;
+    }
+    if staged {
+        // not every server renames over a name that is taken
+        let _ = writer.remove_file(dst);
+        if let Err(err) = writer.rename(&written, dst) {
+            let _ = writer.remove_file(&written);
+            return Err(CopyErr::Io(err));
+        }
+    }
+    // an appended-to file is the target with more in it, not a copy
+    if fresh {
+        // across machines a uid means someone else: the special bits do
+        // not travel, the way they do not out of an archive
+        if ctx.opts.preserve && entry.mode != 0 {
+            let _ = writer.set_mode(dst, entry.mode & 0o777);
+        }
+        if ctx.opts.preserve
+            && let Some(modified) = entry.mtime
+        {
+            let _ = writer.set_mtime(dst, modified);
+        }
+    }
+    if ctx.opts.verify {
+        verify_fs(src_fs, src, dst_fs, dst).map_err(CopyErr::Io)?;
+    }
+    Ok(())
+}
+
+/// A hidden name beside `dst` for a provider copy to be staged under.
+fn staging_name(dst: &Path) -> PathBuf {
+    let name = dst.file_name().unwrap_or_default().to_string_lossy();
+    dst.with_file_name(format!(".{name}.rcmd-{}", std::process::id()))
+}
+
+/// Have the source unpack what the job is about to read, where it can
+/// do that in one go, into a scratch directory beside `near` (the local
+/// destination, which has the room the copies need anyway) or in the
+/// temporary directory. How far it is shows on the file bar under the
+/// first source's name, and a cancel stops it; a failure is only lost
+/// time, as each file is then read the way it would have been.
+fn prefetch(
+    ctx: &mut Ctx,
+    fs: &dyn FsProvider,
+    sources: &[PathBuf],
+    near: Option<&Path>,
+) -> Result<crate::vfs::Prefetched, Aborted> {
+    let scratch = match near {
+        Some(dest) if dest.is_dir() => dest.to_path_buf(),
+        Some(dest) => match dest.parent().filter(|p| p.is_dir()) {
+            Some(parent) => parent.to_path_buf(),
+            None => std::env::temp_dir(),
+        },
+        None => std::env::temp_dir(),
+    };
+    let label = sources.first().cloned().unwrap_or_default();
+    ctx.begin_file(100);
+    let unpacked = fs.prefetch(sources, &scratch, &mut |percent| {
+        ctx.file_done = percent;
+        ctx.progress(&label);
+        !ctx.cancelled()
+    });
+    ctx.begin_file(0);
+    match unpacked {
+        Ok(unpacked) => Ok(unpacked),
+        Err(_) if ctx.cancelled() => Err(Aborted),
+        Err(_) => Ok(crate::vfs::Prefetched::none()),
+    }
+}
+
+pub(super) fn scan_provider(fs: &dyn FsProvider, paths: &[PathBuf]) -> (u64, u64) {
+    fn walk(fs: &dyn FsProvider, path: &Path, files: &mut u64, bytes: &mut u64) {
+        let Ok(entry) = fs.stat(path) else { return };
+        if entry.kind == EntryKind::Dir {
+            if let Ok(children) = fs.read_dir(path) {
+                for child in children {
+                    walk(fs, &path.join(&child.name), files, bytes);
+                }
+            }
+        } else {
+            *files += 1;
+            *bytes += entry.size;
+        }
+    }
+    let (mut files, mut bytes) = (0, 0);
+    for path in paths {
+        walk(fs, path, &mut files, &mut bytes);
+    }
+    (files, bytes)
+}
+
+fn extract_tree(ctx: &mut Ctx, fs: &dyn FsProvider, src: &Path, dst: &Path) -> Result<(), Aborted> {
+    if ctx.cancelled() {
+        return Err(Aborted);
+    }
+    let Some(entry) = ctx.with_retry(src, || fs.stat(src))? else {
+        return Ok(());
+    };
+    match entry.kind {
+        EntryKind::Dir => {
+            let created = ctx.with_retry(dst, || match std::fs::create_dir(dst) {
+                Err(ref e) if e.kind() == io::ErrorKind::AlreadyExists && dst.is_dir() => Ok(()),
+                other => other,
+            })?;
+            if created.is_none() {
+                return Ok(());
+            }
+            let Some(children) = ctx.with_retry(src, || fs.read_dir(src))? else {
+                return Ok(());
+            };
+            for child in children {
+                extract_tree(ctx, fs, &src.join(&child.name), &dst.join(&child.name))?;
+            }
+            if let Some(modified) = entry.mtime
+                && let Ok(dir) = fs::File::open(dst)
+            {
+                let _ = dir.set_times(fs::FileTimes::new().set_modified(modified));
+            }
+            Ok(())
+        }
+        EntryKind::SymlinkDir | EntryKind::SymlinkFile | EntryKind::SymlinkBroken => {
+            ctx.progress(src);
+            if ctx.may_overwrite(FileFacts::of_entry(&entry), dst, false)? == Overwrite::Skip {
+                return Ok(());
+            }
+            let target = entry.link_target.clone().unwrap_or_default();
+            let done = ctx.with_retry(src, || {
+                let _ = fs::remove_file(dst); // overwrite was approved above
+                make_symlink(&target, dst)
+            })?;
+            if done.is_some() {
+                ctx.files_done += 1;
+                ctx.progress(src);
+            }
+            Ok(())
+        }
+        EntryKind::File => {
+            ctx.progress(src);
+            if ctx.may_overwrite(FileFacts::of_entry(&entry), dst, false)? == Overwrite::Skip {
+                return Ok(());
+            }
+            extract_file(ctx, fs, src, dst, &entry)
+        }
+    }
+}
+
+fn extract_file(
+    ctx: &mut Ctx,
+    fs: &dyn FsProvider,
+    src: &Path,
+    dst: &Path,
+    entry: &crate::entry::Entry,
+) -> Result<(), Aborted> {
+    loop {
+        if ctx.cancelled() {
+            return Err(Aborted);
+        }
+        let start = ctx.bytes_done;
+        match try_extract_file(ctx, fs, src, dst, entry.mode, entry.mtime) {
+            Ok(()) => {
+                ctx.files_done += 1;
+                ctx.bytes_done = start + entry.size;
+                ctx.progress(src);
+                return Ok(());
+            }
+            Err(CopyErr::Cancelled) => return Err(Aborted),
+            Err(CopyErr::Io(err)) => {
+                ctx.bytes_done = start;
+                match ctx.ask_error(src, err.to_string())? {
+                    Decision::Retry => continue,
+                    Decision::Skip => return Ok(()),
+                }
+            }
+        }
+    }
+}
+
+fn try_extract_file(
+    ctx: &mut Ctx,
+    fs: &dyn FsProvider,
+    src: &Path,
+    dst: &Path,
+    mode: u32,
+    mtime: Option<std::time::SystemTime>,
+) -> Result<(), CopyErr> {
+    let mut input = fs.open_read(src).map_err(CopyErr::Io)?;
+    let mut output = std::fs::File::create(dst).map_err(CopyErr::Io)?;
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        if ctx.cancelled() {
+            drop(output);
+            let _ = std::fs::remove_file(dst);
+            return Err(CopyErr::Cancelled);
+        }
+        let n = input.read(&mut buf).map_err(CopyErr::Io)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n]).map_err(CopyErr::Io)?;
+        ctx.bytes_done += n as u64;
+        ctx.progress(src);
+    }
+    // setuid, setgid and sticky stay in the archive: a program that
+    // ran as whoever extracted it is not a permission an archive can
+    // grant, and tar drops them for anyone but root too
+    #[cfg(unix)]
+    if mode != 0 {
+        use std::os::unix::fs::PermissionsExt;
+        output
+            .set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
+            .map_err(CopyErr::Io)?;
+    }
+    if let Some(modified) = mtime {
+        let _ = output.set_times(fs::FileTimes::new().set_modified(modified));
+    }
+    Ok(())
+}

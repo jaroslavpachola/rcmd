@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3.1, C3.2.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3.1, C3.2, C3.3.
 C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -306,7 +306,14 @@ Moves only, one commit each.
   viewer.rs, diff.rs, menus.rs (with the key bar and help) and
   dialogs.rs. Was: (6,531) into `ui/{panel,viewer,editor,dialogs,
   menus,theme}.rs`, the theme statics with the theme.
-- **C3.3 fsops.rs** (5,963) into `fsops/{copy,move,delete,checksum,
+- **C3.3 fsops.rs** - DONE (2026-12-03): `fsops/mod.rs` keeps the job
+  machinery (events, replies, handles, flags, `Ctx`, `spawn_with`, the
+  path helpers) and the tests; copy.rs, lowlevel.rs (FICLONE,
+  copy_file_range, sparse holes, xattrs), moves.rs (`move` is a
+  keyword), delete.rs, checksum.rs, and three the plan had not named:
+  transfer.rs (between providers, sizes, sync, extraction), pack.rs
+  (zip and tar, made and edited) and modes.rs (the chmod, chown and
+  chattr job). Was: (5,963) into `fsops/{copy,move,delete,checksum,
   lowlevel}.rs`, lowlevel holding FICLONE, copy_file_range, sparse
   holes and xattrs.
 - **C3.4 app/dialog.rs**: `on_dialog_key` (about 1,400 lines) becomes
