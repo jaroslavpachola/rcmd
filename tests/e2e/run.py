@@ -2413,7 +2413,7 @@ def test_sortgroupdialog():
           "[ OK ] [ Cancel ]" in s.screen(), s.screen())
     s.send(b" \t" + RIGHT + b"\r", wait=STEP * 2)
     check("sortgroupdialog: Cancel changes nothing",
-          order(s)[:3] == ["book.epub", "a.jpg", "b.PNG"], order(s))
+          wait_until(s, lambda: order(s)[:3] == ["book.epub", "a.jpg", "b.PNG"]), order(s))
     # and with the mouse: a click on Cancel closes it, nothing changed
     s.send(b"\x1bx", wait=STEP)
     s.send(b"edit-sort-groups\r", wait=STEP * 2)
@@ -2430,12 +2430,12 @@ def test_sortgroupdialog():
     s.send(b"edit-sort-groups\r", wait=STEP * 2)
     s.send(UP + b" \r", wait=STEP * 2)
     check("sortgroupdialog: the switch turns them off for the panel",
-          order(s)[:3] == ["a.jpg", "b.PNG", "book.epub"], order(s))
+          wait_until(s, lambda: order(s)[:3] == ["a.jpg", "b.PNG", "book.epub"]), order(s))
     s.send(b"\x1bx", wait=STEP)
     s.send(b"edit-sort-groups\r", wait=STEP * 2)
     s.send(UP + b" \r", wait=STEP * 2)
     check("sortgroupdialog: ...and back on",
-          order(s)[:3] == ["book.epub", "a.jpg", "b.PNG"], order(s))
+          wait_until(s, lambda: order(s)[:3] == ["book.epub", "a.jpg", "b.PNG"]), order(s))
     # + on the last file: a group of its extension as it is spelled,
     # after the others
     s.send(END, wait=STEP)
@@ -5709,6 +5709,16 @@ def wait_for(s, needle, timeout=10):
     while time.time() < deadline and needle not in s.screen():
         s.drain(0.3)
     return needle in s.screen()
+
+
+def wait_until(s, ready, timeout=10):
+    """wait_for for a condition other than a string on the screen:
+    `ready` is asked again as the screen changes, until it holds or
+    the time is up, and its last answer is returned."""
+    deadline = time.time() + timeout
+    while not ready() and time.time() < deadline:
+        s.drain(0.3)
+    return ready()
 
 
 def sftp_python():
