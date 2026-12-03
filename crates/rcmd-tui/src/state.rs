@@ -445,7 +445,6 @@ pub fn update_at(path: &Path, f: impl FnOnce(&mut State)) -> Result<()> {
     save_at(path, &state)
 }
 
-/// Overlay the state onto an effective config. Only `Some` fields win.
 /// Persist what the panels ended up showing, on the way out.
 ///
 /// Written onto the *on-disk* state rather than this instance's copy:
@@ -500,6 +499,7 @@ pub fn save_session(app: &crate::app::App) -> Result<()> {
     })
 }
 
+/// Overlay the state onto an effective config. Only `Some` fields win.
 pub fn apply(state: &State, config: &mut Config) {
     macro_rules! set {
         ($($field:ident),+ $(,)?) => {$(

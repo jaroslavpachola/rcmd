@@ -4488,8 +4488,6 @@ impl App {
         watch.watched = desired;
     }
 
-    /// Debounced auto-reload: fire after 250 ms of quiet, or at the
-    /// latest 2 s after the first event of a burst.
     /// Whether a pending directory reload could fire right now. While
     /// a dialog is up, the listing underneath is left alone - and
     /// until it can be reloaded, the pending flag must not keep the
@@ -4501,6 +4499,8 @@ impl App {
             && self.quick_search.is_none()
     }
 
+    /// Debounced auto-reload: fire after 250 ms of quiet, or at the
+    /// latest 2 s after the first event of a burst.
     fn tick_watch(&mut self) {
         use std::time::Instant;
         let can_fire = self.watch_can_fire();
@@ -6772,8 +6772,6 @@ fn menu_step(entries: &[MenuEntry], current: usize, delta: isize) -> usize {
     }
 }
 
-/// "archive.zip://sub/dir" → (archive path, path inside). Plain local
-/// paths return None.
 /// How long a job has to run before it is worth a notice when it ends.
 pub const NOTIFY_AFTER: Duration = Duration::from_secs(10);
 

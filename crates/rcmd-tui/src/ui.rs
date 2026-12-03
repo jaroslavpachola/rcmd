@@ -3847,7 +3847,6 @@ fn tick(on: bool) -> char {
     if on { 'x' } else { ' ' }
 }
 
-/// Expand tabs to 8-column stops and hide control characters.
 /// Adapter: the viewer's chunked file as a highlighter line source.
 /// Only files under the highlighter's 2 MB gate ever get here, so the
 /// full index walk behind `total_lines` is cheap.
@@ -3948,6 +3947,7 @@ fn viewer_line(
     Line::from(out)
 }
 
+/// Expand tabs to 8-column stops and hide control characters.
 pub fn expand_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut col = 0usize;
@@ -3995,8 +3995,6 @@ fn hex_row(offset: u64, bytes: &[u8]) -> String {
     format!("{offset:08X}  {hex} |{ascii}|")
 }
 
-/// Menu-bar geometry: (x, width) of every title in the top bar plus the
-/// dropdown rect of the open menu - shared by drawing and mouse clicks.
 /// Rendered length of a menu label, without its `&` hotkey marker.
 fn label_len(label: &str) -> usize {
     let (pre, hot, post) = menu_label(label);
@@ -4020,6 +4018,8 @@ fn hot_spans(label: &str, style: Style, hot_fg: Color, spans: &mut Vec<Span<'sta
     spans.push(Span::styled(post.to_string(), style));
 }
 
+/// Menu-bar geometry: (x, width) of every title in the top bar plus the
+/// dropdown rect of the open menu - shared by drawing and mouse clicks.
 pub fn menu_layout(
     menus: crate::app::MenuBar<crate::app::Action>,
     menu: usize,
