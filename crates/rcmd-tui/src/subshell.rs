@@ -854,14 +854,17 @@ mod tests {
         };
         assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
         // the shell asks like fish does at startup; the shim's answer
-        // lands on the prompt's input line, where the tty echoes it
-        // (ECHOCTL renders the ESC as "^[") - the typed line spells ESC
-        // out as \033, so "[?6c" can only come from the shim
+        // lands on the prompt's input line. Linux's sh leaves it to the
+        // tty, which echoes "^[[?6c" (ECHOCTL renders the ESC as "^[");
+        // macOS's is bash, whose line editor takes "ESC [ ?" for a key
+        // and shows only "6c". Neither the typed line nor a prompt
+        // holds "6c", so it can only come from the shim.
         sub.feed_line("printf 'Q\\033[cQ'");
         assert!(
-            wait_until(&mut sub, false, 10, |s| {
-                s.buf.windows(4).any(|w| w == b"[?6c")
-            }),
+            wait_until(&mut sub, false, 10, |s| s
+                .buf
+                .windows(2)
+                .any(|w| w == b"6c")),
             "DA1 was never answered: {:?}",
             String::from_utf8_lossy(&sub.take_output())
         );
