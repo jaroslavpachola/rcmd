@@ -176,7 +176,7 @@ pub fn branches(dir: &Path) -> Result<(Vec<String>, Option<String>), String> {
         .head()
         .ok()
         .filter(git2::Reference::is_branch)
-        .and_then(|h| h.shorthand().map(str::to_string));
+        .and_then(|h| h.shorthand().ok().map(str::to_string));
     Ok((names, current))
 }
 
@@ -195,7 +195,10 @@ pub fn switch(dir: &Path, name: &str) -> Result<(), String> {
     checkout.safe();
     repo.checkout_tree(&target, Some(&mut checkout))
         .map_err(|e| e.message().to_string())?;
-    let refname = branch.get().name().ok_or("the branch name is not UTF-8")?;
+    let refname = branch
+        .get()
+        .name()
+        .map_err(|_| "the branch name is not UTF-8".to_string())?;
     repo.set_head(refname).map_err(|e| e.message().to_string())
 }
 
@@ -254,7 +257,7 @@ pub fn scan(dir: &Path) -> Option<GitStatus> {
 
     let branch = match repo.head() {
         // detached HEAD: a short commit id instead of a branch name
-        Ok(head) => match head.shorthand() {
+        Ok(head) => match head.shorthand().ok() {
             Some("HEAD") | None => head
                 .target()
                 .map(|id| id.to_string()[..8].to_string())
@@ -265,7 +268,7 @@ pub fn scan(dir: &Path) -> Option<GitStatus> {
         Err(_) => repo
             .find_reference("HEAD")
             .ok()
-            .and_then(|r| r.symbolic_target().map(str::to_string))
+            .and_then(|r| r.symbolic_target().ok().flatten().map(str::to_string))
             .map(|t| t.trim_start_matches("refs/heads/").to_string())
             .unwrap_or_default(),
     };
@@ -292,7 +295,8 @@ pub fn scan(dir: &Path) -> Option<GitStatus> {
 
     let mut marks: HashMap<OsString, char> = HashMap::new();
     for entry in statuses.iter() {
-        let Some(path) = entry.path() else { continue };
+        // a path that is not UTF-8 has no mark to show by its name
+        let Ok(path) = entry.path() else { continue };
         let path = Path::new(path.trim_end_matches('/'));
         let Ok(rest) = path.strip_prefix(&rel) else {
             continue;
@@ -357,7 +361,7 @@ pub fn scan(dir: &Path) -> Option<GitStatus> {
 #[cfg(feature = "git")]
 fn ahead_behind(repo: &git2::Repository) -> Option<(usize, usize)> {
     let head = repo.head().ok()?;
-    let name = head.shorthand()?;
+    let name = head.shorthand().ok()?;
     let branch = repo.find_branch(name, git2::BranchType::Local).ok()?;
     let upstream = branch.upstream().ok()?;
     repo.graph_ahead_behind(head.target()?, upstream.get().target()?)

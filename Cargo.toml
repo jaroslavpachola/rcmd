@@ -80,7 +80,7 @@ encoding_rs = "0.8"
 vt100 = { package = "vt100-ctt", version = "0.17.1", default-features = false }
 notify = "8"
 ssh2 = "0.9"
-git2 = { version = "0.20", default-features = false }
+git2 = { version = "0.21", default-features = false }
 ropey = "1"
 memchr = "2"
 # Parallel directory walk for find: readdir on a rayon pool rather than

@@ -380,7 +380,11 @@ drew it the other way: four e2e checks lost the marked total's tail.
 `render_panel_frame` centres the middle title between the ends, so
 neither covers the other. toml 0.8 → 1 DONE (2026-12-03, 4.70.20):
 nothing to change but two e2e checks that matched the parser's words,
-which now look for a position and a reason, whatever the words. Then:
+which now look for a position and a reason, whatever the words.
+git2 0.20 → 0.21 DONE (2026-12-03): names (`shorthand`, `name`,
+`symbolic_target`, a status entry's `path`) are a `Result` now where
+they were an `Option`; six sites. notify 8 → 9 **held**: 9 asks Rust
+1.91, past rcmd-tui's 1.88, and brings nothing rcmd uses. Then:
 zip 2 → 9, toml 0.8 → 1, bzip2 0.4 → 0.6 (pure Rust: one C library
 fewer for the static musl build), notify 8 → 9, git2 0.20 → 0.21,
 eframe 0.36 → 0.38. jwalk's crates.io page points to `dua-core`, and
