@@ -21,7 +21,7 @@ zip.workspace = true
 tar.workspace = true
 flate2.workspace = true
 crc32fast.workspace = true
-xz2.workspace = true
+liblzma.workspace = true
 bzip2.workspace = true
 ruzstd.workspace = true
 memchr.workspace = true
@@ -35,7 +35,7 @@ jwalk.workspace = true
 
 [features]
 # Static builds (musl): compile OpenSSL from source instead of linking
-# the system one. xz2/bzip2 already vendor via their "static" features.
+# the system one. liblzma vendors through its "static" feature, and bzip2 is pure Rust.
 vendored = ["ssh2/vendored-openssl"]
 
 [dev-dependencies]

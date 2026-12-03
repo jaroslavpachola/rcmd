@@ -1680,16 +1680,16 @@ fn decompress(reader: Box<dyn Read + Send>, comp: Comp) -> io::Result<Box<dyn Re
     Ok(match comp {
         Comp::None => reader,
         Comp::Gz => Box::new(GzDecoder::new(reader)),
-        Comp::Xz => Box::new(xz2::read::XzDecoder::new(reader)),
+        Comp::Xz => Box::new(liblzma::read::XzDecoder::new(reader)),
         Comp::Bz2 => Box::new(bzip2::read::BzDecoder::new(reader)),
         Comp::Zstd => Box::new(
             ruzstd::decoding::StreamingDecoder::new(reader)
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?,
         ),
         Comp::Lzma => {
-            let stream = xz2::stream::Stream::new_auto_decoder(u64::MAX, 0)
+            let stream = liblzma::stream::Stream::new_auto_decoder(u64::MAX, 0)
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
-            Box::new(xz2::read::XzDecoder::new_stream(reader, stream))
+            Box::new(liblzma::read::XzDecoder::new_stream(reader, stream))
         }
     })
 }
@@ -2044,7 +2044,10 @@ mod tests {
         for (name, boxed) in [("t.tar.xz", true), ("t.tar.bz2", false)] {
             let path = tmp.path().join(name);
             let writer: Box<dyn Write> = if boxed {
-                Box::new(xz2::write::XzEncoder::new(File::create(&path).unwrap(), 6))
+                Box::new(liblzma::write::XzEncoder::new(
+                    File::create(&path).unwrap(),
+                    6,
+                ))
             } else {
                 Box::new(bzip2::write::BzEncoder::new(
                     File::create(&path).unwrap(),
@@ -2238,7 +2241,7 @@ mod tests {
         let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
         gz.write_all(&tar_of(&control)).unwrap();
         let control_tar = gz.finish().unwrap();
-        let mut xz = xz2::write::XzEncoder::new(Vec::new(), 1);
+        let mut xz = liblzma::write::XzEncoder::new(Vec::new(), 1);
         xz.write_all(&tar_of(&members)).unwrap();
         let data_tar = xz.finish().unwrap();
         let path = tmp.path().join("many_1.0_all.deb");

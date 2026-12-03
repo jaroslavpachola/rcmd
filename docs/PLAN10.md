@@ -390,7 +390,9 @@ static build; no code changed. zip 2 → 9 DONE (2026-12-03): 9.7, the
 newest on 1.88 (9.9 asks 1.89; resolver 3 picks by `rust-version`).
 `data_start()` is an `Option` - known once `by_index_raw` has read the
 local header, which a test now holds - and a member without it is read
-the long way; `file_names()` yields `Result`s. Then:
+the long way; `file_names()` yields `Result`s. xz2 → liblzma DONE
+(2026-12-03): the fork, same API, a current xz vendored; without its
+default `bindgen`, which would want libclang. Then:
 zip 2 → 9, toml 0.8 → 1, bzip2 0.4 → 0.6 (pure Rust: one C library
 fewer for the static musl build), notify 8 → 9, git2 0.20 → 0.21,
 eframe 0.36 → 0.38. jwalk's crates.io page points to `dua-core`, and

@@ -3224,7 +3224,7 @@ pub fn spawn_pack_tar(
 enum TarSink {
     Plain(fs::File),
     Gz(flate2::write::GzEncoder<fs::File>),
-    Xz(xz2::write::XzEncoder<fs::File>),
+    Xz(liblzma::write::XzEncoder<fs::File>),
     Bz(bzip2::write::BzEncoder<fs::File>),
     /// ruzstd compresses from a reader rather than as a writer, so the
     /// tar goes into a pipe and a thread compresses what comes out.
@@ -3293,7 +3293,10 @@ impl TarSink {
                     flate2::Compression::new(l.min(9))
                 }),
             )),
-            TarComp::Xz => TarSink::Xz(xz2::write::XzEncoder::new(file, level.unwrap_or(6).min(9))),
+            TarComp::Xz => TarSink::Xz(liblzma::write::XzEncoder::new(
+                file,
+                level.unwrap_or(6).min(9),
+            )),
             TarComp::Bz2 => TarSink::Bz(bzip2::write::BzEncoder::new(
                 file,
                 level.map_or(bzip2::Compression::default(), |l| {
@@ -3342,7 +3345,7 @@ fn tar_source(path: &Path, archive_name: &str) -> io::Result<Box<dyn Read>> {
     Ok(match comp {
         TarComp::Plain => Box::new(file),
         TarComp::Gz => Box::new(flate2::read::GzDecoder::new(file)),
-        TarComp::Xz => Box::new(xz2::read::XzDecoder::new(file)),
+        TarComp::Xz => Box::new(liblzma::read::XzDecoder::new(file)),
         TarComp::Bz2 => Box::new(bzip2::read::BzDecoder::new(file)),
         TarComp::Zstd => Box::new(
             ruzstd::decoding::StreamingDecoder::new(file)
