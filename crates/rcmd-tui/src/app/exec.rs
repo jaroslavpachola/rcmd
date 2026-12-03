@@ -94,7 +94,7 @@ impl App {
         for (signal, old) in JOB_SIGNALS.into_iter().zip(old) {
             restore_disposition(signal, &old);
         }
-        *terminal = ratatui::init();
+        reenter_terminal()?;
         if self.config.mouse {
             set_mouse_capture(true);
         }
@@ -470,4 +470,15 @@ fn give_terminal_to(group: libc::pid_t) {
 fn take_terminal_back() {
     // SAFETY: getpgrp has no preconditions and cannot fail
     give_terminal_to(unsafe { libc::getpgrp() });
+}
+
+/// Take the terminal back after a command had it: raw mode and the
+/// alternate screen, what `ratatui::restore` let go of. Not
+/// `ratatui::init`, which does the same and builds a new terminal, but
+/// also chains one more panic hook onto the last: one per command run,
+/// for the whole session. main installed the one hook there is, and the
+/// `Terminal` it made is still the one drawing.
+fn reenter_terminal() -> std::io::Result<()> {
+    ratatui::crossterm::terminal::enable_raw_mode()?;
+    ratatui::crossterm::execute!(std::io::stdout(), EnterAlternateScreen)
 }
