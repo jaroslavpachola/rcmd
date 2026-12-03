@@ -54,3 +54,49 @@ jobs:
       - name: Subshell state-machine log
         if: failure()
         run: cat /tmp/subshell.log || true
+
+  # The release targets the test job does not build. Only a tag built
+  # them once, and musl and macOS broke for weeks unnoticed (PLAN10
+  # C1.14). Intel macOS is cross-built on the arm runner, which Xcode
+  # does without the queue for an Intel one.
+  targets:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install musl toolchain
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: cargo build --target ${{ matrix.target }} --features vendored -p rcmd-tui
+
+  # The oldest toolchains the manifests promise: 1.88 for the terminal
+  # build and its libraries, 1.95 for the window, egui's own.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95"
+      - uses: Swatinem/rust-cache@v2
+      - name: rcmd-tui on 1.88
+        run: cargo +1.88 check --locked -p rcmd-tui --all-targets
+      - name: the workspace on 1.95
+        run: cargo +1.95 check --locked --workspace --all-targets
