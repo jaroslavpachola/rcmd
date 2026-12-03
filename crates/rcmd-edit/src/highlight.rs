@@ -31,7 +31,9 @@ static USER_SYNTAX_WARNING: std::sync::RwLock<Option<String>> = std::sync::RwLoc
 /// is actually downloadable; mc's own syntax format is a different
 /// language and is not read.
 pub fn set_user_syntax_dir(dir: std::path::PathBuf) {
-    *USER_SYNTAX.write().unwrap_or_else(|e| e.into_inner()) = Some(dir);
+    *USER_SYNTAX
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(dir);
 }
 
 /// A warning from loading them, once the set has been built. None until
@@ -39,7 +41,7 @@ pub fn set_user_syntax_dir(dir: std::path::PathBuf) {
 pub fn user_syntax_warning() -> Option<String> {
     USER_SYNTAX_WARNING
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
 }
 
@@ -77,7 +79,7 @@ fn syntax_sets() -> &'static Sets {
     SETS.get_or_init(|| {
         let dir = USER_SYNTAX
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let Some(dir) = dir.filter(|dir| dir.is_dir()) else {
             return Sets::Split {
@@ -92,7 +94,7 @@ fn syntax_sets() -> &'static Sets {
         if let Err(err) = builder.add_from_folder(&dir, true) {
             *USER_SYNTAX_WARNING
                 .write()
-                .unwrap_or_else(|e| e.into_inner()) =
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some(format!("syntax: {}: {err}", dir.display()));
         }
         Sets::Merged(builder.build())
@@ -141,7 +143,10 @@ static CHOSEN: std::sync::RwLock<Chosen> = std::sync::RwLock::new(Chosen::Defaul
 /// The theme syntax is coloured by now; `None` when it is not coloured.
 fn theme() -> Option<Arc<Theme>> {
     static DEFAULT: OnceLock<Arc<Theme>> = OnceLock::new();
-    match &*CHOSEN.read().unwrap_or_else(|e| e.into_inner()) {
+    match &*CHOSEN
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
         Chosen::Default => Some(
             DEFAULT
                 .get_or_init(|| Arc::new(builtin_themes().themes[DEFAULT_THEME].clone()))
@@ -166,7 +171,9 @@ pub fn set_syntax_theme(name: Option<&str>) -> Result<(), String> {
         None => Chosen::Off,
         Some(name) => Chosen::Theme(Arc::new(load_theme(name)?)),
     };
-    *CHOSEN.write().unwrap_or_else(|e| e.into_inner()) = chosen;
+    *CHOSEN
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = chosen;
     Ok(())
 }
 
@@ -179,7 +186,7 @@ fn load_theme(name: &str) -> Result<Theme, String> {
         false => {
             let dir = USER_SYNTAX
                 .read()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
             match dir.map(|dir| dir.join(format!("{name}.tmTheme"))) {
                 Some(path) if path.is_file() => path,

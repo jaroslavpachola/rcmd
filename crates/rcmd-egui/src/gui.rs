@@ -382,7 +382,7 @@ impl Gui {
                     rect,
                     cursor_rect: rect,
                     should_interrupt_composition: false,
-                })
+                });
             });
         }
     }
@@ -465,7 +465,7 @@ impl eframe::App for Gui {
         // No dropdown is deliberately open: clear any focus that landed
         // on a menu-bar button so that Enter and arrow keys reach the
         // grid instead of activating egui's widget.
-        if !menu_open && let Some(id) = ctx.memory(|m| m.focused()) {
+        if !menu_open && let Some(id) = ctx.memory(eframe::egui::Memory::focused) {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
 
@@ -614,7 +614,7 @@ fn stepped_size(key: &KeyEvent, size: f32, config_size: f32) -> Option<f32> {
         return None;
     }
     match key.code {
-        KeyCode::Char('=') | KeyCode::Char('+') => Some(size + 1.0),
+        KeyCode::Char('=' | '+') => Some(size + 1.0),
         KeyCode::Char('-') => Some(size - 1.0),
         KeyCode::Char('0') => Some(config_size),
         _ => None,

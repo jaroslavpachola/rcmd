@@ -460,7 +460,7 @@ fn convert_command(command: &str) -> Option<String> {
         if rest.starts_with('{') {
             {
                 let end = rest.find('}')?;
-                rest = rest[end + 1..].trim_start()
+                rest = rest[end + 1..].trim_start();
             }
         }
     }

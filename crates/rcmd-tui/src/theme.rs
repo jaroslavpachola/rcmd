@@ -37,7 +37,10 @@ pub fn dirs() -> Vec<PathBuf> {
 /// in the search path by its stem. A name found twice is listed once -
 /// the first directory that has it is the one that answers.
 pub fn list() -> Vec<String> {
-    let mut names: Vec<String> = BUILTIN.iter().map(|name| name.to_string()).collect();
+    let mut names: Vec<String> = BUILTIN
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     let mut found: Vec<String> = Vec::new();
     for dir in dirs() {
         let Ok(entries) = std::fs::read_dir(&dir) else {

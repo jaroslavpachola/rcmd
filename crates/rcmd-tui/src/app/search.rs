@@ -153,7 +153,7 @@ impl App {
                 self.close_find();
                 self.go_into_archive(side, inside.expect("checked"));
             }
-            ("View", Some(_)) | ("Edit", Some(_)) if inside.is_some() => {
+            ("View" | "Edit", Some(_)) if inside.is_some() => {
                 let side = self.active;
                 self.close_find();
                 // the result walk steps from file to file on disk; a
@@ -179,7 +179,7 @@ impl App {
                     }
                 }
             }
-            ("View", Some(path)) | ("Edit", Some(path)) => {
+            ("View" | "Edit", Some(path)) => {
                 let side = self.active;
                 let edit = FIND_BUTTONS[button] == "Edit";
                 self.hit_walk = Some(HitWalk {

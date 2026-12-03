@@ -241,8 +241,8 @@ fn percent_decode(text: &str) -> Vec<u8> {
 /// `2026-09-18T12:30:05`, in local time, as the spec has it.
 fn parse_date(text: &str) -> Option<SystemTime> {
     let (date, time) = text.split_once('T')?;
-    let mut d = date.split('-').map(|p| p.parse::<i32>());
-    let mut t = time.split(':').map(|p| p.parse::<i32>());
+    let mut d = date.split('-').map(str::parse::<i32>);
+    let mut t = time.split(':').map(str::parse::<i32>);
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     tm.tm_year = d.next()?.ok()? - 1900;
     tm.tm_mon = d.next()?.ok()? - 1;
@@ -400,7 +400,9 @@ impl TrashFs {
     }
 
     fn items(&self) -> std::sync::MutexGuard<'_, Vec<Trashed>> {
-        self.items.lock().unwrap_or_else(|p| p.into_inner())
+        self.items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Read the trash directories again.

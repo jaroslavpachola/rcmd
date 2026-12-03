@@ -721,7 +721,7 @@ mod tests {
         loop {
             match handle.events.recv().expect("find died without Done") {
                 FindEvent::Match(found) => {
-                    names.push(found.entry.name.to_string_lossy().into_owned())
+                    names.push(found.entry.name.to_string_lossy().into_owned());
                 }
                 FindEvent::Done { matches, .. } => {
                     names.sort();

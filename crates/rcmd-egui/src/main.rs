@@ -159,16 +159,16 @@ fn parse_args() -> Result<Args> {
                 .with_context(|| format!("{flag} requires an argument"))
         };
         match arg.to_str() {
-            Some("-e") | Some("--edit") => edit.push(next("-e")?),
-            Some("-v") | Some("--view") => view = Some(next("-v")?),
-            Some("-D") | Some("--diff") => {
+            Some("-e" | "--edit") => edit.push(next("-e")?),
+            Some("-v" | "--view") => view = Some(next("-v")?),
+            Some("-D" | "--diff") => {
                 diff.push(next("-D")?);
                 diff.push(next("-D")?);
             }
-            Some("-S") | Some("--skin") => theme = Some(next("-S")?.to_string_lossy().into_owned()),
-            Some("-b") | Some("--nocolor") => theme = Some("bw".to_string()),
-            Some("-C") | Some("--colors") => {
-                colors = Some(next("-C")?.to_string_lossy().into_owned())
+            Some("-S" | "--skin") => theme = Some(next("-S")?.to_string_lossy().into_owned()),
+            Some("-b" | "--nocolor") => theme = Some("bw".to_string()),
+            Some("-C" | "--colors") => {
+                colors = Some(next("-C")?.to_string_lossy().into_owned());
             }
             Some("--font-size") => {
                 let size: f32 = next("--font-size")?
@@ -180,11 +180,11 @@ fn parse_args() -> Result<Args> {
                 }
                 font_size = Some(size);
             }
-            Some("-h") | Some("--help") => {
+            Some("-h" | "--help") => {
                 print!("{USAGE}");
                 std::process::exit(0);
             }
-            Some("-V") | Some("--version") => {
+            Some("-V" | "--version") => {
                 println!("rcmd-egui {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }

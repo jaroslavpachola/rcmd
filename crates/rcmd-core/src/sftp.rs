@@ -281,7 +281,9 @@ impl Proxied {
                     if n == 0 {
                         break;
                     }
-                    let mut said = said.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut said = said
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if said.len() < 4096 {
                         said.push_str(&String::from_utf8_lossy(&buf[..n]));
                     }
@@ -480,7 +482,9 @@ fn dial(url: &SftpUrl, ask: &mut dyn Ask) -> Result<Session, String> {
         let said = proxy_said
             .map(|said| {
                 std::thread::sleep(Duration::from_millis(100));
-                let said = said.lock().unwrap_or_else(|p| p.into_inner());
+                let said = said
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 said.lines()
                     .map(str::trim)
                     .find(|l| !l.is_empty())
@@ -636,7 +640,7 @@ fn authenticate(url: &SftpUrl, sess: &Session, ask: &mut dyn Ask) -> Result<(), 
     // work - OpenSSH order: publickey, keyboard-interactive, password.
     let methods = sess
         .auth_methods(&url.user)
-        .map(|m| m.to_string())
+        .map(std::string::ToString::to_string)
         .unwrap_or_default();
     if sess.authenticated() {
         return Ok(()); // the "none" probe itself was accepted
@@ -899,11 +903,15 @@ impl RemoteFs for SftpFs {
 
 impl SftpFs {
     fn targets(&self) -> MutexGuard<'_, Targets> {
-        self.targets.lock().unwrap_or_else(|p| p.into_inner())
+        self.targets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Raw> {
-        self.raw.lock().unwrap_or_else(|p| p.into_inner())
+        self.raw
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Run one request, and if the connection turns out to be gone -
@@ -1062,7 +1070,7 @@ impl FsProvider for SftpFs {
     fn stat(&self, path: &Path) -> io::Result<Entry> {
         let name = path
             .file_name()
-            .map(|n| n.to_os_string())
+            .map(std::ffi::OsStr::to_os_string)
             .unwrap_or_else(|| "/".into());
         self.with(|raw| {
             let st = raw.sftp.lstat(path)?;

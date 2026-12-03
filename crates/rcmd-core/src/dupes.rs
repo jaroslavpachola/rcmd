@@ -170,7 +170,7 @@ mod tests {
         while let Ok(event) = handle.events.recv() {
             match event {
                 FindEvent::Match(found) => {
-                    got.push((found.entry.name.to_string_lossy().into_owned(), found.mark))
+                    got.push((found.entry.name.to_string_lossy().into_owned(), found.mark));
                 }
                 FindEvent::Done { .. } => break,
             }

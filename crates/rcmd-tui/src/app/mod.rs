@@ -628,8 +628,8 @@ impl SyncRow {
     pub fn plan(d: &rcmd_core::sync::Difference, mirror: Mirror) -> SyncRow {
         use fsops::SyncStep::*;
         let (left, right) = (
-            d.left.as_ref().map(|e| e.is_dir()),
-            d.right.as_ref().map(|e| e.is_dir()),
+            d.left.as_ref().map(rcmd_core::entry::Entry::is_dir),
+            d.right.as_ref().map(rcmd_core::entry::Entry::is_dir),
         );
         let (step, on, note) = match (&d.left, &d.right, mirror) {
             _ if d.clash() => (
@@ -2836,7 +2836,7 @@ impl ViewSearch {
             KeyCode::Enter => return Some(true),
             KeyCode::Tab | KeyCode::Down => self.row = (self.row + 1) % VIEW_SEARCH_ROWS,
             KeyCode::BackTab | KeyCode::Up => {
-                self.row = (self.row + VIEW_SEARCH_ROWS - 1) % VIEW_SEARCH_ROWS
+                self.row = (self.row + VIEW_SEARCH_ROWS - 1) % VIEW_SEARCH_ROWS;
             }
             KeyCode::Char(' ') if self.row != VIEW_SEARCH_FIELD => self.toggle(),
             KeyCode::Left | KeyCode::Right if self.row == VIEW_SEARCH_KIND => self.toggle(),
@@ -3266,8 +3266,9 @@ fn applies(action: &Action, panel: &Panel, repo: bool) -> bool {
         Action::Sort(SortKey::Cpu) => processes,
         // a process has a name, a user, a size and a start; a disk a
         // name and a size. Nothing else there sorts
-        Action::Sort(SortKey::Ext | SortKey::Atime | SortKey::Ctime | SortKey::Group)
-        | Action::Sort(SortKey::Version) => !processes && !disks,
+        Action::Sort(
+            SortKey::Ext | SortKey::Atime | SortKey::Ctime | SortKey::Group | SortKey::Version,
+        ) => !processes && !disks,
         Action::Sort(SortKey::Mtime | SortKey::Owner) => !disks,
         // no directories to mix in, no kinds of file, no tree
         Action::SortMix | Action::EditSortGroups | Action::Listing(ListMode::Tree) => {
@@ -4331,7 +4332,7 @@ impl App {
     pub fn take_clipboard_out(&mut self) -> Option<String> {
         CLIPBOARD_OUT
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
     }
 
@@ -4858,7 +4859,7 @@ impl App {
                 self.on_click(mouse.column, mouse.row, double);
             }
             MouseEventKind::Down(MouseButton::Right) => {
-                self.on_right_click(mouse.column, mouse.row)
+                self.on_right_click(mouse.column, mouse.row);
             }
             MouseEventKind::Drag(MouseButton::Left) => self.on_drag(mouse.column, mouse.row),
             MouseEventKind::ScrollUp => self.on_wheel(mouse.column, mouse.row, -3),
@@ -6661,7 +6662,9 @@ fn clipboard_set(text: &str) -> bool {
     // and it is what `%q` in a user command reads
     clip_file_write(text);
     if HOSTED_CLIPBOARD.load(std::sync::atomic::Ordering::Relaxed) {
-        *CLIPBOARD_OUT.lock().unwrap_or_else(|p| p.into_inner()) = Some(text.to_string());
+        *CLIPBOARD_OUT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text.to_string());
         return true;
     }
     if !desktop_clipboard() {

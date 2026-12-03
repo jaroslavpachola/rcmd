@@ -425,7 +425,7 @@ impl App {
                     opened_raw: raw,
                     note: None,
                     temps,
-                })))
+                })));
             }
             Err(err) => {
                 for temp in temps {

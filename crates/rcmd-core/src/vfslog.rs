@@ -20,7 +20,9 @@ pub fn open(path: &Path) -> std::io::Result<()> {
         .create(true)
         .append(true)
         .open(path)?;
-    *SINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+    *SINK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file);
     line("---", "rcmd session start");
     Ok(())
 }
@@ -29,7 +31,7 @@ pub fn open(path: &Path) -> std::io::Result<()> {
 /// text first ask this before paying for it.
 pub fn is_on() -> bool {
     SINK.lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .is_some()
 }
@@ -38,7 +40,9 @@ pub fn is_on() -> bool {
 /// Control characters are spelled out so a stray byte cannot rearrange
 /// the log it lands in.
 pub fn line(tag: &str, text: &str) {
-    let mut sink = SINK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut sink = SINK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(file) = sink.as_mut() else { return };
     let _ = writeln!(
         file,

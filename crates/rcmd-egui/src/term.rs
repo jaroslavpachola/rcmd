@@ -215,11 +215,11 @@ impl TerminalPane {
                 }
                 Input::Key(key) => {
                     self.parser.screen_mut().set_scrollback(0);
-                    encode(key, self.parser.screen().application_cursor(), &mut bytes)
+                    encode(key, self.parser.screen().application_cursor(), &mut bytes);
                 }
                 Input::Paste(text) => {
                     self.parser.screen_mut().set_scrollback(0);
-                    paste(text, self.parser.screen().bracketed_paste(), &mut bytes)
+                    paste(text, self.parser.screen().bracketed_paste(), &mut bytes);
                 }
                 Input::Mouse(mouse) if history => match mouse.kind {
                     MouseEventKind::ScrollUp => self.scroll(true, WHEEL_LINES),

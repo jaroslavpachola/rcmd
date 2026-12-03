@@ -399,9 +399,15 @@ impl FtpFs {
     /// [`FtpFs::take`], saying whether the connection had been lying in
     /// the pool - where the server may have hung up on it meanwhile.
     fn take_pooled(&self) -> io::Result<(Control, bool)> {
-        let mut pool = self.pool.lock().unwrap_or_else(|p| p.into_inner());
+        let mut pool = self
+            .pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // collect whatever finished transfers have handed back
-        let returned = self.returned.lock().unwrap_or_else(|p| p.into_inner());
+        let returned = self
+            .returned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while let Ok(control) = returned.try_recv() {
             pool.push(control);
         }
@@ -423,7 +429,7 @@ impl FtpFs {
     fn give_back(&self, control: Control) {
         self.pool
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(control);
     }
 
@@ -475,12 +481,18 @@ impl FtpFs {
         let dir = self.absolute(dir);
         let quoted = dir.to_string_lossy().into_owned();
         self.with(|control| {
-            let known = *self.mlsd.lock().unwrap_or_else(|p| p.into_inner());
+            let known = *self
+                .mlsd
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let prefer_mlsd = known != Some(false);
             if prefer_mlsd {
                 match self.download(control, &format!("MLSD {quoted}")) {
                     Ok(bytes) => {
-                        *self.mlsd.lock().unwrap_or_else(|p| p.into_inner()) = Some(true);
+                        *self
+                            .mlsd
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(true);
                         return Ok(parse_mlsd(&String::from_utf8_lossy(&bytes)));
                     }
                     // the link, not the command: nothing learned
@@ -492,7 +504,10 @@ impl FtpFs {
             if known.is_none() {
                 // MLSD failed where LIST worked: the server does not
                 // have it, so the next listing does not pay for asking
-                *self.mlsd.lock().unwrap_or_else(|p| p.into_inner()) = Some(false);
+                *self
+                    .mlsd
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(false);
             }
             Ok(parse_list(&String::from_utf8_lossy(&bytes)))
         })

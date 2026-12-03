@@ -191,7 +191,7 @@ impl App {
             // Enter with no link on screen closes, as it always has
             KeyCode::Enter => {
                 if !help.follow() {
-                    self.help = None
+                    self.help = None;
                 }
             }
             KeyCode::Right => {
@@ -201,7 +201,7 @@ impl App {
             KeyCode::F(2) | KeyCode::Char('c') => help.go(0, 0),
             KeyCode::F(1) => {
                 if let Some(at) = crate::help::topic_named("Using the help") {
-                    help.go(at, 0)
+                    help.go(at, 0);
                 }
             }
             KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => self.help = None,
@@ -219,7 +219,7 @@ impl App {
         let menus = self.menus();
         let Some(ms) = self.menu.as_mut() else { return };
         match key.code {
-            KeyCode::Esc | KeyCode::F(9) | KeyCode::F(10) => self.menu = None,
+            KeyCode::Esc | KeyCode::F(9 | 10) => self.menu = None,
             KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
                 let len = menus.len();
                 ms.menu = if key.code == KeyCode::Left {
@@ -360,7 +360,7 @@ impl App {
                     self.menu = Some(MenuState {
                         menu: 0,
                         item: first_menu_item(&self.menus()[0].1),
-                    })
+                    });
                 }
             }
             Action::Mark => self.panel().toggle_mark(),
@@ -368,14 +368,14 @@ impl App {
                 self.quick_search = Some(QuickSearch {
                     text: String::new(),
                     miss: false,
-                })
+                });
             }
             Action::Hotlist => {
-                self.dialog = Some(Dialog::Hotlist(HotlistDialog::at(Vec::new(), 0)))
+                self.dialog = Some(Dialog::Hotlist(HotlistDialog::at(Vec::new(), 0)));
             }
             Action::Filter => self.open_filter(),
-            Action::UpDir => self.fallible(|p| p.go_up()),
-            Action::Enter => self.fallible(|p| p.enter()),
+            Action::UpDir => self.fallible(rcmd_core::panel::Panel::go_up),
+            Action::Enter => self.fallible(rcmd_core::panel::Panel::enter),
             Action::FindFile => self.open_find(),
             Action::FuzzyFind => self.open_fuzzy(),
             Action::Panelize => self.open_panelize(),
@@ -416,7 +416,7 @@ impl App {
                     seen: vec![false; LEARN_KEYS.len()],
                     row: 0,
                     last: None,
-                })))
+                })));
             }
             Action::Appearance => {
                 let now = crate::theme::list()
@@ -621,7 +621,7 @@ impl App {
                 panel.resort();
             }
             Action::ScreenTop | Action::ScreenMiddle | Action::ScreenBottom => {
-                self.cursor_on_screen(action)
+                self.cursor_on_screen(action);
             }
             Action::JobReport => self.show_job_report(),
             Action::Trash => self.connect_remote(rcmd_core::trashcan::PREFIX),
@@ -1057,7 +1057,7 @@ impl App {
                 self.pending_exec = Some(match quiet {
                     true => Exec::Quiet(cmd),
                     false => Exec::Command(cmd),
-                })
+                });
             }
             Expanded::Ask {
                 question,
@@ -1088,7 +1088,7 @@ impl App {
                 self.pending_exec = Some(match quiet {
                     true => Exec::Quiet(cmd),
                     false => Exec::Command(cmd),
-                })
+                });
             }
             Expanded::Ask {
                 question,
@@ -2001,7 +2001,7 @@ impl App {
             (Some(_), false) => self.status = Some(" cannot copy from archive to archive ".into()),
             (Some((archive, inside)), true) => self.start_pack(sources, archive, inside, None),
             (None, true) => {
-                self.start_transfer(sources, value, fsops::spawn_copy, "copy", opts, rename)
+                self.start_transfer(sources, value, fsops::spawn_copy, "copy", opts, rename);
             }
             (None, false) => self.start_extract(sources, value),
         }
@@ -2532,7 +2532,7 @@ impl App {
                 KeyCode::Char('o' | 'O') => self.open_chown(),
                 // MC's four: l hard, s absolute, v relative, C-s edit
                 KeyCode::Char('s' | 'S') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    self.open_edit_symlink()
+                    self.open_edit_symlink();
                 }
                 KeyCode::Char('s' | 'S') => self.open_link(LinkKind::Symbolic, false),
                 KeyCode::Char('v' | 'V') => self.open_link(LinkKind::Symbolic, true),
@@ -2543,7 +2543,7 @@ impl App {
                 KeyCode::Char('m' | 'M') => self.run_action(Action::RestoreMarks),
                 KeyCode::Char(' ') => self.run_action(Action::DirSizeAll),
                 KeyCode::Char(digit @ '0'..='9') => {
-                    self.run_action(Action::Shortcut(digit as u8 - b'0'))
+                    self.run_action(Action::Shortcut(digit as u8 - b'0'));
                 }
                 KeyCode::Char('a' | 'A') => self.run_action(Action::VfsList),
                 KeyCode::Char('h' | 'H') => self.run_action(Action::HotlistAdd),
@@ -2636,7 +2636,7 @@ impl App {
             // the listing hidden under the figure
             let selected = self.trees[self.active]
                 .as_ref()
-                .and_then(|tree| tree.selected_path());
+                .and_then(rcmd_core::tree::Tree::selected_path);
             if !handled
                 && plain
                 && let Some(dir) = selected
@@ -2735,7 +2735,7 @@ impl App {
                 return;
             }
             KeyCode::Backspace if cmd_empty => {
-                self.fallible(|p| p.go_up());
+                self.fallible(rcmd_core::panel::Panel::go_up);
                 return;
             }
             // C-p/C-n are rcmd's; M-p/M-n are the same keys in MC

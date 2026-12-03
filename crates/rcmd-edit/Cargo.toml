@@ -2,10 +2,10 @@
 name = "rcmd-tui-edit"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Text-editor core behind rcmd: a ropey buffer with cursor, selection, unlimited undo/redo, regex search, syntax highlighting and atomic save. TUI-free."
 repository = "https://github.com/jaroslavpachola/rcmd"
-homepage = "https://github.com/jaroslavpachola/rcmd"
 readme = "../../README.md"
 keywords = ["editor", "text-editor", "rope", "undo", "syntax"]
 categories = ["text-editors"]
@@ -30,3 +30,6 @@ syntect = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+workspace = true

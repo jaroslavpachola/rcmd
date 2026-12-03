@@ -961,7 +961,7 @@ impl App {
                         words,
                         selected,
                         typed,
-                    })
+                    });
                 }
             },
             EditPrompt::ConfirmQuit { mut button } => match key.code {
@@ -1251,7 +1251,11 @@ impl App {
         let Some(st) = self.editor_mut() else {
             return;
         };
-        let now = st.hl.as_ref().map(|hl| hl.syntax_name()).unwrap_or("");
+        let now = st
+            .hl
+            .as_ref()
+            .map(rcmd_edit::Highlighter::syntax_name)
+            .unwrap_or("");
         let row = rows.iter().position(|name| *name == now).unwrap_or(0);
         st.prompt = Some(EditPrompt::Syntax {
             row,
@@ -1404,7 +1408,7 @@ impl App {
                     words,
                     selected: 0,
                     typed,
-                })
+                });
             }
         }
     }

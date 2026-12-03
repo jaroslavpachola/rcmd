@@ -157,7 +157,7 @@ fn walk(
                 }
             }
             (Some(l), Some(r)) if l.is_dir() != r.is_dir() => {
-                out.push(difference(Some(l), Some(r)))
+                out.push(difference(Some(l), Some(r)));
             }
             (Some(l), Some(r)) => {
                 let same = match mode {

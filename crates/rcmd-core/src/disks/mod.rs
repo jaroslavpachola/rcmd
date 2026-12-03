@@ -289,7 +289,9 @@ impl DisksFs {
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<OsString, Arc<Volume>>> {
-        self.seen.lock().unwrap_or_else(|p| p.into_inner())
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The disks: what is mounted with a disk of its own behind it. The

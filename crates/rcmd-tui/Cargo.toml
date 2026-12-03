@@ -2,10 +2,10 @@
 name = "rcmd-tui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "A Midnight Commander replacement in Rust: an orthodox dual-pane file manager with mc keybindings, a built-in viewer and editor, archive and FTP/SFTP panels."
 repository = "https://github.com/jaroslavpachola/rcmd"
-homepage = "https://github.com/jaroslavpachola/rcmd"
 readme = "../../README.md"
 keywords = ["file-manager", "tui", "midnight-commander", "orthodox", "ratatui"]
 categories = ["command-line-utilities", "filesystem"]
@@ -42,3 +42,6 @@ tempfile.workspace = true
 git2 = { workspace = true, optional = true }
 
 [dev-dependencies]
+
+[lints]
+workspace = true

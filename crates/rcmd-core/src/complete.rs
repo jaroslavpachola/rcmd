@@ -100,7 +100,7 @@ fn path_commands(search: &std::ffi::OsStr) -> Vec<String> {
     std::env::split_paths(search)
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .flatten()
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter(|e| {
             // metadata follows the link: /usr/bin is mostly symlinks
             e.path()
@@ -153,7 +153,7 @@ pub fn complete_word(cwd: &Path, word: &str) -> Option<Completed> {
     let dir = resolve(cwd, dir_text);
     let mut matches: Vec<(String, bool)> = std::fs::read_dir(&dir)
         .ok()?
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let is_dir = e.file_type().is_ok_and(|t| t.is_dir())

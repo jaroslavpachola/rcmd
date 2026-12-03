@@ -399,7 +399,7 @@ impl Panel {
 
     fn finish_load(&mut self, target: PathBuf, mut entries: Vec<Entry>, kind: &LoadKind) {
         let came_from = match kind {
-            LoadKind::GoUp => self.cwd.file_name().map(|n| n.to_os_string()),
+            LoadKind::GoUp => self.cwd.file_name().map(std::ffi::OsStr::to_os_string),
             _ => None,
         };
         let keep = match kind {
@@ -820,7 +820,7 @@ impl Panel {
             self.request_dir(parent, LoadKind::GoUp)?;
             return Ok(true);
         }
-        let came_from = self.cwd.file_name().map(|n| n.to_os_string());
+        let came_from = self.cwd.file_name().map(std::ffi::OsStr::to_os_string);
         self.change_dir(parent)?;
         if let Some(name) = came_from
             && let Some(pos) = self.entries.iter().position(|e| e.name == name)

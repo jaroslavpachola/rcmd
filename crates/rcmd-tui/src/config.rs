@@ -632,7 +632,7 @@ impl Config {
                                 target.insert(k.clone(), action.to_string());
                             }
                             None => {
-                                warnings.push(format!("[keys.{key}] '{k}' must be an action name"))
+                                warnings.push(format!("[keys.{key}] '{k}' must be an action name"));
                             }
                         }
                     }

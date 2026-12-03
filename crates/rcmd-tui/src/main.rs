@@ -227,7 +227,7 @@ fn parse_args() -> Result<Args> {
                 .with_context(|| format!("{flag} requires a file argument"))
         };
         match arg.to_str() {
-            Some("-P") | Some("--printwd") => printwd = Some(next("-P")?),
+            Some("-P" | "--printwd") => printwd = Some(next("-P")?),
             // the rest of the line is the command: `--remote prompt
             // "Your name?"` as well as `--remote 'cd /tmp'`
             Some("--remote") => {
@@ -244,32 +244,32 @@ fn parse_args() -> Result<Args> {
                         .to_string_lossy()
                         .parse()
                         .context("--to takes a process id")?,
-                )
+                );
             }
-            Some("-e") | Some("--edit") => edit.push(next("-e")?),
-            Some("-v") | Some("--view") => view = Some(next("-v")?),
-            Some("-l") | Some("--ftplog") => over.ftplog = Some(next("-l")?),
-            Some("-S") | Some("--skin") => {
-                over.theme = Some(next("-S")?.to_string_lossy().into_owned())
+            Some("-e" | "--edit") => edit.push(next("-e")?),
+            Some("-v" | "--view") => view = Some(next("-v")?),
+            Some("-l" | "--ftplog") => over.ftplog = Some(next("-l")?),
+            Some("-S" | "--skin") => {
+                over.theme = Some(next("-S")?.to_string_lossy().into_owned());
             }
-            Some("-C") | Some("--colors") => {
-                over.colors = Some(next("-C")?.to_string_lossy().into_owned())
+            Some("-C" | "--colors") => {
+                over.colors = Some(next("-C")?.to_string_lossy().into_owned());
             }
-            Some("-b") | Some("--nocolor") => over.color = Some(false),
-            Some("-c") | Some("--color") => over.color = Some(true),
-            Some("-d") | Some("--nomouse") => over.mouse = Some(false),
-            Some("-u") | Some("--nosubshell") => over.subshell = Some(false),
-            Some("-U") | Some("--subshell") => over.subshell = Some(true),
+            Some("-b" | "--nocolor") => over.color = Some(false),
+            Some("-c" | "--color") => over.color = Some(true),
+            Some("-d" | "--nomouse") => over.mouse = Some(false),
+            Some("-u" | "--nosubshell") => over.subshell = Some(false),
+            Some("-U" | "--subshell") => over.subshell = Some(true),
             Some("--import-mc") => {
                 // an optional directory argument, but not the next flag
                 let next = it.next();
                 import_mc = Some(next.map(PathBuf::from));
             }
-            Some("-h") | Some("--help") => {
+            Some("-h" | "--help") => {
                 print!("{USAGE}");
                 std::process::exit(0);
             }
-            Some("-V") | Some("--version") => {
+            Some("-V" | "--version") => {
                 println!("rcmd {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }

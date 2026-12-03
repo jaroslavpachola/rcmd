@@ -2,8 +2,8 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15).
-C1 is done; C2 is next.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2.
+C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
 No features. The defects the read-through found, then the checks that
@@ -163,7 +163,13 @@ release when it is ready; the round need not ship at once.
   another, 62 s at -j 8 (91 s with the subshell on) [run]. A `Session`
   now waits for its first frame, which a loaded machine could delay
   past the settle, and viewsearch's case check waits for its hit.
-- **C2.2 the manifest.** `[workspace.lints]` holding the policy, with
+- **C2.2 the manifest** - DONE (2026-12-03). `rust-version` is 1.88
+  for rcmd-core, rcmd-edit and rcmd-tui (time, plist and darling ask
+  it, and the let chains), 1.95 for rcmd-egui (egui's); checked with
+  both toolchains, after one `if let` guard in ui.rs's
+  `entry_summary` became a match on the pair. The four lints are on
+  and their 48 hits fixed by `clippy --fix`; `match_bool` allowed.
+  Was: `[workspace.lints]` holding the policy, with
   `[lints] workspace = true` in each crate; `resolver = "3"`;
   `rust-version` set to the oldest toolchain that builds it; drop
   `homepage` (clippy's `redundant_homepage`, four manifests) [audit].

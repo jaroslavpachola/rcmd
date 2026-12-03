@@ -329,7 +329,11 @@ impl ArchiveFs {
             let (kind, link) = if entry_type.is_dir() {
                 (EntryKind::Dir, None)
             } else if entry_type.is_symlink() {
-                let link = header.link_name().ok().flatten().map(|c| c.into_owned());
+                let link = header
+                    .link_name()
+                    .ok()
+                    .flatten()
+                    .map(std::borrow::Cow::into_owned);
                 (EntryKind::SymlinkFile, link)
             } else if entry_type.is_file() {
                 (EntryKind::File, None)
@@ -931,7 +935,7 @@ impl ArchiveFs {
         if let Some(unpacked) = self
             .unpacked
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_mut()
             && unpacked.ready.remove(rel)
         {
@@ -998,7 +1002,9 @@ impl ArchiveFs {
         let guard = {
             let (dir, unpacked) = (dir.clone(), Arc::clone(&self.unpacked));
             Prefetched::with(move || {
-                *unpacked.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                *unpacked
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                 let _ = std::fs::remove_dir_all(&dir);
             })
         };
@@ -1074,7 +1080,10 @@ impl ArchiveFs {
                         .is_ok_and(|real| real.starts_with(&root))
             })
             .collect();
-        *self.unpacked.lock().unwrap_or_else(|p| p.into_inner()) = Some(Unpacked { tree, ready });
+        *self
+            .unpacked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Unpacked { tree, ready });
         Ok(guard)
     }
 
@@ -1155,7 +1164,11 @@ impl ArchiveFs {
     /// last member left it when that is the same stream and not past
     /// this one, from the top otherwise.
     fn read_member(&self, source: Source, at: u64, len: u64) -> io::Result<Box<dyn Read + Send>> {
-        let kept = self.stream.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let kept = self
+            .stream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         let (pos, mut stream) = match kept {
             // the next member, straight on - past the header between
             Some((was, pos, stream)) if was == source && pos <= at && at - pos <= NEAR => {
@@ -1461,7 +1474,10 @@ impl Drop for Member {
         if self.left == 0
             && let Some(stream) = self.stream.take()
         {
-            *self.keep.lock().unwrap_or_else(|p| p.into_inner()) =
+            *self
+                .keep
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some((self.source, self.end, stream));
         }
     }

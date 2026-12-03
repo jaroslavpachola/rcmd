@@ -702,7 +702,11 @@ pub static TOPICS: LazyLock<Vec<Topic>> = LazyLock::new(|| {
     // a page ends where the next one's heading is: the blank between
     // them belongs to neither
     for topic in &mut topics {
-        while topic.lines.last().is_some_and(|l| l.is_empty()) {
+        while topic
+            .lines
+            .last()
+            .is_some_and(std::string::String::is_empty)
+        {
             topic.lines.pop();
         }
     }

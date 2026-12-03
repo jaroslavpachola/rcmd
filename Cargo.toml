@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/rcmd-core",
     "crates/rcmd-edit",
@@ -10,7 +10,25 @@ members = [
 [workspace.package]
 version = "4.70.15"
 edition = "2024"
+# the oldest toolchain that builds rcmd-core, rcmd-edit and rcmd-tui:
+# their dependencies (time, plist, darling) ask 1.88, and so do the
+# let chains; rcmd-egui asks 1.95, egui's own
+rust-version = "1.88"
 license = "MIT"
+
+# The lint policy, taken by every crate through `[lints] workspace =
+# true`; CI runs clippy with -D warnings, so a warn here is an error
+# there.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+unnested_or_patterns = "warn"
+# the house style: `match flag { true => .., false => .. }` reads as a
+# table, and an if/else is not always shorter
+match_bool = "allow"
 
 # Release binaries: thin LTO buys ~10-20% size/speed at a small build
 # cost, strip drops the debug info nobody ships.

@@ -513,8 +513,8 @@ impl App {
                         }
                         self.dialog = Some(Dialog::FindResults(d));
                     }
-                    KeyCode::F(5) | KeyCode::F(6) | KeyCode::F(8) => {
-                        self.find_operate(*d, key.code)
+                    KeyCode::F(5 | 6 | 8) => {
+                        self.find_operate(*d, key.code);
                     }
                     KeyCode::F(3) => self.find_button(*d, Some(3)),
                     KeyCode::F(4) => self.find_button(*d, Some(4)),
@@ -658,7 +658,7 @@ impl App {
                     KeyCode::Esc => {}
                     KeyCode::Up => self.dialog = Some(Dialog::Compare(row.saturating_sub(1))),
                     KeyCode::Down | KeyCode::Tab => {
-                        self.dialog = Some(Dialog::Compare((row + 1).min(last)))
+                        self.dialog = Some(Dialog::Compare((row + 1).min(last)));
                     }
                     KeyCode::Enter | KeyCode::Char(' ') => self.compare_dirs(COMPARE_MODES[row].1),
                     // q, s, t: the first letter of each answer
@@ -1573,7 +1573,7 @@ impl App {
                     KeyCode::Esc => {}
                     KeyCode::Enter => {
                         let at = d.row;
-                        run(self, d, at)
+                        run(self, d, at);
                     }
                     KeyCode::Left | KeyCode::Backspace if !d.path.is_empty() => {
                         let was = d.path.pop().unwrap_or(0);
@@ -1819,10 +1819,10 @@ impl App {
         self.remember(&dialog.field);
         match dialog.action {
             InputAction::CopyTo { sources } => {
-                self.route_transfer(sources, &value, false, TransferOpts::default(), None)
+                self.route_transfer(sources, &value, false, TransferOpts::default(), None);
             }
             InputAction::MoveTo { sources } => {
-                self.route_transfer(sources, &value, true, TransferOpts::default(), None)
+                self.route_transfer(sources, &value, true, TransferOpts::default(), None);
             }
             InputAction::Mkdir => {
                 if self.panels[self.active].is_remote() {
@@ -1894,7 +1894,7 @@ impl App {
                 }
             }
             InputAction::HotlistLabel { group, index, path } => {
-                self.finish_hotlist_label(&value, group, index, path)
+                self.finish_hotlist_label(&value, group, index, path);
             }
             InputAction::MacroPrompt {
                 before,

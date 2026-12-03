@@ -224,7 +224,7 @@ impl Masks {
             for mask in part.split(',').map(str::trim).filter(|m| !m.is_empty()) {
                 match mask.strip_prefix('@').and_then(crate::category::find) {
                     Some(category) => {
-                        any_case.extend(category.exts.iter().map(|ext| format!("*.{ext}")))
+                        any_case.extend(category.exts.iter().map(|ext| format!("*.{ext}")));
                     }
                     None if fold => plain.push(mask.to_lowercase()),
                     None => plain.push(mask.to_string()),

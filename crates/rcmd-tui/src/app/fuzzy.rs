@@ -87,7 +87,7 @@ impl App {
                 }
                 return;
             }
-            KeyCode::Enter | KeyCode::F(3) | KeyCode::F(4) => {
+            KeyCode::Enter | KeyCode::F(3 | 4) => {
                 let Some(&at) = d.shown.get(d.selected) else {
                     self.dialog = Some(Dialog::Fuzzy(d));
                     return;
@@ -120,7 +120,7 @@ impl App {
             KeyCode::Down => d.selected = (d.selected + 1).min(d.shown.len().saturating_sub(1)),
             KeyCode::PageUp => d.selected = d.selected.saturating_sub(page),
             KeyCode::PageDown => {
-                d.selected = (d.selected + page).min(d.shown.len().saturating_sub(1))
+                d.selected = (d.selected + page).min(d.shown.len().saturating_sub(1));
             }
             _ => {
                 if d.field.key(key) {

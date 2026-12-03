@@ -1478,7 +1478,7 @@ impl Ctx {
         dst: &Path,
     ) -> Result<Overwrite, Aborted> {
         // Append and Reget where this provider can add to a file
-        let can_append = fs.writer().is_some_and(|w| w.can_append());
+        let can_append = fs.writer().is_some_and(super::vfs::FsWrite::can_append);
         match fs.stat(dst) {
             Ok(entry) => self.decide_overwrite(src, FileFacts::of_entry(&entry), dst, can_append),
             Err(_) => Ok(Overwrite::Replace),
@@ -1577,7 +1577,7 @@ fn spawn_with(
     let worker_cancel = cancel.clone();
     let pause = Arc::new(AtomicBool::new(false));
     let worker_pause = pause.clone();
-    let held = Arc::new(AtomicBool::new(HOLD.with(|hold| hold.get())));
+    let held = Arc::new(AtomicBool::new(HOLD.with(std::cell::Cell::get)));
     let worker_held = held.clone();
     let thread = thread::spawn(move || {
         while worker_held.load(Ordering::Relaxed) && !worker_cancel.load(Ordering::Relaxed) {
@@ -3620,7 +3620,7 @@ mod tests {
         let thread = handle.thread.take().unwrap();
         drop(handle); // the dialog went away with the copy still going
         thread.join().unwrap();
-        let copied = fs::read_dir(&dst).map_or(0, |dir| dir.count());
+        let copied = fs::read_dir(&dst).map_or(0, std::iter::Iterator::count);
         assert!(copied < 2000, "the copy ran to the end unwatched");
     }
 

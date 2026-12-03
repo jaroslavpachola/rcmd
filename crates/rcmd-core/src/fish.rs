@@ -215,7 +215,10 @@ impl Ssh {
     /// channel is opened is dialed again first: nothing has been sent
     /// yet, so the command runs once either way.
     fn channel(&self, command: &str) -> io::Result<ssh2::Channel> {
-        let mut session = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.dead.swap(false, Ordering::Relaxed) {
             self.revive(&mut session)?;
         }
@@ -278,7 +281,10 @@ impl ShellTransport for Ssh {
     }
 
     fn keepalive(&self) {
-        let session = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        let session = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(err) = session.keepalive_send()
             && sftp::is_dead(&err)
         {
@@ -559,7 +565,12 @@ impl ShellUrl {
     /// The command that reaches the shell, and how it takes a command.
     pub fn transport(&self) -> CommandTransport {
         let t = self.target.clone();
-        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let argv = |words: &[&str]| {
+            words
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         match self.scheme.as_str() {
             "docker" | "podman" => {
                 CommandTransport::new(argv(&[&self.scheme, "exec", "-i", &t]), Wrap::ShellArgs)

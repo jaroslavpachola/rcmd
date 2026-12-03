@@ -175,7 +175,7 @@ pub fn branches(dir: &Path) -> Result<(Vec<String>, Option<String>), String> {
     let current = repo
         .head()
         .ok()
-        .filter(|h| h.is_branch())
+        .filter(git2::Reference::is_branch)
         .and_then(|h| h.shorthand().map(str::to_string));
     Ok((names, current))
 }

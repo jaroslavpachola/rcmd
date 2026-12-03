@@ -453,7 +453,7 @@ impl App {
         }
         let keep_quit = matches!(
             key.code,
-            KeyCode::Esc | KeyCode::F(10) | KeyCode::F(3) | KeyCode::Char('q')
+            KeyCode::Esc | KeyCode::F(10 | 3) | KeyCode::Char('q')
         );
         if !keep_quit {
             d.quit_armed = false;
@@ -466,14 +466,14 @@ impl App {
             d.recompute();
         };
         match key.code {
-            KeyCode::Esc | KeyCode::F(10) | KeyCode::F(3) | KeyCode::Char('q') => {
+            KeyCode::Esc | KeyCode::F(10 | 3) | KeyCode::Char('q') => {
                 let unsaved = d.left.modified || d.right.modified;
                 if unsaved && !d.quit_armed {
                     d.quit_armed = true;
                     d.note = Some(" merges not saved - F2 saves, q again drops them ".into());
                     return;
                 }
-                self.close_screen()
+                self.close_screen();
             }
             KeyCode::Up => d.scroll(-1),
             KeyCode::Down => d.scroll(1),

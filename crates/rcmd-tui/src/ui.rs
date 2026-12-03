@@ -224,7 +224,9 @@ static HIGHLIGHT: std::sync::RwLock<Vec<Rule>> = std::sync::RwLock::new(Vec::new
 /// cost that one rule, not the listing.
 pub fn init_highlight(rules: &[crate::config::HighlightRule]) -> Vec<String> {
     let (compiled, warnings) = compile_highlight(rules);
-    *HIGHLIGHT.write().unwrap_or_else(|e| e.into_inner()) = compiled;
+    *HIGHLIGHT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = compiled;
     warnings
 }
 
@@ -355,11 +357,16 @@ pub fn init_theme(name: &str) -> Option<String> {
         Some(theme) => (theme, None),
         None => load_theme_file(name),
     };
-    let spec = SPEC.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let spec = SPEC
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
     if let Some(spec) = spec {
         apply_color_spec(&spec, &mut theme);
     }
-    *THEME.write().unwrap_or_else(|e| e.into_inner()) = Some(theme);
+    *THEME
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(theme);
     // "auto" follows the theme, so a new theme can mean new syntax colours
     let syntax = apply_syntax_theme();
     match (warning, syntax) {
@@ -375,14 +382,16 @@ static SYNTAX_THEME: std::sync::RwLock<String> = std::sync::RwLock::new(String::
 /// warning for one that cannot be had, and the colours stay as they
 /// were.
 pub fn set_syntax_theme(choice: &str) -> Option<String> {
-    *SYNTAX_THEME.write().unwrap_or_else(|e| e.into_inner()) = choice.to_string();
+    *SYNTAX_THEME
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = choice.to_string();
     apply_syntax_theme()
 }
 
 fn apply_syntax_theme() -> Option<String> {
     let choice = SYNTAX_THEME
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     let name = match choice.as_str() {
         "" | "auto" => auto_syntax_theme(&th()).map(str::to_string),
@@ -464,7 +473,7 @@ fn load_theme_file(name: &str) -> (Theme, Option<String>) {
         match parse_color(value) {
             None => warnings.push(format!("unknown colour '{value}'")),
             Some(color) if !set_field(&mut theme, field, color) => {
-                warnings.push(format!("no field '{field}'"))
+                warnings.push(format!("no field '{field}'"));
             }
             Some(_) => {}
         }
@@ -515,10 +524,14 @@ fn set_field(theme: &mut Theme, name: &str, color: Color) -> bool {
 /// complaint per word - a spec pasted out of an old `.bashrc` carries a
 /// lot of them.
 pub fn set_color_spec(spec: &str) -> Vec<String> {
-    *SPEC.write().unwrap_or_else(|e| e.into_inner()) = Some(spec.to_string());
+    *SPEC
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spec.to_string());
     let mut theme = th();
     let warnings = apply_color_spec(spec, &mut theme);
-    *THEME.write().unwrap_or_else(|e| e.into_inner()) = Some(theme);
+    *THEME
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(theme);
     warnings
 }
 
@@ -586,7 +599,7 @@ fn apply_color_spec(spec: &str, theme: &mut Theme) -> Vec<String> {
 fn th() -> Theme {
     THEME
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .unwrap_or_else(mc_theme)
 }
 
@@ -816,7 +829,7 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
                     true => " Synchronize: compare how? ",
                     false => " Compare directories ",
                 };
-                dialog_rows = draw_pick_list(frame, title, &rows, *row, 0)
+                dialog_rows = draw_pick_list(frame, title, &rows, *row, 0);
             }
             Dialog::Sync(d) => dialog_rows = draw_sync(frame, d),
             Dialog::Filters(d) => {
@@ -825,17 +838,17 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
             Dialog::SortGroups(d) => draw_sort_groups(frame, d, &mut form_hits),
             Dialog::Charset(row) => {
                 dialog_rows =
-                    draw_pick_list(frame, " Character set ", &crate::app::CHARSET_ROWS, *row, 0)
+                    draw_pick_list(frame, " Character set ", &crate::app::CHARSET_ROWS, *row, 0);
             }
             Dialog::Branches(d) => {
                 let rows: Vec<&str> = d.rows.iter().map(String::as_str).collect();
-                dialog_rows = draw_pick_list(frame, " Switch branch ", &rows, d.row, 0)
+                dialog_rows = draw_pick_list(frame, " Switch branch ", &rows, d.row, 0);
             }
             Dialog::Learn(d) => draw_learn(frame, d),
             Dialog::Skin(row) => {
                 let names = crate::theme::list();
                 let rows: Vec<&str> = names.iter().map(String::as_str).collect();
-                dialog_rows = draw_pick_list(frame, " Appearance ", &rows, *row, 0)
+                dialog_rows = draw_pick_list(frame, " Appearance ", &rows, *row, 0);
             }
             Dialog::RenamePreview(d) => draw_rename_preview(frame, d),
             Dialog::Jobs(selected) => dialog_rows = draw_jobs(frame, &app.jobs, *selected),
@@ -869,14 +882,14 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
                     &rows,
                     *selected,
                     None,
-                )
+                );
             }
             Dialog::RemoteMenu(d) => {
                 // the history list draws newest first: hand it the items
                 // back to front, and the menu reads top to bottom
                 let items: Vec<String> = d.items.iter().rev().cloned().collect();
                 dialog_rows =
-                    draw_history(frame, &format!(" {} ", d.title), &items, d.selected, None)
+                    draw_history(frame, &format!(" {} ", d.title), &items, d.selected, None);
             }
             Dialog::History(selected) => {
                 dialog_rows = draw_history(
@@ -885,7 +898,7 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
                     app.cmdline.history(),
                     *selected,
                     None,
-                )
+                );
             }
             Dialog::Undo(selected) => {
                 // what a row does is at its start: cut the end, where
@@ -898,7 +911,7 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
                         false => row,
                     })
                     .collect();
-                dialog_rows = draw_history(frame, " Undo ", &rows, *selected, None)
+                dialog_rows = draw_history(frame, " Undo ", &rows, *selected, None);
             }
             Dialog::FileHistory(selected) => {
                 dialog_rows = draw_history(
@@ -907,12 +920,12 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
                     app.file_history(),
                     *selected,
                     None,
-                )
+                );
             }
             Dialog::DirHistory(selected) => {
                 let (entries, pos) = app.panels[app.active].history_entries();
                 dialog_rows =
-                    draw_history(frame, " Directory history ", entries, *selected, Some(pos))
+                    draw_history(frame, " Directory history ", entries, *selected, Some(pos));
             }
         }
     }
@@ -1651,10 +1664,10 @@ fn draw_brief_columns(
 /// line shows for the active panel, and what the mini status shows for
 /// each panel of its own.
 fn entry_summary(panel: &Panel) -> String {
-    match panel.selected() {
-        Some(e) if e.is_parent() => "UP--DIR".to_string(),
+    match panel.selected().map(|e| (e, e.extra.volume.as_deref())) {
+        Some((e, _)) if e.is_parent() => "UP--DIR".to_string(),
         // a volume: where, from what, as what, and its inodes
-        Some(e) if let Some(v) = e.extra.volume.as_deref() => {
+        Some((_, Some(v))) => {
             let inodes = v.inodes_total.saturating_sub(v.inodes_free);
             let inodes = match v.inodes_total {
                 0 => String::new(),
@@ -1662,7 +1675,7 @@ fn entry_summary(panel: &Panel) -> String {
             };
             format!("{}  {}  {}{inodes}", v.point, v.source, v.fstype)
         }
-        Some(e) => {
+        Some((e, None)) => {
             let link = e
                 .link_target
                 .as_ref()
@@ -1783,7 +1796,9 @@ fn draw_quick_view(frame: &mut Frame, area: Rect, qv: &mut QuickView, active: bo
 /// exception, so the usual path costs one `is_empty`.
 fn entry_style(entry: &Entry) -> (&'static str, Style) {
     let (marker, mut style) = kind_style(entry);
-    let rules = HIGHLIGHT.read().unwrap_or_else(|e| e.into_inner());
+    let rules = HIGHLIGHT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !rules.is_empty()
         && let Some(rule) = rules.iter().find(|rule| rule.matches(entry))
     {
@@ -1879,7 +1894,7 @@ fn entry_row(
                     Some('A' | 'S') => Style::new().fg(th().exec_fg).add_modifier(Modifier::BOLD),
                     // untracked and ignored are the common case in a
                     // working tree, so they whisper; a change shouts
-                    Some('?') | Some('!') => style.add_modifier(Modifier::DIM),
+                    Some('?' | '!') => style.add_modifier(Modifier::DIM),
                     _ => style,
                 }
             };
@@ -2133,7 +2148,9 @@ static TIME_FORMATS: std::sync::RwLock<Option<(String, String)>> = std::sync::Rw
 /// The listing's time formats and size base, from the config.
 pub fn set_formats(time: &str, time_old: &str, si_units: bool) {
     SI_UNITS.store(si_units, std::sync::atomic::Ordering::Relaxed);
-    *TIME_FORMATS.write().unwrap_or_else(|e| e.into_inner()) =
+    *TIME_FORMATS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some((time.to_string(), time_old.to_string()));
 }
 
@@ -2150,7 +2167,9 @@ pub fn size_base() -> u64 {
 /// in the future, as `ls -l` and mc do.
 pub fn format_time(t: std::time::SystemTime) -> String {
     const HALF_YEAR: std::time::Duration = std::time::Duration::from_secs(183 * 24 * 3600);
-    let formats = TIME_FORMATS.read().unwrap_or_else(|e| e.into_inner());
+    let formats = TIME_FORMATS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (recent, old) = match formats.as_ref() {
         Some((recent, old)) => (recent.as_str(), old.as_str()),
         None => ("%b %e %H:%M", "%b %e  %Y"),
@@ -5457,7 +5476,7 @@ fn draw_hotlist(
             HotRow::Up => lines.push((" ..".into(), Some(at))),
             HotRow::Group(i) => {
                 let label = group.get(i).map(|e| e.label.as_str()).unwrap_or_default();
-                lines.push((format!(" {label:<label_w$}  /..."), Some(at)))
+                lines.push((format!(" {label:<label_w$}  /..."), Some(at)));
             }
             HotRow::Entry(i) => {
                 let entry = match group.get(i) {
@@ -5465,7 +5484,7 @@ fn draw_hotlist(
                     None => continue,
                 };
                 let path = abbrev_home(std::path::Path::new(&entry.path));
-                lines.push((format!(" {:<label_w$}  {path}", entry.label), Some(at)))
+                lines.push((format!(" {:<label_w$}  {path}", entry.label), Some(at)));
             }
             HotRow::Recent(loc) => {
                 if !recent_seen {
@@ -5473,7 +5492,7 @@ fn draw_hotlist(
                     lines.push((" Recent:".into(), None));
                 }
                 let path = abbrev_home(std::path::Path::new(&loc));
-                lines.push((format!("   {path}"), Some(at)))
+                lines.push((format!("   {path}"), Some(at)));
             }
         }
     }

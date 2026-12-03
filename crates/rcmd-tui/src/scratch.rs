@@ -19,7 +19,9 @@ static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// This process's scratch directory, made on first use.
 pub fn dir() -> io::Result<PathBuf> {
-    let mut dir = DIR.lock().unwrap_or_else(|e| e.into_inner());
+    let mut dir = DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(dir) = dir.as_ref()
         && dir.is_dir()
     {
@@ -52,7 +54,11 @@ pub fn create(name: &str) -> io::Result<(File, PathBuf)> {
 
 /// Remove the directory and whatever is still in it, on the way out.
 pub fn cleanup() {
-    if let Some(dir) = DIR.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    if let Some(dir) = DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
