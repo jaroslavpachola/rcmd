@@ -40,7 +40,9 @@ Dependencies point one way: `rcmd-egui` uses `rcmd-tui`, which uses `rcmd-core` 
 
 The terminal build is the `rcmd` binary inside rcmd-tui; the window is rcmd-egui on top of the same library.
 
-The weight sits in a few files. `app/mod.rs` is 7,296 lines, `ui.rs` 6,531, `fsops.rs` 5,963, `app/panel.rs` 3,770 and `archive.rs` 3,249. The longest function, `on_dialog_key` (`app/dialog.rs:278`), runs to about 1,400 lines, and `App` has about 80 fields.
+At 4.70.0 the weight sat in a few files: `app/mod.rs` was 7,296 lines, `ui.rs` 6,531, `fsops.rs` 5,963, `app/panel.rs` 3,770 and `archive.rs` 3,249. C3 split the first three into directories (4.70.23 on): `app/` has a file for each part of the application - the watcher, sizes, the clipboard, git, the mouse, remote control, the hotlist, the menus, macros, the forms' state, jobs, the terminal's modes - and `app/mod.rs` keeps `App`, `new`, `run` and `tick` in 1,826 lines; `ui/` has the theme, the panel, the editor, the viewer, the diff, the menus and the dialogs; `fsops/` has copy, the low-level calls, moves, deletes, checksums, transfers between providers, archives and the attribute job, with the job machinery and the tests in `fsops/mod.rs`. The longest function, `on_dialog_key` (`app/dialog.rs`), still runs to about 1,400 lines, and `App` has about 80 fields.
+
+A `file.rs:line` below is as of 4.70.0 (tag `v4.70.0`), where the finding was made. For a file C3 split, look in its directory by the function's name.
 
 ### Where it falls short
 
@@ -476,8 +478,8 @@ The findings are planned as seven rounds in `docs/PLAN10.md`, after rmut's R108 
 
 1. **C1, the defects.** B1 to B13 above, plus the remote socket directory's ownership check, each with a test that fails first. Done (4.70.1 to 4.70.16), with the release builds for musl and macOS and what macOS's own unit tests found.
 2. **C2, lints and hygiene.** Done but for the window's tests, which wait on C4.4: the e2e suite in parallel; `[workspace.lints]`, resolver 3 and `rust-version` (1.88, the window 1.95); a `// SAFETY:` on every `unsafe`, which a lint now requires; one panic hook; doc comments on their own items; one `statvfs`, one user lookup, one shell quote; named constants; no `set_var` in tests; every release target built on every push.
-3. **C3, split the big files.** `app/mod.rs`, `ui.rs`, `fsops.rs` and `on_dialog_key`, moves only.
+3. **C3, split the big files.** `app/mod.rs`, `ui.rs` and `fsops.rs` done, moves only; `on_dialog_key` to come.
 4. **C4, one frame step for both fronts.** `frame_due`, `poll_interval`, `route_exec` and shared startup in `App`; `App::new_in` for tests in a temp directory.
 5. **C5, types that say what they mean.** `Overlay` and `Side` in `App`; structs for tuples; dialog handlers that return what happens next; typed job replies; the checked writer passed down.
-6. **C6, threads that stop, and the hot paths.** One git worker per side, linear mark keeping, waits that wake at once, Unicode case folding in find.
+6. **C6, threads that stop, and the hot paths.** Done: one git scanner per side, linear mark keeping, one sort for disk usage, a job that sleeps until it is told something, a proxy's words waited for, Unicode case folding in find.
 7. **C7, dependencies.** Done: ratatui 0.30, zip 9, toml 1, bzip2 0.6 (pure Rust), git2 0.21, eframe 0.38, liblzma for xz2. Held: notify 9, which asks Rust 1.91. jwalk stays until find and dupes are ported to `dua-core`, a different API.
