@@ -3512,6 +3512,28 @@ def test_preservesetuid():
     shutil.rmtree(root)
 
 
+def test_insertname():
+    """Alt+Enter puts the cursor's name on the command line as a word
+    the shell takes as it is. A ~ at a word's start names a home
+    directory: ~root went in bare and echo printed /root."""
+    root, play, home = sandbox()
+    open(os.path.join(play, "~root"), "w").write("x\n")
+    s = Session(play, home)
+    s.send(DOWN, wait=STEP)                  # onto ~root
+    s.send(b"echo ", wait=STEP)
+    s.send(b"\x1b\r", wait=STEP)            # Alt+Enter: the name
+    s.send(b"> said.txt\r", wait=STEP * 2)
+    said = os.path.join(play, "said.txt")
+    deadline = time.time() + 10
+    while time.time() < deadline and not (os.path.exists(said) and open(said).read()):
+        s.drain(0.2)
+    got = open(said).read().strip() if os.path.exists(said) else None
+    check("insertname: echo printed the name, not a home", got == "~root", repr(got))
+    s.send(b"\r", wait=STEP)                # past "Press Enter to return"
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_dirsize():
     root, play, home = sandbox()
     os.makedirs(os.path.join(play, "sub"))
@@ -8297,6 +8319,7 @@ TESTS = [
         test_specialfiles,
         test_specialopen,
         test_preservesetuid,
+        test_insertname,
         test_dirsize,
         test_history,
         test_quickview,

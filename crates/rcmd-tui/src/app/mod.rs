@@ -26,6 +26,7 @@ use rcmd_core::mask::{self, Mask};
 use rcmd_core::panel::{ListMode, LoadKind, Panel, SortKey};
 use rcmd_core::remote::{self, ConnectEvent, ConnectHandle, ConnectReply};
 use rcmd_core::sftp::{self, SftpUrl};
+use rcmd_core::shell::quote as shell_quote;
 use rcmd_core::tree::Tree;
 
 use crate::format::{self, Field, Format, Item};
@@ -6876,17 +6877,6 @@ fn parse_owner_spec(spec: &str, numeric_only: bool) -> Result<(Option<u32>, Opti
     Ok((resolve(user, true)?, resolve(group, false)?))
 }
 
-fn shell_quote(s: &str) -> String {
-    let plain = !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-+/=:,@%~".contains(c));
-    if plain {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7144,14 +7134,6 @@ mod tests {
         assert_eq!(normalize(Path::new("/a/./b")), PathBuf::from("/a/b"));
         assert_eq!(normalize(Path::new("/../..")), PathBuf::from("/"));
         assert_eq!(normalize(Path::new("/a/b/../../c")), PathBuf::from("/c"));
-    }
-
-    #[test]
-    fn shell_quote_only_when_needed() {
-        assert_eq!(shell_quote("plain-name.txt"), "plain-name.txt");
-        assert_eq!(shell_quote("with space"), "'with space'");
-        assert_eq!(shell_quote("it's"), "'it'\\''s'");
-        assert_eq!(shell_quote(""), "''");
     }
 
     #[test]

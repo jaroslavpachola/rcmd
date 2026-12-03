@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.70.18 - 2026-12-03
+
+- **A name starting with `~` or `=` goes onto the command line quoted.**
+  Alt+Enter, Ctrl+X t and the other ways rcmd puts a name on the
+  command line left a leading `~` or `=` bare, and the shell expanded
+  it: a file named `~root` became `/root`, and in zsh one named `=ls`
+  became `/bin/ls`. Both are quoted now.
+
 ## 4.70.17 - 2026-12-03
 
 - **A copy made with Preserve is setuid only if its owner came along.**

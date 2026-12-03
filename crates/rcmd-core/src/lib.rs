@@ -32,6 +32,7 @@ pub mod remote;
 pub mod rename;
 pub mod rpm;
 pub mod sftp;
+pub mod shell;
 pub mod sshconfig;
 pub mod sync;
 pub mod trashcan;

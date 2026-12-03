@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::entry::{Entry, EntryKind};
+use crate::shell::quote;
 use crate::vfs::FsProvider;
 
 /// How to read one kind of file.
@@ -45,11 +46,6 @@ pub struct ExtFs {
     rule: ExtRule,
     /// Each directory inside, and what is in it.
     dirs: BTreeMap<PathBuf, Vec<Entry>>,
-}
-
-/// A word the shell takes literally.
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// A command template with its `%f`, `%p` and `%t` filled in, quoted.

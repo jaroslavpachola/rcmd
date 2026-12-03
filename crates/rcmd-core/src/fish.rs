@@ -34,6 +34,7 @@ use ssh2::Session;
 use crate::entry::{Entry, EntryKind};
 use crate::remote::{ConnectEvent, ConnectHandle, ConnectReply};
 use crate::sftp::{self, SftpUrl};
+use crate::shell::quote as shell_quote;
 use crate::vfs::{FsProvider, FsWrite, RemoteFs};
 
 /// One listing record per entry: name, type, size, mtime, mode, link
@@ -720,11 +721,9 @@ fn sudo_keep_alive(fs: std::sync::Weak<dyn RemoteFs>) {
     });
 }
 
-/// Wrap a path so the remote shell takes it as one literal word. Single
-/// quotes stop everything a shell does except a single quote, which is
-/// closed, escaped and reopened.
+/// A path as one word the remote shell takes as it is.
 fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+    crate::shell::quote(&path.to_string_lossy())
 }
 
 fn first_line(text: &str) -> String {
@@ -873,11 +872,6 @@ impl FsWrite for ShellFs {
     fn hard_link(&self, existing: &Path, link: &Path) -> io::Result<()> {
         self.check(&format!("ln -- {} {}", quote(existing), quote(link)))
     }
-}
-
-/// Quote a whole script as one shell word.
-fn shell_quote(script: &str) -> String {
-    format!("'{}'", script.replace('\'', "'\\''"))
 }
 
 /// Six NUL-terminated fields per entry, in the order the script prints
@@ -1331,7 +1325,8 @@ mod tests {
 
     #[test]
     fn paths_reach_the_shell_as_one_word() {
-        assert_eq!(quote(Path::new("/tmp/plain")), "'/tmp/plain'");
+        // a path of nothing a shell touches goes bare
+        assert_eq!(quote(Path::new("/tmp/plain")), "/tmp/plain");
         assert_eq!(quote(Path::new("two words")), "'two words'");
         // the one character single quotes cannot hold
         assert_eq!(quote(Path::new("it's")), r#"'it'\''s'"#);
