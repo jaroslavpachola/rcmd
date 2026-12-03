@@ -177,6 +177,12 @@ fn dial(
 /// One logged-in control connection.
 struct Control {
     stream: BufReader<TcpStream>,
+    /// Where the server is, kept from the connect: the data connection
+    /// goes to the same address. Asking the socket each time failed on
+    /// macOS once the server had dropped the connection - getpeername
+    /// says EINVAL there, not a hang-up - so a pooled connection the
+    /// server had timed out was an error instead of a second login.
+    peer: SocketAddr,
 }
 
 /// A reply: the three-digit code and the text after it.
@@ -193,6 +199,7 @@ impl Control {
         stream.set_write_timeout(Some(IO_TIMEOUT))?;
         let mut control = Control {
             stream: BufReader::new(stream),
+            peer: address,
         };
         control.read_reply()?.expect_ok(&[220])?;
 
@@ -266,7 +273,8 @@ impl Control {
     /// Open a data connection for the next transfer. `EPSV` first: it
     /// works over IPv6 and behind NAT, where `PASV`'s address in the
     /// reply is often the server's own idea of where it lives.
-    fn data(&mut self, peer: SocketAddr) -> io::Result<TcpStream> {
+    fn data(&mut self) -> io::Result<TcpStream> {
+        let peer = self.peer;
         let port = match self.command("EPSV") {
             Ok(reply) if reply.code == 229 => parse_epsv(&reply.text),
             _ => None,
@@ -467,8 +475,7 @@ impl FtpFs {
     /// A whole data transfer: send the command, drain the connection,
     /// then read the completion reply the server owes us.
     fn download(&self, control: &mut Control, command: &str) -> io::Result<Vec<u8>> {
-        let peer = control.stream.get_ref().peer_addr()?;
-        let mut data = control.data(peer)?;
+        let mut data = control.data()?;
         control.command(command)?.expect_ok(&[125, 150])?;
         let mut buf = Vec::new();
         data.read_to_end(&mut buf)?;
@@ -640,8 +647,7 @@ impl FsProvider for FtpFs {
     fn open_read_at(&self, path: &Path, offset: u64) -> io::Result<Box<dyn Read + Send>> {
         let path = self.absolute(path);
         let mut control = self.take()?;
-        let peer = control.stream.get_ref().peer_addr()?;
-        let data = control.data(peer)?;
+        let data = control.data()?;
         if offset > 0 {
             control
                 .command(&format!("REST {offset}"))?
@@ -668,8 +674,7 @@ impl FtpFs {
     fn upload(&self, path: &Path, verb: &str) -> io::Result<Box<dyn Write + Send>> {
         let path = self.absolute(path);
         let mut control = self.take()?;
-        let peer = control.stream.get_ref().peer_addr()?;
-        let data = control.data(peer)?;
+        let data = control.data()?;
         control
             .command(&format!("{verb} {}", path.to_string_lossy()))?
             .expect_ok(&[125, 150])?;

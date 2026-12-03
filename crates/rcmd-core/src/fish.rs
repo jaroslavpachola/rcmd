@@ -45,7 +45,8 @@ for f in * .*; do
   [ "$f" = "." ] && continue
   [ "$f" = ".." ] && continue
   [ -e "$f" ] || [ -L "$f" ] || continue
-  if s=$(stat -c '%s|%Y|%f' -- "$f" 2>/dev/null); then
+  # GNU's stat, then BSD's and macOS's: the same three, the mode in hex
+  if s=$(stat -c '%s|%Y|%f' -- "$f" 2>/dev/null || stat -f '%z|%m|%Xp' -- "$f" 2>/dev/null); then
     size=${s%%|*}; r=${s#*|}; mt=${r%%|*}; hex=${r#*|}
     # the type from the mode's bits: %F names it in the user's language
     case $(( 0x$hex & 0xF000 )) in
@@ -833,7 +834,9 @@ impl FsWrite for ShellFs {
     }
 
     fn set_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
-        self.check(&format!("chmod {mode:o} -- {}", quote(path)))
+        // the -- before the mode: BSD's chmod reads options only up to
+        // the first operand, and took a -- after it for a file name
+        self.check(&format!("chmod -- {mode:o} {}", quote(path)))
     }
 
     fn set_owner(&self, path: &Path, uid: Option<u32>, gid: Option<u32>) -> io::Result<()> {
@@ -843,7 +846,7 @@ impl FsWrite for ShellFs {
             (None, Some(gid)) => format!(":{gid}"),
             (None, None) => return Ok(()),
         };
-        self.check(&format!("chown -h {who} -- {}", quote(path)))
+        self.check(&format!("chown -h -- {who} {}", quote(path)))
     }
 
     fn set_mtime(&self, path: &Path, mtime: SystemTime) -> io::Result<()> {
@@ -851,10 +854,14 @@ impl FsWrite for ShellFs {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "timestamp out of range"))?
             .as_secs();
-        // -d @seconds is GNU; -t needs a formatted stamp, so try both
+        // -d @seconds is GNU's; elsewhere -t takes a stamp, which
+        // date makes from the seconds with GNU's -d @ or BSD's -r, both
+        // read and written in UTC. A stamp neither could make is an
+        // error, not 1970.
         self.check(&format!(
-            "touch -h -d @{secs} -- {p} 2>/dev/null || touch -h -t \
-             $(date -u -d @{secs} +%Y%m%d%H%M.%S 2>/dev/null || echo 197001010000.00) -- {p}",
+            "touch -h -d @{secs} -- {p} 2>/dev/null || {{ \
+             t=$(date -u -d @{secs} +%Y%m%d%H%M.%S 2>/dev/null || date -u -r {secs} +%Y%m%d%H%M.%S) \
+             && TZ=UTC0 touch -h -t \"$t\" -- {p}; }}",
             p = quote(path)
         ))
     }
@@ -902,7 +909,8 @@ fn parse_listing(bytes: &[u8]) -> Vec<Entry> {
         out.push(Entry {
             name: os_string(name.to_vec()),
             kind,
-            size: text(size).parse().unwrap_or(0),
+            // BSD's wc pads its count with spaces
+            size: text(size).trim().parse().unwrap_or(0),
             mtime: (secs > 0).then(|| UNIX_EPOCH + Duration::from_secs(secs)),
             mode: u32::from_str_radix(text(mode).trim(), 8).unwrap_or(0o644),
             link_target: (!link.is_empty()).then(|| PathBuf::from(text(link))),
@@ -1011,7 +1019,10 @@ mod tests {
         std::fs::write(
             &stat,
             format!(
-                "#!/bin/sh\n{} \"$@\" | sed 's/directory/adresář/; s/symbolic link/symbolický odkaz/'\n",
+                // stat's own status kept: a pipe would answer sed's,
+                // and a stat that refused -c must still be refused
+                "#!/bin/sh\nout=$({} \"$@\") || exit\n\
+                 printf '%s\\n' \"$out\" | sed 's/directory/adresář/; s/symbolic link/symbolický odkaz/'\n",
                 which("stat")
             ),
         )
@@ -1047,6 +1058,101 @@ mod tests {
                 ("point", EntryKind::SymlinkFile)
             ]
         );
+    }
+
+    /// A macOS or BSD host: its chmod and chown take options only
+    /// before the first operand, so `chmod 644 -- f` names a file "--";
+    /// its date and touch have no `-d @seconds`, and its stat no `-c`.
+    /// Shims on the PATH behave so, over the real tools. Setting a mode
+    /// or an owner failed there, an upload's time became 1970, and the
+    /// listing lost every time and mode.
+    #[test]
+    fn a_bsd_host_gets_spellings_its_tools_take() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let bin = tempfile::tempdir().unwrap();
+        let shim = |name: &str, body: String| {
+            let path = bin.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        // options end at the first operand: a later -- is a file name
+        let operands_end_options = |real: String| {
+            format!(
+                "seen=\nfor a; do\n  if [ -n \"$seen\" ] && [ \"$a\" = -- ]; then \
+                 echo \"--: No such file or directory\" >&2; exit 1; fi\n  \
+                 case $a in -*) ;; *) seen=1 ;; esac\ndone\nexec {real} \"$@\"\n"
+            )
+        };
+        // where the tools are BSD's already - macOS - the test is on them
+        let gnu = Command::new("stat")
+            .args(["-c", "%s", "/"])
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if gnu {
+            shim("chmod", operands_end_options(which("chmod")));
+            shim("chown", operands_end_options(which("chown")));
+            let no_d =
+                "for a; do [ \"$a\" = -d ] && { echo 'illegal option -- d' >&2; exit 1; }; done\n";
+            shim("touch", format!("{no_d}exec {} \"$@\"\n", which("touch")));
+            // BSD's date -r seconds, done by GNU's -d @seconds
+            shim(
+                "date",
+                format!(
+                    "{no_d}[ \"$1\" = -u ] && [ \"$2\" = -r ] && exec {real} -u -d \"@$3\" \"$4\"\nexec {real} \"$@\"\n",
+                    real = which("date")
+                ),
+            );
+            // BSD's stat -f '%z|%m|%Xp': size, mtime, the mode in upper hex
+            shim(
+                "stat",
+                format!(
+                    "[ \"$1\" = -f ] && [ \"$2\" = '%z|%m|%Xp' ] && [ \"$3\" = -- ] || exit 1\n\
+                 out=$({} -c '%s|%Y|%f' -- \"$4\") || exit 1\necho \"$out\" | tr a-f A-F\n",
+                    which("stat")
+                ),
+            );
+        }
+        let play = tempfile::tempdir().unwrap();
+        let file = play.path().join("notes.txt");
+        std::fs::write(&file, b"abc").unwrap();
+        std::fs::create_dir(play.path().join("docs")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let path = format!(
+            "PATH={}:{}",
+            bin.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let fs = ShellFs::new(
+            Box::new(CommandTransport::new(
+                vec!["env".into(), path],
+                Wrap::ShellArgs,
+            )),
+            "test://".into(),
+        );
+
+        let mut entries = fs.read_dir(play.path()).unwrap();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(entries[0].kind, EntryKind::Dir);
+        let listed = &entries[1];
+        assert_eq!((listed.kind, listed.size), (EntryKind::File, 3));
+        assert_eq!(listed.mode & 0o7777, 0o640);
+        let mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(
+            listed
+                .mtime
+                .map(|t| t.duration_since(UNIX_EPOCH).unwrap().as_secs()),
+            Some(mtime.duration_since(UNIX_EPOCH).unwrap().as_secs())
+        );
+
+        let writer = fs.writer().unwrap();
+        writer.set_mode(&file, 0o600).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().mode() & 0o7777, 0o600);
+        // SAFETY: getuid and getgid cannot fail
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        writer.set_owner(&file, Some(uid), Some(gid)).unwrap();
+        let then = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        writer.set_mtime(&file, then).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), then);
     }
 
     /// Where a program is on this machine, for a wrapper to call it by.

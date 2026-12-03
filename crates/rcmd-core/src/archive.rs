@@ -950,16 +950,27 @@ impl ArchiveFs {
         let backend = self
             .cmd
             .ok_or_else(|| io::Error::other("archive tool went away"))?;
-        let output = std::process::Command::new(backend.program)
-            // `--`: a member named `-p.txt` or `@list` is a name, not a
-            // switch or a list file. `-spd`: nor is `*.txt` a wildcard,
-            // or one member's view would stream several
-            .args(match backend.flavor {
-                CmdFlavor::SevenZip => &["x", "-so", "-spd", "--"][..],
-                CmdFlavor::Unrar => &["p", "-inul", "-p-", "--"][..],
-            })
-            .arg(&self.path)
-            .arg(rel)
+        let mut command = std::process::Command::new(backend.program);
+        // a member named `-p.txt` or `@list` is a name, not a switch or
+        // a list file, and `*.txt` is not a wildcard (`-spd`), or one
+        // member's view would stream several. 7z gets the name through
+        // `-i!`: p7zip 17 reads an `@` as a list file even after `--`
+        match backend.flavor {
+            CmdFlavor::SevenZip => command
+                .args(["x", "-so", "-spd"])
+                .arg({
+                    let mut include = std::ffi::OsString::from("-i!");
+                    include.push(rel);
+                    include
+                })
+                .arg("--")
+                .arg(&self.path),
+            CmdFlavor::Unrar => command
+                .args(["p", "-inul", "-p-", "--"])
+                .arg(&self.path)
+                .arg(rel),
+        };
+        let output = command
             .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null())
             .output()?;
@@ -1031,13 +1042,7 @@ impl ArchiveFs {
                 .arg(format!("@{}", list.display()))
                 .arg(format!("{}/", tree.display())),
         };
-        let mut child = command
-            .env("LC_ALL", "C")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()?;
-        let mut out = child.stdout.take().expect("piped");
+        let (mut child, mut out) = spawn_tool(command.env("LC_ALL", "C"))?;
         let mut buf = [0u8; 4096];
         let mut digits = 0u64;
         loop {
@@ -1061,8 +1066,7 @@ impl ArchiveFs {
             if let Some(percent) = at
                 && !step(percent)
             {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop_tool(&mut child, &mut out);
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
             }
         }
@@ -1730,9 +1734,61 @@ fn zip_err(err: zip::result::ZipError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err.to_string())
 }
 
+/// Start an unpacking tool with its progress on a pipe, in a process
+/// group of its own, so that [`stop_tool`] reaches whatever it starts.
+fn spawn_tool(
+    command: &mut std::process::Command,
+) -> io::Result<(std::process::Child, std::process::ChildStdout)> {
+    use std::os::unix::process::CommandExt;
+    let mut child = command
+        .process_group(0)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let out = child.stdout.take().expect("piped");
+    Ok((child, out))
+}
+
+/// Stop a tool [`spawn_tool`] started, and all it started: a wrapper
+/// script's real tool among them, which would go on writing into a
+/// tree about to be removed. The pipe ends when the last of them has
+/// gone, so nothing is still writing once this returns.
+fn stop_tool(child: &mut std::process::Child, out: &mut std::process::ChildStdout) {
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: kill takes any pid; a negative one names the process
+        // group, which the child leads since spawn_tool made it so
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = std::io::copy(out, &mut std::io::sink());
+    let _ = child.wait();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cancelled unpack stops the tool and all it started. Homebrew's
+    /// 7z is a shell script around the real one: killing the script left
+    /// the real 7z writing into the tree after rcmd had removed it.
+    #[test]
+    fn a_stopped_tool_takes_what_it_started_along() {
+        let tmp = tempfile::tempdir().unwrap();
+        let late = tmp.path().join("late");
+        let mut command = std::process::Command::new("sh");
+        command.args([
+            "-c",
+            // a wrapper that does not exec: its child outlives it
+            "sh -c 'sleep 0.5; touch \"$0\"' \"$0\"; echo done",
+            late.to_str().unwrap(),
+        ]);
+        let (mut child, mut out) = spawn_tool(&mut command).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        stop_tool(&mut child, &mut out);
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        assert!(!late.exists(), "the tool's own child went on working");
+    }
     use flate2::Compression;
     use flate2::write::GzEncoder;
     use std::io::Write;
@@ -2436,6 +2492,12 @@ mod tests {
 
     #[test]
     fn ar_lists_a_static_library_flat() {
+        // macOS's ar runs ranlib, which writes an archive of text files
+        // as its symbol table alone; ar.rs tests the BSD layout
+        if cfg!(target_os = "macos") {
+            eprintln!("skipping: macOS's ar keeps no text member");
+            return;
+        }
         if !tool_available("ar", "--version") {
             eprintln!("skipping: no ar binary to build the fixture");
             return;
@@ -3029,9 +3091,11 @@ From here on it is just body text.
         for name in names {
             std::fs::write(tmp.path().join(name), format!("I am {name}\n")).unwrap();
         }
+        // packed the way rcmd reads, through -i!: p7zip 17 took the
+        // @list after a -- for a list file
         let status = std::process::Command::new(packer)
-            .args(["a", "-bd", "box.7z", "--"])
-            .args(names)
+            .args(["a", "-bd", "-spd", "box.7z"])
+            .args(names.map(|name| format!("-i!{name}")))
             .current_dir(tmp.path())
             .stdout(std::process::Stdio::null())
             .status()
@@ -3256,12 +3320,20 @@ From here on it is just body text.
         assert_eq!(read("top.txt"), "top\n");
         assert_eq!(read("left.txt"), "left alone\n");
         drop(unpacked);
-        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+        let left: Vec<_> = std::fs::read_dir(&scratch)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "left in the scratch: {left:?}");
         // and a cancel stops the tool and leaves nothing behind
         let err = fs.prefetch(&sources, &scratch, &mut |_| false).err();
         if let Some(err) = err {
             assert_eq!(err.kind(), io::ErrorKind::Interrupted);
         }
-        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+        let left: Vec<_> = std::fs::read_dir(&scratch)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "left in the scratch: {left:?}");
     }
 }

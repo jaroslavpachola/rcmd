@@ -155,7 +155,10 @@ mod tests {
     fn root_is_found_both_ways() {
         assert_eq!(user_name(0), "root");
         assert_eq!(uid_of("root"), Some(0));
-        assert_eq!(gid_of("root"), Some(0));
+        // group 0 is root on Linux and wheel on macOS and the BSDs
+        let group = group_name(0);
+        assert!(group == "root" || group == "wheel", "{group}");
+        assert_eq!(gid_of(&group), Some(0));
         assert_eq!(uid_of("no-such-user-rcmd"), None);
     }
 }

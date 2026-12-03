@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16).
 C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -152,6 +152,28 @@ release when it is ready; the round need not ship at once.
   retired, and sat queued until it timed out; it runs on
   `macos-15-intel`. Nothing here builds for macOS, so the release
   dry-run (`gh workflow run Release`) is the check (C2.9).
+
+- **C1.15 the unit tests on macOS** [ci] - DONE (2026-12-03,
+  4.70.16). The macOS CI job had stopped at clippy since before
+  4.70.0, so its unit tests had never run. Once they did, eight
+  failed. Defects: the fish commands put `--` after the first operand
+  (`chmod 644 -- f`), which BSD's chmod and chown read as a file name;
+  `set_mtime`'s fallback asked GNU's `date -d @`, so a BSD host got
+  1970; the listing asked only GNU's `stat -c`, so a BSD host lost
+  every mode and time (`stat -f '%z|%m|%Xp'` after it now). A BSD
+  long-named symbol table (`#1/20` holding `__.SYMDEF SORTED`, as
+  macOS writes it) and GNU's `/SYM64/` were listed as members. The
+  FTP data connection asked the control socket for its peer, which
+  macOS answers with EINVAL once the server has dropped it; the
+  address is kept from the connect. p7zip 17 reads `@name` as a list
+  file even after `--`; a member is named through `-i!`. A cancelled
+  unpack killed only the tool, and Homebrew's 7z is a script around
+  the real one, which went on writing; the tool runs in its own
+  process group and the cancel ends the group. Tests only: group 0 is
+  `wheel` on macOS; macOS's `ar` writes text files as a bare symbol
+  table, so the two tests that build with it skip there; the DA1 test
+  looks for the part of the reply that bash's line editor leaves.
+  Checked on a macOS runner from a throwaway branch.
 
 ### C2 - lints and hygiene
 

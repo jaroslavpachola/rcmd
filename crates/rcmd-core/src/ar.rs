@@ -26,7 +26,8 @@ pub struct Member {
 }
 
 /// Read the member table. Both housekeeping members - the symbol table
-/// (`/` or `__.SYMDEF`) and the GNU long-name table (`//`) - are read
+/// (`/`, `/SYM64/` or `__.SYMDEF` and its kin, under a short name or a
+/// BSD long one) and the GNU long-name table (`//`) - are read
 /// and then left out of the result: nothing browses them, and the long
 /// names they hold have already been handed to the members that use
 /// them.
@@ -67,8 +68,8 @@ pub fn members(path: &std::path::Path) -> io::Result<Vec<Member>> {
         let name = if raw == "//" {
             names = read_promised(&mut file, stored)?;
             String::new()
-        } else if raw == "/" || raw == "__.SYMDEF" || raw == "__.SYMDEF SORTED" {
-            String::new()
+        } else if raw == "/" || raw == "/SYM64/" {
+            String::new() // GNU's symbol tables, 32- and 64-bit
         } else if let Some(index) = raw.strip_prefix("/").and_then(|d| d.parse::<usize>().ok()) {
             long_name(&names, index)
         } else if let Some(len) = raw.strip_prefix("#1/").and_then(|d| d.parse::<u64>().ok()) {
@@ -83,7 +84,11 @@ pub fn members(path: &std::path::Path) -> io::Result<Vec<Member>> {
             raw.strip_suffix('/').unwrap_or(&raw).to_string()
         };
 
-        if !name.is_empty() {
+        // BSD's symbol tables, under a short name or a long one
+        let symbols = name
+            .strip_prefix("__.SYMDEF")
+            .is_some_and(|rest| matches!(rest, "" | " SORTED" | "_64" | "_64 SORTED"));
+        if !name.is_empty() && !symbols {
             out.push(Member {
                 name,
                 at: start,
@@ -275,8 +280,39 @@ mod tests {
         assert_eq!(text, "body\n");
     }
 
+    /// The symbol tables are housekeeping however they are named. A
+    /// macOS static library names its own `__.SYMDEF SORTED` the BSD
+    /// way, in the data behind `#1/20`, and it was listed as a member;
+    /// GNU's 64-bit one, `/SYM64/`, was listed as `/SYM64`.
+    #[test]
+    fn symbol_tables_are_left_out_under_any_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = write_ar(
+            tmp.path(),
+            &[
+                ("#1/20", b"__.SYMDEF SORTED\0\0\0\0\0\0\0\0"),
+                ("#1/12", b"__.SYMDEF_64symbols"),
+                ("/SYM64/", b"symbols"),
+                ("#1/8", b"one.txt\0first\n"),
+                ("two.txt", b"second\n"),
+            ],
+        );
+        let names: Vec<_> = members(&path)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(names, ["one.txt", "two.txt"]);
+    }
+
     #[test]
     fn round_trips_against_the_system_ar() {
+        // macOS's ar runs ranlib, which writes an archive of text files
+        // as its symbol table alone; the BSD layout has its own test
+        if cfg!(target_os = "macos") {
+            eprintln!("skipping: macOS's ar keeps no text member");
+            return;
+        }
         if std::process::Command::new("ar")
             .arg("--version")
             .stdout(std::process::Stdio::null())

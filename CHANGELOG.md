@@ -1,5 +1,28 @@
 # Changelog
 
+## 4.70.16 - 2026-12-03
+
+- **macOS and the BSDs, as hosts and as the machine rcmd runs on.**
+  The unit tests ran on macOS for the first time and found these:
+  - A shell link (`sh://`, `fish://`) to a macOS or BSD host could
+    not change a file's mode or owner: rcmd wrote `chmod 644 -- file`,
+    and BSD's chmod takes options only before the mode, so it looked
+    for a file named `--`. Uploads there got the time 1970-01-01,
+    because the fallback for touch asked date in GNU's spelling. And
+    the listing showed every file with mode 644 and no time, because
+    it asked stat in GNU's spelling only. All three now use spellings
+    both kinds of tool take.
+  - A macOS static library (`.a`) listed its symbol table,
+    `__.SYMDEF SORTED`, as a member, and a 64-bit GNU one listed
+    `/SYM64`. Neither is shown now.
+  - On macOS, an FTP connection the server had dropped while it was
+    idle gave "Invalid argument" instead of logging in again.
+  - With p7zip 17 (Homebrew's), viewing a 7z member whose name starts
+    with `@` failed: 7z read the name as a list of names.
+  - Cancelling an unpack of a 7z or rar archive could leave files in
+    rcmd's scratch directory when 7z is a shell script around the real
+    program, as Homebrew's is: the real program went on unpacking.
+
 ## 4.70.15 - 2026-12-03
 
 - **F3, F4 and the quick view no longer freeze on a FIFO.** Each of
