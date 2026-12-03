@@ -285,12 +285,17 @@ impl ArchiveFs {
         );
         let (method, encrypted) = (member.compression(), member.encrypted());
         drop(member);
-        let mut raw = index.zip_file().at(start);
-        raw.limit(packed);
-        let body: Box<dyn Read + Send> = match method {
-            zip::CompressionMethod::Stored if !encrypted => Box::new(raw),
-            zip::CompressionMethod::Deflated if !encrypted => {
-                Box::new(flate2::read::DeflateDecoder::new(raw))
+        // where the bytes start is known once the member's local header
+        // has been read; a member it is not known for takes the long way
+        let raw = |start: u64| {
+            let mut raw = index.zip_file().at(start);
+            raw.limit(packed);
+            raw
+        };
+        let body: Box<dyn Read + Send> = match (method, start) {
+            (zip::CompressionMethod::Stored, Some(start)) if !encrypted => Box::new(raw(start)),
+            (zip::CompressionMethod::Deflated, Some(start)) if !encrypted => {
+                Box::new(flate2::read::DeflateDecoder::new(raw(start)))
             }
             _ => {
                 let mut member = zip.by_index(number).map_err(zip_err)?;
@@ -1975,6 +1980,11 @@ mod tests {
         zip.write_all(&big).unwrap();
         zip.start_file("empty", stored).unwrap();
         zip.finish().unwrap();
+        // the stream starts where the member's bytes do, which zip knows
+        // once by_index_raw has read the local header; without it a
+        // member is read whole into memory instead
+        let mut raw = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        assert!(raw.by_index_raw(0).unwrap().data_start().is_some());
         let fs = ArchiveFs::open(&path).unwrap();
         for name in ["stored.bin", "deflated.bin"] {
             let mut body = Vec::new();

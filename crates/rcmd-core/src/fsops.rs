@@ -5800,7 +5800,10 @@ mod tests {
         );
         // one member with that name, not two with the old one hidden
         let zip = zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
-        let count = zip.file_names().filter(|n| *n == "keep.txt").count();
+        let count = zip
+            .file_names()
+            .filter(|n| n.as_deref().is_ok_and(|n| n == "keep.txt"))
+            .count();
         assert_eq!(count, 1);
         // and everything else survived the rewrite
         assert_eq!(member(&archive, "dir/inner.txt").as_deref(), Some("inside"));

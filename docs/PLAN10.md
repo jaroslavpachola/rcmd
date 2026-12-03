@@ -386,7 +386,11 @@ git2 0.20 → 0.21 DONE (2026-12-03): names (`shorthand`, `name`,
 they were an `Option`; six sites. notify 8 → 9 **held**: 9 asks Rust
 1.91, past rcmd-tui's 1.88, and brings nothing rcmd uses. bzip2 0.4 →
 0.6 DONE (2026-12-03): libbz2-rs-sys by default, so no C bzip2 in the
-static build; no code changed. Then:
+static build; no code changed. zip 2 → 9 DONE (2026-12-03): 9.7, the
+newest on 1.88 (9.9 asks 1.89; resolver 3 picks by `rust-version`).
+`data_start()` is an `Option` - known once `by_index_raw` has read the
+local header, which a test now holds - and a member without it is read
+the long way; `file_names()` yields `Result`s. Then:
 zip 2 → 9, toml 0.8 → 1, bzip2 0.4 → 0.6 (pure Rust: one C library
 fewer for the static musl build), notify 8 → 9, git2 0.20 → 0.21,
 eframe 0.36 → 0.38. jwalk's crates.io page points to `dua-core`, and
