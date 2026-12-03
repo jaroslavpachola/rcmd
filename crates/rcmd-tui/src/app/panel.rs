@@ -1320,8 +1320,8 @@ impl App {
             self.status = Some(" not a directory ".into());
             return;
         }
-        let name = entry.name.clone();
-        self.start_du(name);
+        let next = (panel.cursor, entry.name.clone());
+        self.start_du(next);
         self.panel().move_down();
     }
 
@@ -1616,23 +1616,23 @@ impl App {
             self.status = Some(" a size scan is already running ".into());
             return;
         }
-        let mut names: Vec<std::ffi::OsString> = self.panels[self.active]
+        let mut names: std::collections::VecDeque<super::DuNext> = self.panels[self.active]
             .entries
             .iter()
-            .filter(|entry| entry.is_dir() && !entry.is_parent())
-            .map(|entry| entry.name.clone())
+            .enumerate()
+            .filter(|(_, entry)| entry.is_dir() && !entry.is_parent())
+            .map(|(at, entry)| (at, entry.name.clone()))
             .collect();
-        if names.is_empty() {
+        let Some(first) = names.pop_front() else {
             self.status = Some(" no directories here ".into());
             return;
-        }
-        let first = names.remove(0);
+        };
         self.du_queue = names;
         self.start_du(first);
     }
 
     /// Start one scan, wherever it came from.
-    pub(super) fn start_du(&mut self, name: std::ffi::OsString) {
+    pub(super) fn start_du(&mut self, (at, name): super::DuNext) {
         let panel = &self.panels[self.active];
         let cwd = panel.cwd.clone();
         let rx = if panel.is_local() {
@@ -1646,6 +1646,7 @@ impl App {
             panel: self.active,
             cwd,
             name,
+            at,
         });
     }
 

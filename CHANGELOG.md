@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.70.22 - 2026-12-03
+
+- **Big directories with many marks reload quickly, and disk usage
+  sizes a long listing without slowing down.** A reload checked each
+  marked name against the whole listing, so with tens of thousands of
+  files marked it took seconds. Disk usage mode, and Ctrl+X Space on a
+  directory with many subdirectories, searched the listing and sorted
+  it again after every size; the listing now sorts once, when the last
+  size is in.
+
 ## 4.70.21 - 2026-12-03
 
 - **Find by content ignores case beyond ASCII.** With "Case

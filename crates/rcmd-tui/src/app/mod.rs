@@ -724,7 +724,14 @@ struct DuJob {
     panel: usize,
     cwd: PathBuf,
     name: std::ffi::OsString,
+    /// Where the entry was in the listing when the scan began: a guess,
+    /// checked against the name, since the panel may have changed.
+    at: usize,
 }
+
+/// One directory waiting for its size: where it is in the listing, and
+/// its name.
+type DuNext = (usize, std::ffi::OsString);
 
 /// Filesystem watcher: auto-reload panels on external changes, debounced.
 struct WatchState {
@@ -3747,7 +3754,7 @@ pub struct App {
     file_history: Vec<String>,
     /// Directories still waiting to be sized, when a whole listing was
     /// asked for.
-    du_queue: Vec<std::ffi::OsString>,
+    du_queue: std::collections::VecDeque<DuNext>,
     /// A panel hidden outright with C-F1 / C-F2.
     hidden: Option<usize>,
     /// The marks each panel had before the last thing that cleared
@@ -3975,7 +3982,7 @@ impl App {
             disks: None,
             filter_sets_on: [Vec::new(), Vec::new()],
             file_history: state::load().0.file_history,
-            du_queue: Vec::new(),
+            du_queue: std::collections::VecDeque::new(),
             hidden: None,
             marks_before: [None, None],
             remote: None,
@@ -4424,13 +4431,25 @@ impl App {
                 self.dirty = true;
                 let du = self.du.take().expect("du present");
                 let panel = &mut self.panels[du.panel];
-                if panel.cwd == du.cwd
-                    && let Some(entry) = panel.entries.iter_mut().find(|e| e.name == du.name)
-                {
-                    entry.size = bytes;
+                if panel.cwd == du.cwd {
+                    // where it was, unless the listing has changed since;
+                    // a scan for it then
+                    let at = match panel.entries.get(du.at) {
+                        Some(entry) if entry.name == du.name => Some(du.at),
+                        _ => panel.entries.iter().position(|e| e.name == du.name),
+                    };
+                    if let Some(entry) = at.and_then(|at| panel.entries.get_mut(at)) {
+                        entry.size = bytes;
+                    }
                 }
                 self.du_cache.insert(du.cwd.join(&du.name), bytes);
-                if self.du_mode[du.panel].is_some() && panel.cwd == du.cwd {
+                // sorted once, by every size, when the last is in: a sort
+                // per size was a sort per directory, and moved the
+                // places the rest of the queue was going to look
+                if self.du_mode[du.panel].is_some()
+                    && panel.cwd == du.cwd
+                    && self.du_queue.is_empty()
+                {
                     panel.resort();
                 }
                 self.status = Some(match self.du_queue.len() {
@@ -4446,8 +4465,7 @@ impl App {
                 if self.panels[du.panel].cwd != du.cwd {
                     self.du_queue.clear();
                 }
-                if !self.du_queue.is_empty() {
-                    let next = self.du_queue.remove(0);
+                if let Some(next) = self.du_queue.pop_front() {
                     let was = self.active;
                     self.active = du.panel;
                     self.start_du(next);
@@ -5614,23 +5632,32 @@ impl App {
             }
             self.du_seen[side] = Some(self.panels[side].cwd.clone());
             let cwd = self.panels[side].cwd.clone();
-            let mut missing = Vec::new();
+            let mut missing = std::collections::HashSet::new();
             for entry in self.panels[side].entries.iter_mut() {
                 if !entry.is_dir() || entry.is_parent() {
                     continue;
                 }
                 match self.du_cache.get(&cwd.join(&entry.name)) {
                     Some(&bytes) => entry.size = bytes,
-                    None => missing.push(entry.name.clone()),
+                    None => {
+                        missing.insert(entry.name.clone());
+                    }
                 }
             }
             self.panels[side].resort();
             self.dirty = true;
-            if missing.is_empty() {
+            // where each is once sorted by the sizes known so far
+            let mut queue: std::collections::VecDeque<DuNext> = self.panels[side]
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| missing.contains(&e.name))
+                .map(|(at, e)| (at, e.name.clone()))
+                .collect();
+            let Some(first) = queue.pop_front() else {
                 continue;
-            }
-            let first = missing.remove(0);
-            self.du_queue = missing;
+            };
+            self.du_queue = queue;
             let was = self.active;
             self.active = side;
             self.start_du(first);

@@ -413,8 +413,7 @@ impl Panel {
         }
         match kind {
             LoadKind::Reload => {
-                self.marked
-                    .retain(|name| entries.iter().any(|e| &e.name == name));
+                keep_marks_in(&mut self.marked, &entries);
                 self.entries = entries;
                 self.cursor = keep
                     .and_then(|name| self.entries.iter().position(|e| e.name == name))
@@ -659,8 +658,7 @@ impl Panel {
             }
         });
         let entries = &self.entries;
-        self.marked
-            .retain(|name| entries.iter().any(|e| &e.name == name));
+        keep_marks_in(&mut self.marked, entries);
         self.cursor = keep
             .and_then(|name| self.entries.iter().position(|e| e.name == name))
             .unwrap_or_else(|| self.cursor.min(self.entries.len().saturating_sub(1)));
@@ -718,8 +716,7 @@ impl Panel {
         };
         // ".." also at an archive's root: it leads back out of the archive
         entries.insert(0, Entry::parent());
-        self.marked
-            .retain(|name| entries.iter().any(|e| &e.name == name));
+        keep_marks_in(&mut self.marked, &entries);
         self.entries = entries;
         self.cursor = keep
             .and_then(|name| self.entries.iter().position(|e| e.name == name))
@@ -1401,9 +1398,40 @@ fn name_cmp(a: &Decorated, b: &Decorated) -> Ordering {
     a.1.cmp(&b.1).then_with(|| a.2.name.cmp(&b.2.name))
 }
 
+/// Drop the marks on names `entries` no longer holds. A set of the names
+/// first: asking the list for each mark was marks times entries, and a
+/// reload of a big directory with much of it marked took seconds.
+fn keep_marks_in(marked: &mut HashSet<OsString>, entries: &[Entry]) {
+    if marked.is_empty() {
+        return;
+    }
+    let names: HashSet<&OsString> = entries.iter().map(|e| &e.name).collect();
+    marked.retain(|name| names.contains(name));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reload keeps the marks on names still there and drops the rest,
+    /// through a set of the names: 50,000 marked of 100,000 asked the
+    /// list once per mark, five billion comparisons.
+    #[test]
+    fn a_reload_keeps_the_marks_still_listed() {
+        let entry = |name: String| Entry {
+            name: name.into(),
+            ..Entry::parent()
+        };
+        let entries: Vec<Entry> = (0..100_000).map(|n| entry(format!("f{n}"))).collect();
+        let mut marked: HashSet<OsString> = (0..50_000)
+            .map(|n| OsString::from(format!("f{}", n * 3)))
+            .collect();
+        keep_marks_in(&mut marked, &entries);
+        // f0, f3 ... f99999: those under 100,000
+        assert_eq!(marked.len(), 33_334);
+        assert!(marked.contains(&OsString::from("f99999")));
+        assert!(!marked.contains(&OsString::from("f100002")));
+    }
 
     #[test]
     fn an_archive_inside_an_archive_opens_through_a_copy_and_leaves_to_it() {
