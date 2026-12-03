@@ -114,6 +114,42 @@ pub fn gid_of(name: &str) -> Option<u32> {
     })
 }
 
+/// `user[:group]` → numeric ids for chown; either side may be empty
+/// ("leave unchanged") or numeric. On remote panels (`numeric_only`)
+/// names cannot be resolved - the server's passwd is not ours.
+pub fn parse_owner_spec(
+    spec: &str,
+    numeric_only: bool,
+) -> Result<(Option<u32>, Option<u32>), String> {
+    let (user, group) = match spec.split_once(':') {
+        Some((u, g)) => (u.trim(), g.trim()),
+        None => (spec.trim(), ""),
+    };
+    let resolve = |name: &str, is_user: bool| -> Result<Option<u32>, String> {
+        if name.is_empty() {
+            return Ok(None);
+        }
+        if let Ok(id) = name.parse::<u32>() {
+            return Ok(Some(id));
+        }
+        if numeric_only {
+            return Err(format!("'{name}': numeric ids only on a remote panel"));
+        }
+        match is_user {
+            true => uid_of(name),
+            false => gid_of(name),
+        }
+        .ok_or_else(|| {
+            format!(
+                "unknown {} '{name}'",
+                if is_user { "user" } else { "group" }
+            )
+        })
+        .map(Some)
+    };
+    Ok((resolve(user, true)?, resolve(group, false)?))
+}
+
 /// Every user the system will name, id and name, sorted by name.
 /// `getpwent` rather than reading /etc/passwd, so whatever NSS knows
 /// about (LDAP, SSSD) is in the list too. Capped: a directory service
@@ -204,6 +240,17 @@ fn with_buffer<T>(mut call: impl FnMut(&mut [u8]) -> Result<Option<T>, i32>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_spec_parsing() {
+        assert_eq!(parse_owner_spec("0:0", true), Ok((Some(0), Some(0))));
+        assert_eq!(parse_owner_spec("1000", true), Ok((Some(1000), None)));
+        assert_eq!(parse_owner_spec(":5", true), Ok((None, Some(5))));
+        assert_eq!(parse_owner_spec("", true), Ok((None, None)));
+        assert!(parse_owner_spec("alice", true).is_err()); // names need local passwd
+        assert_eq!(parse_owner_spec("root:", false), Ok((Some(0), None)));
+        assert!(parse_owner_spec("no-such-user-xyz", false).is_err());
+    }
 
     #[test]
     fn a_lookup_too_big_for_the_buffer_is_asked_again_in_a_bigger_one() {

@@ -1305,26 +1305,6 @@ impl App {
         }
     }
 
-    /// Ctrl+Space: recursive size of the selected directory, computed in
-    /// the background and written into the Size column when done.
-    fn dir_size(&mut self) {
-        if self.du.is_some() {
-            self.status = Some(" a size scan is already running ".into());
-            return;
-        }
-        let panel = &self.panels[self.active];
-        let Some(entry) = panel.selected() else {
-            return;
-        };
-        if !entry.is_dir() || entry.is_parent() {
-            self.status = Some(" not a directory ".into());
-            return;
-        }
-        let next = (panel.cursor, entry.name.clone());
-        self.start_du(next);
-        self.panel().move_down();
-    }
-
     /// M-Del: overwrite what is marked and then delete it. The confirm
     /// dialog says what that is and is not worth, since the difference
     /// matters more here than anywhere else in the program.
@@ -1606,48 +1586,6 @@ impl App {
         if !marked.is_empty() {
             self.marks_before[at] = Some(marked.clone());
         }
-    }
-
-    /// Every directory in the panel, one after the other. Total
-    /// Commander does the whole listing in one keystroke; the scans are
-    /// still one at a time, which is what the disk wants anyway.
-    fn dir_size_all(&mut self) {
-        if self.du.is_some() {
-            self.status = Some(" a size scan is already running ".into());
-            return;
-        }
-        let mut names: std::collections::VecDeque<super::DuNext> = self.panels[self.active]
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.is_dir() && !entry.is_parent())
-            .map(|(at, entry)| (at, entry.name.clone()))
-            .collect();
-        let Some(first) = names.pop_front() else {
-            self.status = Some(" no directories here ".into());
-            return;
-        };
-        self.du_queue = names;
-        self.start_du(first);
-    }
-
-    /// Start one scan, wherever it came from.
-    pub(super) fn start_du(&mut self, (at, name): super::DuNext) {
-        let panel = &self.panels[self.active];
-        let cwd = panel.cwd.clone();
-        let rx = if panel.is_local() {
-            fsops::spawn_dir_size(cwd.join(&name))
-        } else {
-            // sftp and archive panels size through their provider
-            fsops::spawn_dir_size_fs(panel.fs.clone(), cwd.join(&name))
-        };
-        self.du = Some(DuJob {
-            rx,
-            panel: self.active,
-            cwd,
-            name,
-            at,
-        });
     }
 
     /// C-x d: ask how, then compare. mc asks every time, and the
@@ -2114,63 +2052,6 @@ impl App {
             }
             UndoStep::Trashed(paths) => self.start_restore(paths, true),
             UndoStep::Restored(paths) => self.start_delete(paths, false),
-        }
-    }
-
-    /// Stage the targets in git's index, or take them back out.
-    fn git_index(&mut self, stage: bool) {
-        let panel = &self.panels[self.active];
-        if !panel.is_local() {
-            self.status = Some(" git works on local files ".into());
-            return;
-        }
-        let targets = panel.targets();
-        let done = match stage {
-            true => crate::git::stage(&targets),
-            false => crate::git::unstage(&targets),
-        };
-        self.status = Some(match done {
-            Ok(n) => format!(
-                " {} {n} item(s) ",
-                if stage { "staged" } else { "unstaged" }
-            ),
-            Err(err) => format!(" git: {err} "),
-        });
-        self.git_refresh();
-    }
-
-    fn open_branches(&mut self) {
-        let panel = &self.panels[self.active];
-        if !panel.is_local() {
-            self.status = Some(" git works on local files ".into());
-            return;
-        }
-        let dir = panel.cwd.clone();
-        match crate::git::branches(&dir) {
-            Ok((names, _)) if names.is_empty() => {
-                self.status = Some(" no branches yet - nothing has been committed ".into());
-            }
-            Ok((names, current)) => {
-                let row = names
-                    .iter()
-                    .position(|n| Some(n) == current.as_ref())
-                    .unwrap_or(0);
-                let rows = names
-                    .iter()
-                    // the name first, so a letter finds it
-                    .map(|n| match Some(n) == current.as_ref() {
-                        true => format!("{n}  (checked out)"),
-                        false => n.clone(),
-                    })
-                    .collect();
-                self.dialog = Some(Dialog::Branches(Box::new(BranchPick {
-                    dir,
-                    rows,
-                    names,
-                    row,
-                })));
-            }
-            Err(err) => self.status = Some(format!(" git: {err} ")),
         }
     }
 
