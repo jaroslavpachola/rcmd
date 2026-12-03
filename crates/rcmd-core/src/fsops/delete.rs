@@ -151,14 +151,14 @@ fn overwrite(path: &Path, len: u64) -> io::Result<()> {
 /// no remote trash).
 pub fn spawn_delete_fs(fs: Arc<dyn FsProvider>, paths: Vec<PathBuf>) -> JobHandle {
     spawn(move |ctx| {
-        if fs.writer().is_none() {
+        let Some(writer) = fs.writer() else {
             let first = paths.first().cloned().unwrap_or_default();
             return ctx.error(&first, "filesystem is read-only");
-        }
+        };
         let (files, _) = scan_provider(&*fs, &paths);
         let _ = ctx.tx.send(JobEvent::Total { files, bytes: 0 });
         for path in &paths {
-            delete_tree_fs(ctx, &*fs, path)?;
+            delete_tree_fs(ctx, &*fs, writer, path)?;
         }
         Ok(())
     })
@@ -167,6 +167,7 @@ pub fn spawn_delete_fs(fs: Arc<dyn FsProvider>, paths: Vec<PathBuf>) -> JobHandl
 pub(super) fn delete_tree_fs(
     ctx: &mut Ctx,
     fs: &dyn FsProvider,
+    writer: &dyn crate::vfs::FsWrite,
     path: &Path,
 ) -> Result<(), Aborted> {
     if ctx.cancelled() {
@@ -175,13 +176,12 @@ pub(super) fn delete_tree_fs(
     let Some(entry) = ctx.with_retry(path, || fs.stat(path))? else {
         return Ok(());
     };
-    let writer = fs.writer().expect("checked in spawn_delete_fs");
     if entry.kind == EntryKind::Dir {
         let Some(children) = ctx.with_retry(path, || fs.read_dir(path))? else {
             return Ok(());
         };
         for child in children {
-            delete_tree_fs(ctx, fs, &path.join(&child.name))?;
+            delete_tree_fs(ctx, fs, writer, &path.join(&child.name))?;
         }
         ctx.with_retry(path, || writer.remove_dir(path))?;
     } else {

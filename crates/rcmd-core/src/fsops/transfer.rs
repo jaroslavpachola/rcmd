@@ -2,6 +2,20 @@
 //! the providers' reads and writes; sizes, sync plans and extraction.
 
 use super::*;
+use crate::vfs::FsWrite;
+
+/// The two ends of a transfer: where from, where to, and the write half
+/// of the far end - asked for once, where the job begins, and handed
+/// down rather than asked for again and `expect`ed at every file. Then
+/// whether both ends are one filesystem, and whether it is a move.
+#[derive(Clone, Copy)]
+struct Between<'a> {
+    from: &'a dyn FsProvider,
+    to: &'a dyn FsProvider,
+    writer: &'a dyn FsWrite,
+    same_fs: bool,
+    moving: bool,
+}
 
 /// Copy out of a read-only [`FsProvider`] (an archive) onto the local
 /// filesystem, with the same progress/overwrite/error protocol as copy.
@@ -74,9 +88,9 @@ pub fn spawn_transfer(
             }
             target_for(src, &dest, into_dir)
         };
-        if dst_fs.writer().is_none() {
+        let Some(writer) = dst_fs.writer() else {
             return ctx.error(&dest, "destination is read-only");
-        }
+        };
         if move_mode && src_fs.writer().is_none() {
             return ctx.error(&dest, "source is read-only - copy instead");
         }
@@ -94,7 +108,14 @@ pub fn spawn_transfer(
                 if ctx.cancelled() {
                     return Err(Aborted);
                 }
-                transfer_move_one(ctx, &*src_fs, src, &target(src, into_dir), &mut totals)?;
+                transfer_move_one(
+                    ctx,
+                    &*src_fs,
+                    writer,
+                    src,
+                    &target(src, into_dir),
+                    &mut totals,
+                )?;
             }
         } else {
             let (files, bytes) = scan_provider(&*src_fs, &sources);
@@ -105,15 +126,14 @@ pub fn spawn_transfer(
                 if ctx.cancelled() {
                     return Err(Aborted);
                 }
-                transfer_tree(
-                    ctx,
-                    &*src_fs,
-                    &*dst_fs,
-                    src,
-                    &target(src, into_dir),
+                let way = Between {
+                    from: &*src_fs,
+                    to: &*dst_fs,
+                    writer,
                     same_fs,
-                    move_mode,
-                )?;
+                    moving: move_mode,
+                };
+                transfer_tree(ctx, way, src, &target(src, into_dir))?;
             }
         }
         Ok(())
@@ -170,15 +190,22 @@ pub fn spawn_sync(
                 SyncStep::ToRight | SyncStep::ToLeft => {
                     let ((src_fs, src_root), (dst_fs, dst_root)) = side(*step == SyncStep::ToRight);
                     let (src, dst) = (src_root.join(rel), dst_root.join(rel));
-                    if dst_fs.writer().is_none() {
+                    let Some(writer) = dst_fs.writer() else {
                         ctx.error(&dst, "that side is read-only")?;
                         continue;
-                    }
+                    };
                     if src_fs.is_local() && dst_fs.is_local() {
                         ctx.copy_root = Some(src.clone());
                         copy_tree(ctx, &src, &dst)?;
                     } else {
-                        transfer_tree(ctx, &**src_fs, &**dst_fs, &src, &dst, false, false)?;
+                        let way = Between {
+                            from: &**src_fs,
+                            to: &**dst_fs,
+                            writer,
+                            same_fs: false,
+                            moving: false,
+                        };
+                        transfer_tree(ctx, way, &src, &dst)?;
                     }
                 }
                 SyncStep::DeleteLeft | SyncStep::DeleteRight => {
@@ -193,10 +220,10 @@ pub fn spawn_sync(
                             ctx.files_done += 1;
                             let _ = ctx.tx.send(JobEvent::Trashed { path: path.clone() });
                         }
-                    } else if fs.writer().is_none() {
-                        ctx.error(&path, "that side is read-only")?;
+                    } else if let Some(writer) = fs.writer() {
+                        delete_tree_fs(ctx, &**fs, writer, &path)?;
                     } else {
-                        delete_tree_fs(ctx, &**fs, &path)?;
+                        ctx.error(&path, "that side is read-only")?;
                     }
                     ctx.progress(&path);
                 }
@@ -209,6 +236,7 @@ pub fn spawn_sync(
 fn transfer_move_one(
     ctx: &mut Ctx,
     fs: &dyn FsProvider,
+    writer: &dyn FsWrite,
     src: &Path,
     dst: &Path,
     totals: &mut (u64, u64),
@@ -223,7 +251,6 @@ fn transfer_move_one(
     if ctx.may_overwrite_fs(fs, FileFacts::of_path(src), dst)? == Overwrite::Skip {
         return Ok(());
     }
-    let writer = fs.writer().expect("checked in spawn_transfer");
     match writer.rename(src, dst) {
         Ok(()) => {
             ctx.files_done += 1;
@@ -239,28 +266,26 @@ fn transfer_move_one(
                 files: totals.0,
                 bytes: totals.1,
             });
-            transfer_tree(ctx, fs, fs, src, dst, true, true)
+            let way = Between {
+                from: fs,
+                to: fs,
+                writer,
+                same_fs: true,
+                moving: true,
+            };
+            transfer_tree(ctx, way, src, dst)
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn transfer_tree(
-    ctx: &mut Ctx,
-    src_fs: &dyn FsProvider,
-    dst_fs: &dyn FsProvider,
-    src: &Path,
-    dst: &Path,
-    same_fs: bool,
-    move_mode: bool,
-) -> Result<(), Aborted> {
+fn transfer_tree(ctx: &mut Ctx, way: Between<'_>, src: &Path, dst: &Path) -> Result<(), Aborted> {
     if ctx.cancelled() {
         return Err(Aborted);
     }
-    let Some(entry) = ctx.with_retry(src, || src_fs.stat(src))? else {
+    let Some(entry) = ctx.with_retry(src, || way.from.stat(src))? else {
         return Ok(());
     };
-    let writer = dst_fs.writer().expect("checked in spawn_transfer");
+    let writer = way.writer;
     // "follow links" copies what a link points at: reading the link's
     // path through the provider reaches its target
     let kind = match (entry.kind, ctx.opts.follow_links) {
@@ -270,43 +295,37 @@ fn transfer_tree(
     };
     match kind {
         EntryKind::Dir => {
-            if same_fs && dst.starts_with(src) {
+            if way.same_fs && dst.starts_with(src) {
                 return ctx.error(src, "cannot copy a directory into itself");
             }
             let created = ctx.with_retry(dst, || match writer.mkdir(dst) {
-                Err(_) if dst_fs.stat(dst).map(|e| e.is_dir()).unwrap_or(false) => Ok(()),
+                Err(_) if way.to.stat(dst).map(|e| e.is_dir()).unwrap_or(false) => Ok(()),
                 other => other,
             })?;
             if created.is_none() {
                 return Ok(());
             }
-            let Some(children) = ctx.with_retry(src, || src_fs.read_dir(src))? else {
+            let Some(children) = ctx.with_retry(src, || way.from.read_dir(src))? else {
                 return Ok(());
             };
             for child in children {
-                transfer_tree(
-                    ctx,
-                    src_fs,
-                    dst_fs,
-                    &src.join(&child.name),
-                    &dst.join(&child.name),
-                    same_fs,
-                    move_mode,
-                )?;
+                transfer_tree(ctx, way, &src.join(&child.name), &dst.join(&child.name))?;
             }
             if ctx.opts.preserve
                 && let Some(modified) = entry.mtime
             {
                 let _ = writer.set_mtime(dst, modified);
             }
-            if move_mode && let Some(sw) = src_fs.writer() {
+            if way.moving
+                && let Some(sw) = way.from.writer()
+            {
                 let _ = ctx.with_retry(src, || sw.remove_dir(src))?;
             }
             Ok(())
         }
         EntryKind::SymlinkDir | EntryKind::SymlinkFile | EntryKind::SymlinkBroken => {
             ctx.progress(src);
-            if ctx.may_overwrite_fs(dst_fs, FileFacts::of_entry(&entry), dst)? == Overwrite::Skip {
+            if ctx.may_overwrite_fs(way.to, FileFacts::of_entry(&entry), dst)? == Overwrite::Skip {
                 return Ok(());
             }
             let target = entry.link_target.clone().unwrap_or_default();
@@ -317,7 +336,9 @@ fn transfer_tree(
             if done.is_some() {
                 ctx.files_done += 1;
                 ctx.progress(src);
-                if move_mode && let Some(sw) = src_fs.writer() {
+                if way.moving
+                    && let Some(sw) = way.from.writer()
+                {
                     let _ = ctx.with_retry(src, || sw.remove_file(src))?;
                 }
             }
@@ -325,28 +346,25 @@ fn transfer_tree(
         }
         EntryKind::File => {
             ctx.progress(src);
-            if same_fs && src == dst {
+            if way.same_fs && src == dst {
                 return ctx.error(src, "source and destination are the same file");
             }
-            let mode = ctx.may_overwrite_fs(dst_fs, FileFacts::of_entry(&entry), dst)?;
+            let mode = ctx.may_overwrite_fs(way.to, FileFacts::of_entry(&entry), dst)?;
             if mode == Overwrite::Skip {
                 return Ok(());
             }
-            transfer_file(ctx, src_fs, dst_fs, src, dst, &entry, move_mode, mode)?;
+            transfer_file(ctx, way, src, dst, &entry, mode)?;
             Ok(())
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn transfer_file(
     ctx: &mut Ctx,
-    src_fs: &dyn FsProvider,
-    dst_fs: &dyn FsProvider,
+    way: Between<'_>,
     src: &Path,
     dst: &Path,
     entry: &crate::entry::Entry,
-    move_mode: bool,
     mode: Overwrite,
 ) -> Result<(), Aborted> {
     loop {
@@ -354,12 +372,14 @@ fn transfer_file(
             return Err(Aborted);
         }
         let start = ctx.bytes_done;
-        match try_transfer_file(ctx, src_fs, dst_fs, src, dst, entry, mode) {
+        match try_transfer_file(ctx, way, src, dst, entry, mode) {
             Ok(()) => {
                 ctx.files_done += 1;
                 ctx.bytes_done = start + entry.size;
                 ctx.progress(src);
-                if move_mode && let Some(sw) = src_fs.writer() {
+                if way.moving
+                    && let Some(sw) = way.from.writer()
+                {
                     let _ = ctx.with_retry(src, || sw.remove_file(src))?;
                 }
                 return Ok(());
@@ -376,21 +396,19 @@ fn transfer_file(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn try_transfer_file(
     ctx: &mut Ctx,
-    src_fs: &dyn FsProvider,
-    dst_fs: &dyn FsProvider,
+    way: Between<'_>,
     src: &Path,
     dst: &Path,
     entry: &crate::entry::Entry,
     mode: Overwrite,
 ) -> Result<(), CopyErr> {
-    let writer = dst_fs.writer().expect("checked in spawn_transfer");
+    let writer = way.writer;
     ctx.begin_file(entry.size);
     // Reget: what is there is taken to be the head of the source
     let have = match mode {
-        Overwrite::Reget => dst_fs.stat(dst).map(|e| e.size).unwrap_or(0),
+        Overwrite::Reget => way.to.stat(dst).map(|e| e.size).unwrap_or(0),
         _ => 0,
     };
     if mode == Overwrite::Reget && have >= entry.size {
@@ -400,14 +418,14 @@ fn try_transfer_file(
     // a fresh copy over a file already there is written beside it and
     // put in its place once complete: a copy that fails leaves the old
     // file as it was, where writing in place had already truncated it
-    let staged = fresh && dst_fs.stat(dst).is_ok();
+    let staged = fresh && way.to.stat(dst).is_ok();
     let written = match staged {
         true => staging_name(dst),
         false => dst.to_path_buf(),
     };
     let mut input = match mode {
-        Overwrite::Reget => src_fs.open_read_at(src, have),
-        _ => src_fs.open_read(src),
+        Overwrite::Reget => way.from.open_read_at(src, have),
+        _ => way.from.open_read(src),
     }
     .map_err(CopyErr::Io)?;
     let mut output = match fresh {
@@ -465,7 +483,7 @@ fn try_transfer_file(
         }
     }
     if ctx.opts.verify {
-        verify_fs(src_fs, src, dst_fs, dst).map_err(CopyErr::Io)?;
+        verify_fs(way.from, src, way.to, dst).map_err(CopyErr::Io)?;
     }
     Ok(())
 }
