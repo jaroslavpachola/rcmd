@@ -248,7 +248,7 @@ impl Drop for Proxied {
 impl Proxied {
     /// Start the proxy, and a thread keeping what it says on stderr -
     /// the reason, when it fails.
-    fn spawn(proxy: &Proxy, url: &SftpUrl) -> Result<(Proxied, Arc<Mutex<String>>), String> {
+    fn spawn(proxy: &Proxy, url: &SftpUrl) -> Result<(Proxied, ProxyWords), String> {
         use std::os::unix::process::CommandExt;
         let argv = proxy.argv(url);
         let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
@@ -273,9 +273,12 @@ impl Proxied {
         let mut child = command.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
         drop(command); // closes the parent's copies of the child's end
         let said = Arc::new(Mutex::new(String::new()));
+        let (done_tx, done) = mpsc::channel();
         if let Some(mut stderr) = child.stderr.take() {
             let said = Arc::clone(&said);
             thread::spawn(move || {
+                // dropped when the reading is over, which `done` hears
+                let _done = done_tx;
                 let mut buf = [0u8; 1024];
                 while let Ok(n) = stderr.read(&mut buf) {
                     if n == 0 {
@@ -295,8 +298,34 @@ impl Proxied {
                 socket: ours,
                 child,
             },
-            said,
+            ProxyWords { said, done },
         ))
+    }
+}
+
+/// What a proxy said on stderr, kept by a thread of its own.
+struct ProxyWords {
+    said: Arc<Mutex<String>>,
+    /// Hangs up when the thread has read to the end.
+    done: mpsc::Receiver<()>,
+}
+
+impl ProxyWords {
+    /// Its first line, once it has all been read - the proxy is gone by
+    /// now, so that is at once - or as much as there is after `wait`,
+    /// should something it started still hold its stderr open. It was a
+    /// fixed 100 ms, and a slower proxy's reason was lost to "handshake
+    /// failed".
+    fn first_line(self, wait: Duration) -> Option<String> {
+        let _ = self.done.recv_timeout(wait);
+        let said = self
+            .said
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        said.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_string)
     }
 }
 
@@ -479,18 +508,7 @@ fn dial(url: &SftpUrl, ask: &mut dyn Ask) -> Result<Session, String> {
         // the proxy's own words say more than "handshake failed": they
         // are complete once it is gone, which dropping the session sees to
         drop(sess);
-        let said = proxy_said
-            .map(|said| {
-                std::thread::sleep(Duration::from_millis(100));
-                let said = said
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                said.lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
+        let said = proxy_said.and_then(|said| said.first_line(Duration::from_secs(1)));
         return Err(match said {
             Some(said) => format!("proxy: {said}"),
             None => format!("handshake: {err}"),
@@ -1257,6 +1275,30 @@ mod tests {
             panic!("a failing proxy connected");
         };
         assert_eq!(err, "proxy: gate: no route to box");
+    }
+
+    /// Words that come late - from something the proxy started, after
+    /// the proxy itself is gone - are still waited for: it was a fixed
+    /// 100 ms, and then "handshake failed" instead of the reason.
+    #[test]
+    fn a_proxy_that_is_slow_to_say_why_is_waited_for() {
+        let mut url = SftpUrl::parse("sftp://bob@box/x").unwrap();
+        url.proxy = Some(Proxy::Command(
+            // the socket closes when both have let it go, so the late
+            // speaker is running before the handshake can fail
+            "(exec <&- >&-; sleep 0.3; echo 'gate: too slow' >&2) & exec <&- >&-; exit 1".into(),
+        ));
+        let login = Login::default();
+        let Err(err) = dial(
+            &url,
+            &mut Replay {
+                login: &login,
+                next: 0,
+            },
+        ) else {
+            panic!("a failing proxy connected");
+        };
+        assert_eq!(err, "proxy: gate: too slow");
     }
 
     #[test]

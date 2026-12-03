@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.70.23 - 2026-12-03
+
+- **An SFTP connection through a proxy says why the proxy failed, even
+  when it is slow to say.** rcmd gave a failing ProxyCommand or
+  ProxyJump 100 ms to explain itself, and when the words came later -
+  from something the proxy had started - the error was only
+  "handshake failed". It now waits for everything the proxy said, up
+  to a second.
+
 ## 4.70.22 - 2026-12-03
 
 - **Big directories with many marks reload quickly, and disk usage
