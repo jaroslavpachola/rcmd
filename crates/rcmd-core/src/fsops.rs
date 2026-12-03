@@ -2424,8 +2424,11 @@ fn pump(
     // an appended-to file keeps its own mode and its new mtime: it is
     // not a copy of the source, it is the target with more in it
     if fresh && ctx.opts.preserve {
+        // setuid and setgid wait for preserve_attrs to see whose the
+        // copy is: until then it is root's, if root is copying
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         output
-            .set_permissions(meta.permissions())
+            .set_permissions(fs::Permissions::from_mode(meta.mode() & !0o6000))
             .map_err(CopyErr::Io)?;
         preserve_attrs(output, src, meta);
     }
@@ -2433,23 +2436,44 @@ fn pump(
 }
 
 /// What Preserve carries over besides the mode bits, onto an open file
-/// or directory: the owner (only root may give a file away, so only
-/// then), the extended attributes - where ACLs and SELinux labels live -
-/// the mode again after them, and both times. Each is done as far as
-/// the target's filesystem allows; a copy is not failed for an xattr.
+/// or directory: the owner (only root may give a file away; anyone may
+/// hand it to a group they are in), the extended attributes - where
+/// ACLs and SELinux labels live - the mode again after them, and both
+/// times. Each is done as far as the target's filesystem allows; a copy
+/// is not failed for an xattr.
+///
+/// The setuid bit comes along only if the owner did, and setgid only
+/// if the group did, as cp -p has it: the bit was the owner's to grant.
+/// A copy that stays its copier's, or a root copy whose chown failed (an
+/// NFS root squash), was setuid to someone it was never meant to be.
 fn preserve_attrs(target: &fs::File, src: &Path, meta: &fs::Metadata) {
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let fd = target.as_raw_fd();
     // SAFETY: geteuid has no preconditions and cannot fail
-    if unsafe { libc::geteuid() } == 0 {
-        // SAFETY: fchown on an fd `target` holds open; a bad one is an
-        // error, not undefined behaviour
-        unsafe { libc::fchown(fd, meta.uid(), meta.gid()) };
+    let uid = match unsafe { libc::geteuid() } {
+        0 => meta.uid(),
+        _ => libc::uid_t::MAX, // -1: the owner stays as it is
+    };
+    // SAFETY: fchown on an fd `target` holds open; a bad one, or an
+    // owner this user may not give, is an error, not undefined behaviour.
+    // Its answer is the metadata read after it.
+    unsafe { libc::fchown(fd, uid, meta.gid()) };
+    let mut mode = meta.mode() & 0o7777;
+    match target.metadata() {
+        Ok(now) => {
+            if now.uid() != meta.uid() {
+                mode &= !0o4000;
+            }
+            if now.gid() != meta.gid() {
+                mode &= !0o2000;
+            }
+        }
+        Err(_) => mode &= !0o6000,
     }
     copy_xattrs(src, fd);
     // a chown takes setuid off; the mode goes back on after it
-    let _ = target.set_permissions(meta.permissions());
+    let _ = target.set_permissions(fs::Permissions::from_mode(mode));
     let mut times = fs::FileTimes::new();
     if let Ok(modified) = meta.modified() {
         times = times.set_modified(modified);
@@ -3959,6 +3983,52 @@ mod tests {
         assert_eq!(a.ino(), b.ino(), "the two names are one file again");
         assert_eq!(a.accessed().unwrap(), then);
         assert_eq!(a.modified().unwrap(), then);
+    }
+
+    /// A setuid file copied with Preserve by someone who cannot give
+    /// the copy away comes out theirs, and so not setuid: the bit was
+    /// the owner's to grant, as cp -p has it. It was carried over, and
+    /// a root copy whose chown failed (an NFS root squash) was a root
+    /// setuid file. Any setuid program on the system will do as the
+    /// source; there is none to make as an ordinary user.
+    #[test]
+    fn preserve_leaves_setuid_off_a_copy_it_could_not_give_away() {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions and cannot fail
+        let euid = unsafe { libc::geteuid() };
+        let Some(src) = ["/usr/bin/sudo", "/usr/bin/passwd", "/bin/su", "/usr/bin/su"]
+            .into_iter()
+            // the program, not a link to it: alternatives make sudo one
+            .filter_map(|p| fs::canonicalize(p).ok())
+            .find(|p| {
+                fs::metadata(p).is_ok_and(|m| m.mode() & 0o4000 != 0 && m.uid() != euid)
+                    && fs::File::open(p).is_ok()
+            })
+        else {
+            eprintln!("skipping: no readable setuid program owned by another user");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let opts = TransferOpts {
+            preserve: true,
+            ..TransferOpts::default()
+        };
+        let res = run(
+            spawn_copy(vec![src.clone()], tmp.path().to_path_buf(), opts, None),
+            vec![],
+        );
+        assert!(!res.aborted, "{:?}", res.asks);
+        let copy = fs::metadata(tmp.path().join(src.file_name().unwrap())).unwrap();
+        assert_eq!(copy.uid(), euid);
+        assert_eq!(
+            copy.mode() & 0o4000,
+            0,
+            "the copy is setuid: {:o}",
+            copy.mode()
+        );
+        // the rest of the mode came along
+        let want = fs::metadata(&src).unwrap().mode() & 0o777;
+        assert_eq!(copy.mode() & 0o777, want);
     }
 
     /// ...and extended attributes, which is where ACLs live.

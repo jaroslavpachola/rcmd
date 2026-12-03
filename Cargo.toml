@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "4.70.16"
+version = "4.70.17"
 edition = "2024"
 # the oldest toolchain that builds rcmd-core, rcmd-edit and rcmd-tui:
 # their dependencies (time, plist, darling) ask 1.88, and so do the

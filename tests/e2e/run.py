@@ -3466,6 +3466,52 @@ def test_specialopen():
     shutil.rmtree(root)
 
 
+def test_preservesetuid():
+    """F5 with Preserve, following a link to a setuid program someone
+    else owns: the copy is the copier's, so not setuid - where it came
+    out a setuid program of the copier's own."""
+    import stat
+    src = None
+    for cand in ("/usr/bin/passwd", "/usr/bin/sudo", "/bin/su", "/usr/bin/su"):
+        real = os.path.realpath(cand)
+        try:
+            st = os.stat(real)
+        except OSError:
+            continue
+        if st.st_mode & stat.S_ISUID and st.st_uid != os.geteuid() and os.access(real, os.R_OK):
+            src = real
+            break
+    if src is None:
+        print("SKIP preservesetuid: no readable setuid program owned by another user")
+        return
+    root, play, home = sandbox()
+    other = os.path.join(root, "other")
+    os.makedirs(other)
+    os.symlink(src, os.path.join(play, "prog"))
+    s = Session(play, home, args=(play, other))
+    s.send(DOWN, wait=STEP)                  # onto prog
+    s.send(F5, wait=STEP)
+    s.keys(
+        DOWN * 2,                            # -> Follow links
+        b" ",
+    )
+    check("preservesetuid: follow links on, preserve on",
+          "[x] Follow links" in s.screen() and "[x] Preserve attributes" in s.screen(),
+          s.screen()[:600])
+    s.send(b"\r", wait=STEP * 3)
+    copied = os.path.join(other, "prog")
+    deadline = time.time() + 10
+    while time.time() < deadline and not os.path.exists(copied):
+        s.drain(0.2)
+    mode = os.stat(copied).st_mode if os.path.exists(copied) else None
+    check("preservesetuid: the program was copied",
+          mode is not None and stat.S_ISREG(os.lstat(copied).st_mode), str(mode))
+    check("preservesetuid: the copy is not setuid",
+          mode is not None and not mode & stat.S_ISUID, oct(mode or 0))
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_dirsize():
     root, play, home = sandbox()
     os.makedirs(os.path.join(play, "sub"))
@@ -8250,6 +8296,7 @@ TESTS = [
         test_watchshared,
         test_specialfiles,
         test_specialopen,
+        test_preservesetuid,
         test_dirsize,
         test_history,
         test_quickview,

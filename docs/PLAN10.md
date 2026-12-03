@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 but the fchown.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17).
 C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -200,7 +200,7 @@ release when it is ready; the round need not ship at once.
   `redundant_closure_for_method_calls`,
   `semicolon_if_nothing_returned`, `unnested_or_patterns` (all
   machine-fixable); `match_bool` allowed by name, as the house style.
-- **C2.3 unsafe** - DONE but for the fchown (2026-12-03). Every block
+- **C2.3 unsafe** - DONE (2026-12-03; the fchown 4.70.17). Every block
   has its `// SAFETY:`, and `undocumented_unsafe_blocks` is on, so a
   new one without fails clippy on all three targets. Narrowed: the
   getpwent and getgrent loops (moved to `rcmd_core::users`, C2.6), the
@@ -210,8 +210,14 @@ release when it is ready; the round need not ship at once.
   whole, where `signal` handed back only the handler. The control pipe
   is `std::io::pipe()`, close-on-exec everywhere, which took the macOS
   branch with it. Was: a `// SAFETY:` on each of the 74 blocks (3 had
-  one) [audit], each block narrowed to the FFI call. **Left:**
-  `fchown`'s result (fsops.rs `preserve_attrs`).
+  one) [audit], each block narrowed to the FFI call. `preserve_attrs`
+  ignored `fchown`'s answer and set the source's whole mode after it,
+  and `try_copy_file` set it before: a copy whose owner was not kept
+  was setuid anyway, a root copy on a root-squashed NFS a root setuid
+  program [run, as a user copying sudo]. The first set leaves 6000
+  off; `preserve_attrs` chowns (the group only, for a user, as cp -p
+  does), reads back whose the copy is, and puts setuid back only with
+  the owner and setgid only with the group (4.70.17).
 - **C2.4 the panic hooks.** exec.rs:102 calls `ratatui::init()` after
   every command outside the subshell, and each call chains another
   panic hook [read]. One `released(terminal, f)` helper restores and

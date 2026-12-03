@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.70.17 - 2026-12-03
+
+- **A copy made with Preserve is setuid only if its owner came along.**
+  Copying a setuid program with "Preserve attributes" on gave a copy
+  with the setuid bit even when the copy could not keep the original's
+  owner: as an ordinary user, a copy of `sudo` was a setuid program of
+  your own; as root, a copy whose change of owner the filesystem
+  refused (NFS often does) was a setuid program owned by root. Now,
+  as `cp -p` does, the setuid bit stays only if the owner was kept and
+  the setgid bit only if the group was. A copy by an ordinary user also
+  keeps the original's group now, when they belong to it.
+
 ## 4.70.16 - 2026-12-03
 
 - **macOS and the BSDs, as hosts and as the machine rcmd runs on.**
