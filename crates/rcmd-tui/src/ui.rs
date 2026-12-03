@@ -1040,6 +1040,46 @@ fn draw_scrollbar(frame: &mut Frame, track: Rect, panel: &Panel, columns: u16) {
     frame.render_stateful_widget(bar, track, &mut state);
 }
 
+/// Draw a panel's frame, and on its bottom border the `middle` title -
+/// the marked files' summary, the loading spinner - centred in the room
+/// the titles at the two ends leave, `ends` wide. ratatui centres on the
+/// whole border and draws the ends over it (0.30) or it over the ends
+/// (0.29): either way, with the free space at the right, one of the two
+/// lost its tail. Hands back the frame's inside.
+fn render_panel_frame(
+    frame: &mut Frame,
+    block: Block<'_>,
+    area: Rect,
+    middle: &Line<'_>,
+    ends: (usize, usize),
+) -> Rect {
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = middle.width();
+    if width == 0 || area.height < 2 || area.width < 3 {
+        return inner;
+    }
+    // inside the corners, and a cell of border kept beside each end
+    let border = usize::from(area.width - 2);
+    let gap = |w: usize| if w > 0 { w + 1 } else { 0 };
+    let start = gap(ends.0);
+    let room = border.saturating_sub(start + gap(ends.1));
+    let at = match width <= room {
+        true => start + (room - width) / 2,
+        // too wide to fit between: centred on the border, as before
+        false => border.saturating_sub(width) / 2,
+    };
+    let x = area.x + 1 + at as u16;
+    let line_area = Rect {
+        x,
+        y: area.bottom() - 1,
+        width: (width as u16).min(area.right() - 1 - x),
+        height: 1,
+    };
+    frame.render_widget(middle, line_area);
+    inner
+}
+
 fn draw_panel(
     frame: &mut Frame,
     area: Rect,
@@ -1081,36 +1121,37 @@ fn draw_panel(
             .right_aligned(),
         );
     }
+    // the bottom border's middle - the marked files, the spinner - is
+    // placed by render_panel_frame, between the titles at its ends
+    let mut middle: Vec<Span> = Vec::new();
     let (marked_count, marked_bytes) = panel.marked_stats();
     if marked_count > 0 {
-        block = block.title_bottom(
-            Line::from(Span::styled(
-                format!(" {marked_bytes} bytes in {marked_count} file(s) "),
-                Style::new().fg(th().mark_fg).add_modifier(Modifier::BOLD),
-            ))
-            .centered(),
-        );
+        middle.push(Span::styled(
+            format!(" {marked_bytes} bytes in {marked_count} file(s) "),
+            Style::new().fg(th().mark_fg).add_modifier(Modifier::BOLD),
+        ));
     }
-    if let Some(filter) = &panel.filter {
+    let right = match (&panel.filter, disk) {
+        (Some(filter), _) => Some(format!(" filter: {filter} ")),
+        (None, Some((free, total))) => Some(format!(
+            " {} / {} free ",
+            human_size(free),
+            human_size(total)
+        )),
+        (None, None) => None,
+    };
+    let mut ends = (0, 0);
+    if let Some(right) = right {
+        ends.1 = Line::from(right.as_str()).width();
         block = block.title_bottom(
-            Line::from(Span::styled(
-                format!(" filter: {filter} "),
-                Style::new().fg(th().header_fg),
-            ))
-            .right_aligned(),
-        );
-    } else if let Some((free, total)) = disk {
-        block = block.title_bottom(
-            Line::from(Span::styled(
-                format!(" {} / {} free ", human_size(free), human_size(total)),
-                Style::new().fg(th().header_fg),
-            ))
-            .right_aligned(),
+            Line::from(Span::styled(right, Style::new().fg(th().header_fg))).right_aligned(),
         );
     }
     if let Some(label) = &panel.panelized {
+        let label = format!(" {} ", tail(label, 40));
+        ends.0 = Line::from(label.as_str()).width();
         block = block.title_bottom(Span::styled(
-            format!(" {} ", tail(label, 40)),
+            label,
             Style::new().fg(th().header_fg).add_modifier(Modifier::BOLD),
         ));
     }
@@ -1122,20 +1163,17 @@ fn draw_panel(
             .as_millis()
             / 150;
         let frame_ch = FRAMES[(tick % FRAMES.len() as u128) as usize];
-        block = block.title_bottom(
-            Line::from(Span::styled(
-                format!(" {frame_ch} loading - Esc cancels "),
-                Style::new().fg(th().mark_fg).add_modifier(Modifier::BOLD),
-            ))
-            .centered(),
-        );
+        middle.push(Span::styled(
+            format!(" {frame_ch} loading - Esc cancels "),
+            Style::new().fg(th().mark_fg).add_modifier(Modifier::BOLD),
+        ));
     }
+    let middle = Line::from(middle);
 
     // Tree mode draws a figure of directories instead of the listing,
     // so it takes the whole inside of the frame.
     if panel.list_mode == ListMode::Tree {
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
+        let inner = render_panel_frame(frame, block, area, &middle, ends);
         let Some(tree) = chrome.tree else { return };
         let body = Rect {
             height: inner
@@ -1158,14 +1196,12 @@ fn draw_panel(
     // a drive has no permissions, owner or group worth a column: the
     // disks list as themselves in every listing but the brief one
     if panel.list_mode == ListMode::User && !panel.is_disks() {
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
+        let inner = render_panel_frame(frame, block, area, &middle, ends);
         draw_user_columns(frame, inner, panel, state, &chrome, git);
         return;
     }
     if panel.list_mode == ListMode::Brief && chrome.columns > 1 {
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
+        let inner = render_panel_frame(frame, block, area, &middle, ends);
         draw_brief_columns(frame, inner, panel, state, &chrome, git);
         return;
     }
@@ -1245,8 +1281,7 @@ fn draw_panel(
 
     // The frame is drawn first so the table can be given a smaller area
     // when the mini status claims the last row inside it.
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let inner = render_panel_frame(frame, block, area, &middle, ends);
     let listing = Rect {
         height: inner
             .height
@@ -6312,6 +6347,32 @@ fn draw_ask(frame: &mut Frame, ask: &Ask, button: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The marked files' summary and the free space share the bottom
+    /// border, and both are whole on it: the summary centred in what the
+    /// free space leaves. With the free space drawn over a summary
+    /// centred on the whole border, the summary lost its tail.
+    #[test]
+    fn the_bottom_border_holds_both_titles_whole() {
+        use ratatui::backend::TestBackend;
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(60, 4)).unwrap();
+        terminal
+            .draw(|frame| {
+                let free = " 13.7G / 15.4G free ";
+                let block = Block::bordered().title_bottom(Line::from(free).right_aligned());
+                let middle = Line::from(" 10 bytes in 2 file(s) ");
+                render_panel_frame(frame, block, frame.area(), &middle, (0, free.len()));
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let bottom: String = (0..60).map(|x| buffer[(x, 3)].symbol()).collect();
+        assert!(bottom.contains(" 10 bytes in 2 file(s) "), "{bottom}");
+        assert!(bottom.contains(" 13.7G / 15.4G free "), "{bottom}");
+        assert!(
+            bottom.starts_with("└─") && bottom.ends_with(" ┘"),
+            "{bottom}"
+        );
+    }
 
     #[test]
     fn the_syntax_theme_follows_the_background() {

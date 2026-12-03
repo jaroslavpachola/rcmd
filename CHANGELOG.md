@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.70.19 - 2026-12-03
+
+- **The marked files' total and the free space no longer cover each
+  other.** Both sit on a panel's bottom border, the total in the middle
+  and the free space at the right, and with files marked in a narrow
+  panel the total was drawn over the start of the free space. The
+  total is centred in the room the free space leaves now, and both are
+  whole. rcmd is built on ratatui 0.30, which drew them the other way
+  round and cut the total short instead.
+
 ## 4.70.18 - 2026-12-03
 
 - **A name starting with `~` or `=` goes onto the command line quoted.**

@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "4.70.18"
+version = "4.70.19"
 edition = "2024"
 # the oldest toolchain that builds rcmd-core, rcmd-edit and rcmd-tui:
 # their dependencies (time, plist, darling) ask 1.88, and so do the
@@ -40,7 +40,7 @@ strip = true
 
 [workspace.dependencies]
 anyhow = "1"
-ratatui = "0.29"
+ratatui = "0.30"
 # how many cells a character takes: the same crate and version ratatui
 # measures with, so a wide character is two cells to both
 unicode-width = "0.2"
@@ -74,9 +74,9 @@ encoding_rs = "0.8"
 # subshell.rs's already, this turns the bytes they produce into a
 # screen for the window build's Ctrl+O pane. Alternate screen and
 # application-cursor mode are what make vim and less work in it.
-# Held at 0.15 because 0.16 wants unicode-width 0.2.1 and ratatui
-# 0.29 pins that crate to exactly 0.2.0; 0.15 is on the 0.1 line,
-# a different major, so the two coexist instead of conflicting.
+# vt100-ctt, the maintained fork, on the same unicode-width as ratatui
+# and the rest: one measure of a character's width for the panels, the
+# pane and the editor.
 vt100 = { package = "vt100-ctt", version = "0.17.1", default-features = false }
 notify = "8"
 ssh2 = "0.9"

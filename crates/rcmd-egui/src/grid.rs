@@ -250,6 +250,8 @@ impl EguiBackend {
 }
 
 impl Backend for EguiBackend {
+    type Error = io::Error;
+
     fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
@@ -451,7 +453,7 @@ mod tests {
         // not needed to check it, and a break here is the one that
         // would otherwise only show up as a wrong-looking screenshot.
         use ratatui::Terminal;
-        use ratatui::style::{Style, Stylize};
+        use ratatui::style::Style;
         use ratatui::widgets::{Block, Borders, Paragraph};
 
         let mut terminal = Terminal::new(EguiBackend::new(10, 3, Palette::default())).unwrap();
