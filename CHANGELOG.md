@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.70.21 - 2026-12-03
+
+- **Find by content ignores case beyond ASCII.** With "Case
+  sensitive" off, a word with letters outside ASCII was found only as
+  typed or in small letters: looking for "žluťoučký" missed
+  "ŽLUŤOUČKÝ" and "Žluťoučký". It is found in any case now in UTF-8
+  files; with "All charsets" on, the other encodings find it typed,
+  all small or all capitals.
+
 ## 4.70.20 - 2026-12-03
 
 - **TOML 1.1.** `config.toml` and `state.toml` are read with toml 1,

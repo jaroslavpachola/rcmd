@@ -189,6 +189,8 @@ enum Seek {
         fold: bool,
     },
     Lines(regex::Regex),
+    /// Either one: a hit for any is a hit, the lines of both merged.
+    Either(Box<Seek>, Box<Seek>),
 }
 
 impl Content {
@@ -218,21 +220,49 @@ impl Content {
                 .map_err(|err| err.to_string());
         }
         let fold = !self.case_sensitive;
-        // The haystack is folded a byte at a time, which only touches
-        // ASCII - so outside it the word has to be looked for as it was
-        // typed as well as lowered, or "Привет" would never match the
-        // file it is written in.
-        let mut forms = vec![self.text.clone()];
-        if fold {
-            let lowered = self.text.to_lowercase();
-            forms = match self.text.is_ascii() {
-                // ASCII is what the fold reaches, so the lowered word
-                // covers every spelling of it and costs one scan
-                true => vec![lowered],
-                false if lowered == self.text => forms,
-                false => vec![self.text.clone(), lowered],
-            };
+        // The byte scan folds the haystack a byte at a time, which only
+        // touches ASCII. A word beyond it, any case: UTF-8 text gets a
+        // case-insensitive regular expression, which folds as Unicode
+        // does, and the other charsets the word as typed, lowered and
+        // raised - all caps and all small, if not every mix of them.
+        if fold && !self.text.is_ascii() {
+            let unicode = regex::RegexBuilder::new(&regex::escape(&self.text))
+                .case_insensitive(true)
+                .build()
+                .map(Seek::Lines)
+                .map_err(|err| err.to_string())?;
+            if !self.all_charsets {
+                return Ok(unicode);
+            }
+            let forms = [
+                self.text.clone(),
+                self.text.to_lowercase(),
+                self.text.to_uppercase(),
+            ];
+            let mut needles: Vec<Vec<u8>> = Vec::new();
+            for form in &forms {
+                for (label, _) in crate::charset::CHARSETS {
+                    if let Some(enc) = crate::charset::by_label(label) {
+                        // the byte scan lowers the haystack's ASCII, so
+                        // the needle's ASCII is lowered to meet it
+                        let bytes = crate::charset::encode(form, Some(enc)).to_ascii_lowercase();
+                        if !bytes.is_empty() && !needles.contains(&bytes) {
+                            needles.push(bytes);
+                        }
+                    }
+                }
+            }
+            return Ok(Seek::Either(
+                Box::new(unicode),
+                Box::new(Seek::Bytes { needles, fold }),
+            ));
         }
+        // ASCII is what the byte fold reaches, so the lowered word
+        // covers every spelling of it and costs one scan
+        let forms = match fold {
+            true => vec![self.text.to_lowercase()],
+            false => vec![self.text.clone()],
+        };
         let mut needles: Vec<Vec<u8>> = Vec::new();
         let push = |bytes: Vec<u8>, needles: &mut Vec<Vec<u8>>| {
             if !bytes.is_empty() && !needles.contains(&bytes) {
@@ -495,29 +525,38 @@ fn search_archive(
     out
 }
 
+/// Where in `line` the first hit is, if there is one.
+fn line_hit(line: &[u8], seek: &Seek) -> Option<usize> {
+    match seek {
+        Seek::Lines(re) => re.find(&String::from_utf8_lossy(line)).map(|m| m.start()),
+        Seek::Bytes { needles, fold } => {
+            let folded;
+            let hay = match fold {
+                true => {
+                    folded = line.to_ascii_lowercase();
+                    &folded[..]
+                }
+                false => line,
+            };
+            needles
+                .iter()
+                .filter_map(|needle| memchr::memmem::find(hay, needle))
+                .min()
+        }
+        Seek::Either(a, b) => match (line_hit(line, a), line_hit(line, b)) {
+            (Some(x), Some(y)) => Some(x.min(y)),
+            (x, y) => x.or(y),
+        },
+    }
+}
+
 /// [`file_hits`] over bytes already in memory, a line at a time.
 fn memory_hits(bytes: &[u8], seek: &Seek, first: bool) -> Vec<Hit> {
     let mut hits = Vec::new();
     for (index, line) in bytes.split(|&b| b == b'\n').enumerate() {
         let line = &line[..line.len().min(MAX_LINE)];
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let at = match seek {
-            Seek::Lines(re) => re.find(&String::from_utf8_lossy(line)).map(|m| m.start()),
-            Seek::Bytes { needles, fold } => {
-                let folded;
-                let hay = match fold {
-                    true => {
-                        folded = line.to_ascii_lowercase();
-                        &folded[..]
-                    }
-                    false => line,
-                };
-                needles
-                    .iter()
-                    .filter_map(|needle| memchr::memmem::find(hay, needle))
-                    .min()
-            }
-        };
+        let at = line_hit(line, seek);
         if let Some(at) = at {
             let text = String::from_utf8_lossy(line);
             // the match as a byte offset into the lossy text, which is
@@ -551,6 +590,14 @@ fn file_hits(path: &Path, seek: &Seek, first: bool) -> Vec<Hit> {
             hits
         }
         Seek::Lines(re) => line_hits(path, re, first),
+        Seek::Either(a, b) => {
+            let mut hits = file_hits(path, a, first);
+            hits.extend(file_hits(path, b, first));
+            hits.sort_by_key(|hit| hit.line);
+            hits.dedup_by_key(|hit| hit.line);
+            hits.truncate(if first { 1 } else { MAX_HITS });
+            hits
+        }
     }
 }
 
@@ -784,6 +831,31 @@ mod tests {
         cased.content.as_mut().unwrap().case_sensitive = true;
         let (names, _) = collect(spawn_find(t.path().to_path_buf(), cased, None).unwrap());
         assert!(names.is_empty(), "{names:?}");
+    }
+
+    /// Without case, a word outside ASCII matches in any case: the fold
+    /// was ASCII's alone, so "žluťoučký" found itself but not
+    /// "ŽLUŤOUČKÝ" or "Žluťoučký". With every charset searched, the
+    /// single-byte ones find it in theirs too.
+    #[test]
+    fn case_folds_beyond_ascii() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("upper.txt"), "kůň ŽLUŤOUČKÝ\n").unwrap();
+        fs::write(dir.path().join("title.txt"), "Žluťoučký kůň\n").unwrap();
+        fs::write(dir.path().join("other.txt"), "zlutoucky\n").unwrap();
+        let latin2 = crate::charset::by_label("ISO-8859-2").unwrap();
+        fs::write(
+            dir.path().join("latin2.txt"),
+            crate::charset::encode("starý ŽLUŤOUČKÝ kůň\n", Some(latin2)),
+        )
+        .unwrap();
+        let (names, _) =
+            collect(spawn_find(dir.path().to_path_buf(), containing("žluťoučký"), None).unwrap());
+        assert_eq!(names, ["title.txt", "upper.txt"]);
+        let mut every = containing("žluťoučký");
+        every.content.as_mut().unwrap().all_charsets = true;
+        let (names, _) = collect(spawn_find(dir.path().to_path_buf(), every, None).unwrap());
+        assert_eq!(names, ["latin2.txt", "title.txt", "upper.txt"]);
     }
 
     #[test]

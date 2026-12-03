@@ -6800,7 +6800,7 @@ def test_fields():
     check("fields: C-y yanked it back", field() == "one two", s.screen())
     s.send(b"\x15made\r", wait=STEP * 2)
     check("fields: and the form still submits",
-          os.path.isdir(os.path.join(play, "made")))
+          wait_until(s, lambda: os.path.isdir(os.path.join(play, "made"))))
 
     # M-h lists a field's history; Enter puts the pick in the field
     s.send(F7, wait=STEP)
@@ -7183,6 +7183,27 @@ def test_helppages():
           "- Using the help" in s.screen().split("\n")[0], s.screen())
     s.send(b"\x1b", wait=STEP * 3)
     check("help pages: Esc closes it", "Help - rcmd" not in s.screen(), s.screen())
+    s.quit()
+    shutil.rmtree(root)
+
+
+def test_findcase():
+    """Find by content, case ignored, folds beyond ASCII: zluť in any
+    case found only the file it was typed as - ŽLUŤOUČKÝ and Žluťoučký
+    were not hits."""
+    root, play, home = sandbox()
+    open(os.path.join(play, "upper.txt"), "w", encoding="utf-8").write("kůň ŽLUŤOUČKÝ\n")
+    open(os.path.join(play, "title.txt"), "w", encoding="utf-8").write("Žluťoučký kůň\n")
+    open(os.path.join(play, "other.txt"), "w").write("nothing here\n")
+    s = Session(play, home)
+    forget_find(home)
+    s.keys(b"\x1b[20~", b"\x1b[C" * 2, DOWN * 5, b"\r", wait=STEP)
+    s.keys(b"\x15*.txt\t" + "žluťoučký".encode(), b"\r", wait=STEP)
+    wait_for(s, "match(es)")
+    scr = s.screen()
+    check("findcase: both spellings are hits",
+          "2 match(es)" in scr and "upper.txt" in scr and "title.txt" in scr, scr)
+    s.send(b"\x1b", wait=STEP)                # the find window closes
     s.quit()
     shutil.rmtree(root)
 
@@ -8288,6 +8309,7 @@ TESTS = [
         test_palette,
         test_gitactions,
         test_gutter,
+        test_findcase,
         test_findarchives,
         test_clickconfirm,
         test_calc,
