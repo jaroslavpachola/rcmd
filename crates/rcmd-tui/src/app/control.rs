@@ -86,7 +86,7 @@ impl App {
         Some(match verb {
             "" => "error: nothing to do".into(),
             "pwd" => self.panels[self.active].display_path(),
-            "other" => self.panels[self.active ^ 1].display_path(),
+            "other" => self.panels[self.active.other()].display_path(),
             "cursor" => self.panels[self.active]
                 .selected()
                 .map(|entry| entry.name.to_string_lossy().into_owned())

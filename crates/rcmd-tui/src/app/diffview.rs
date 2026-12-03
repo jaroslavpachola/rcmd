@@ -328,7 +328,7 @@ impl App {
     /// Compare files: the cursor files of the two panels, side by side.
     pub(super) fn open_diff(&mut self) {
         let mut sides = Vec::new();
-        for side in [0, 1] {
+        for side in Side::BOTH {
             let panel = &self.panels[side];
             let Some(entry) = panel.selected().filter(|e| !e.is_parent()) else {
                 self.status = Some(" both panels need a file under the cursor ".into());

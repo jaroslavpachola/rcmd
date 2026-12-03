@@ -13,7 +13,7 @@ use crate::format::{Field, Format, Item};
 
 use crate::app::{
     App, Ask, ConfirmDialog, ConnectAsk, Dialog, EditPrompt, FindDialog, FormHit, InputDialog, Job,
-    MenuState, OptionsDialog, QuickView, VfsDialog, ViewSearch, menu_label,
+    MenuState, OptionsDialog, QuickView, Side, VfsDialog, ViewSearch, menu_label,
 };
 use rcmd_core::view::SearchKind;
 
@@ -94,7 +94,7 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
     // a user format asks for the full width itself, by starting with
     // `full` instead of `half`
     let full_width = app.listing_format.full;
-    let listing_long = |i: usize| {
+    let listing_long = |i: Side| {
         qv_side != Some(i)
             && info_side != Some(i)
             && match app.panels[i].list_mode {
@@ -106,11 +106,11 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
     // ...and the same shape when a panel is hidden outright (C-F1 /
     // C-F2), which is Volkov Commander's way of giving one panel the
     // screen without changing what it is showing
-    let showing_one = app.hidden_panel().map(|at| at ^ 1);
+    let showing_one = app.hidden_panel().map(Side::other);
     let [left, right] =
         if let Some(at) = showing_one.or(listing_long(app.active).then_some(app.active)) {
             let hidden = Rect::new(main.x, main.y, 0, 0);
-            if at == 0 {
+            if at == Side::Left {
                 [main, hidden]
             } else {
                 [hidden, main]
@@ -129,7 +129,7 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
 
     // 2 border rows + 1 column-header row, in the ACTIVE panel: with a
     // horizontal split the two panels can differ in height.
-    let active_area = if app.active == 0 { left } else { right };
+    let active_area = [left, right][app.active];
     let visible_rows = active_area
         .height
         .saturating_sub(3 + MINI_STATUS_ROWS * u16::from(app.panel_mini(app.active)))
@@ -149,7 +149,7 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
         menubar,
     };
 
-    for (i, area) in [(0, left), (1, right)] {
+    for (i, area) in [(Side::Left, left), (Side::Right, right)] {
         if area.width == 0 {
             continue;
         }
@@ -164,8 +164,8 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
             };
             draw_quick_view(frame, area, qv, app.active == i);
         } else if info_side == Some(i) {
-            let browse = &app.panels[i ^ 1];
-            let browse_disk = app.disk[i ^ 1]
+            let browse = &app.panels[i.other()];
+            let browse_disk = app.disk[i.other()]
                 .as_ref()
                 .filter(|(dir, ..)| dir == &browse.cwd)
                 .and_then(|(_, _, space)| *space);

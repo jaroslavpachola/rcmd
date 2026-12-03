@@ -215,7 +215,7 @@ impl App {
 
     /// Put a panel inside an archive, on one of its members. False, with
     /// the reason on the status line, when the archive will not open.
-    fn go_into_archive(&mut self, side: usize, (archive, inner): (PathBuf, PathBuf)) -> bool {
+    fn go_into_archive(&mut self, side: Side, (archive, inner): (PathBuf, PathBuf)) -> bool {
         // `..` at the archive's top comes out beside it, wherever the
         // panel was before
         self.panels[side].cancel_pending();

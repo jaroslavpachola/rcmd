@@ -2,11 +2,10 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3 (all four), C4 (4.71.0), C2.8's rest, C5.2, C5.3, C5.4, C5.5, C5.6, C5.7.
-Done (2026-12-03): C1, C2, C3, C4, C6, C7 - but for what each item
-says it left (notify held, jwalk kept, C6.4's kill wait, C6.5 kept on
-purpose, C2.6's sizes on purpose). **Left:** C5.1 (`Overlay`,
-`Side`). Released: v4.70.18 and
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3 (all four), C4 (4.71.0), C2.8's rest, C5 (all seven).
+Done (2026-12-03): C1 to C7 - but for what each item
+says it left (notify held, jwalk kept, no `Overlay` in C5.1, C6.4's kill wait, C6.5 kept on
+purpose, C2.6's sizes on purpose). Nothing is left but those. Released: v4.70.18 and
 v4.71.0, with binaries for Linux (glibc and static) and macOS (arm and
 Intel).
 **Baseline:** 4.70.0 (tag v4.70.0).
@@ -368,7 +367,19 @@ The terminal's `App::run` (app/mod.rs:4338) and the window's `Gui::ui`
 
 ### C5 - types that say what they mean
 
-- **C5.1** `enum Overlay` for `dialog`, `menu`, `help`,
+- **C5.1** - DONE (2026-12-03): `Side { Left, Right }` for `active`,
+  `hidden`, a job's panel, the dialogs' and jobs' `panel` fields, the
+  git scanners and every function that took a side as a `usize`; it
+  indexes any `[T; 2]`, and `other()` is what `^ 1` was. `Pane {
+  Quick(QuickView), Info { side } }` where `quick_view` and `info` were
+  cleared by hand. Synchronize's flag is the compare dialog's own,
+  `CompareAsk { row, to_sync }`, not `CompareState`'s: the job runs
+  after the question, which is what the flag was about. No `Overlay`:
+  the overlays are not exclusive - help opens over a dialog and goes
+  back to it, M-h's list sits on a dialog's field, find and connect
+  ask over a dialog - so one enum would lose what the fields hold; a
+  stack is a design of its own, not a type for what is there. Was:
+  `enum Overlay` for `dialog`, `menu`, `help`,
   `quick_search`, `field_popup`, `find`, `connect` and `compare`
   (app/mod.rs:3651), where the code keeps them exclusive by hand; and
   `enum Side { Left, Right }` for `active: usize`, `info:

@@ -18,7 +18,7 @@ impl App {
         if !git::ENABLED || !self.config.git {
             return;
         }
-        for side in [0, 1] {
+        for side in Side::BOTH {
             let panel = &self.panels[side];
             if !panel.is_local() {
                 self.git_info[side] = None;

@@ -1351,12 +1351,12 @@ pub(super) fn draw_quick_search(frame: &mut Frame, panel: Rect, app: &App) {
 /// The framed row of panel `side`, if it has one: the active panel's
 /// is the status line - a message, background progress, or the cursor
 /// entry - and the other panel's describes its own cursor entry.
-pub(super) fn mini_line(app: &App, side: usize) -> Option<Line<'static>> {
+pub(super) fn mini_line(app: &App, side: Side) -> Option<Line<'static>> {
     if !app.panel_mini(side) {
         return None;
     }
     let plain = Style::new().fg(th().header_fg).bg(th().panel_bg);
-    let tree_path = |side: usize| {
+    let tree_path = |side: Side| {
         app.trees[side]
             .as_ref()
             .and_then(|tree| tree.selected())

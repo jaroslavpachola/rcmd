@@ -40,7 +40,7 @@ impl Order {
 
 pub(super) struct DuJob {
     rx: std::sync::mpsc::Receiver<(u64, u64)>,
-    panel: usize,
+    panel: Side,
     cwd: PathBuf,
     name: std::ffi::OsString,
     /// Where the entry was in the listing when the scan began: a guess,
@@ -213,7 +213,7 @@ impl App {
     /// In disk usage mode: fill in the sizes the cache has, and size the
     /// rest, whenever a panel's directory is not the one it was.
     pub(super) fn du_tick(&mut self) {
-        for side in [0, 1] {
+        for side in Side::BOTH {
             if self.du_mode[side].is_none() {
                 continue;
             }
@@ -263,7 +263,7 @@ impl App {
     /// Keep the free-space cache fresh: per local panel, re-measure when
     /// the directory changed or the last figure is older than 3 s.
     pub(super) fn disk_tick(&mut self) {
-        for side in [0, 1] {
+        for side in Side::BOTH {
             let panel = &self.panels[side];
             if !panel.is_local() {
                 self.disk[side] = None;

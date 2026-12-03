@@ -8,12 +8,12 @@ pub enum Pane {
     /// A live preview of the file under the other panel's cursor.
     Quick(QuickView),
     /// The info pane, about the other panel's cursor; on this side.
-    Info { side: usize },
+    Info { side: Side },
 }
 
 impl Pane {
     /// The panel it takes the place of.
-    pub fn side(&self) -> usize {
+    pub fn side(&self) -> Side {
         match self {
             Pane::Quick(qv) => qv.side,
             Pane::Info { side } => *side,
@@ -23,7 +23,7 @@ impl Pane {
 
 impl App {
     /// The info pane's side, when it is the one showing.
-    pub fn info_side(&self) -> Option<usize> {
+    pub fn info_side(&self) -> Option<Side> {
         match self.pane {
             Some(Pane::Info { side }) => Some(side),
             _ => None,
@@ -31,7 +31,7 @@ impl App {
     }
 
     /// The live preview's side, when it is the one showing.
-    pub fn quick_view_side(&self) -> Option<usize> {
+    pub fn quick_view_side(&self) -> Option<Side> {
         match &self.pane {
             Some(Pane::Quick(qv)) => Some(qv.side),
             _ => None,
@@ -41,7 +41,7 @@ impl App {
 
 pub struct QuickView {
     /// Which panel renders the preview.
-    pub side: usize,
+    pub side: Side,
     pub view: Option<(PathBuf, FileView)>,
     /// Shown instead of content when there is nothing to preview.
     pub note: String,

@@ -55,7 +55,7 @@ impl App {
         let Some(watch) = self.watch.as_mut() else {
             return;
         };
-        let desired = [0, 1].map(|i| {
+        let desired = Side::BOTH.map(|i| {
             let panel = &self.panels[i];
             (panel.is_local() && panel.panelized.is_none()).then(|| panel.cwd.clone())
         });
@@ -82,7 +82,7 @@ impl App {
                     .watch(dir, notify::RecursiveMode::NonRecursive);
             }
         }
-        for i in 0..2 {
+        for i in Side::BOTH {
             if desired[i] != watch.watched[i] {
                 watch.dirty[i] = None;
                 watch.last[i] = None;
@@ -114,7 +114,7 @@ impl App {
             if !is_change(&event) {
                 continue;
             }
-            for i in 0..2 {
+            for i in Side::BOTH {
                 if let Some(dir) = &watch.watched[i]
                     && event
                         .paths
@@ -130,7 +130,7 @@ impl App {
         if !can_fire {
             return;
         }
-        for i in 0..2 {
+        for i in Side::BOTH {
             let fire = match (watch.dirty[i], watch.last[i]) {
                 (Some(first), Some(last)) => {
                     last.elapsed() >= WATCH_QUIET || first.elapsed() >= WATCH_LONGEST

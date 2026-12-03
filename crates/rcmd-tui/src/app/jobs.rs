@@ -204,7 +204,7 @@ pub struct Job {
     pub(super) started: Instant,
     pub ask: Option<Ask>,
     pub button: usize,
-    pub(super) src_panel: usize,
+    pub(super) src_panel: Side,
     /// Running detached ('b' in the progress dialog): the dialog is
     /// hidden, the panels stay interactive, asks pull it back up.
     pub background: bool,

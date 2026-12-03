@@ -173,6 +173,7 @@ mod panel;
 mod reload;
 mod repo;
 mod search;
+mod side;
 mod term;
 mod viewer;
 mod watch;
@@ -185,6 +186,7 @@ pub use forms::*;
 pub use jobs::*;
 pub use macros::{Expanded, Macros, expand_template};
 pub use menus::*;
+pub use side::Side;
 pub use term::*;
 pub use viewer::*;
 use viewer::{viewer_scroll, viewer_search};
@@ -323,7 +325,7 @@ pub enum Action {
     DiskUsage,
     /// Give one panel the whole screen by hiding the other; again
     /// brings it back. The index is the panel to hide.
-    HidePanel(usize),
+    HidePanel(Side),
     /// M-Del: overwrite, then delete.
     Wipe,
     /// C-g: run one command per marked file.
@@ -339,7 +341,7 @@ pub enum Action {
     VerifyChecksum,
     /// Far's M-F1 / M-F2: the list of everywhere this *named* panel can
     /// go - the open connections and archives, and what is mounted.
-    Drives(usize),
+    Drives(Side),
     Delete,
     DeletePerm,
     SelectGroup,
@@ -677,7 +679,7 @@ pub struct App {
     files: AppFiles,
     pub panels: [Panel; 2],
     pub table_states: [TableState; 2],
-    pub active: usize,
+    pub active: Side,
     pub status: Option<String>,
     /// Rows visible inside a panel; updated on every draw, drives PgUp/PgDn.
     pub panel_rows: usize,
@@ -754,7 +756,7 @@ pub struct App {
     /// asked for.
     du_queue: std::collections::VecDeque<DuNext>,
     /// A panel hidden outright with C-F1 / C-F2.
-    hidden: Option<usize>,
+    hidden: Option<Side>,
     /// The marks each panel had before the last thing that cleared
     /// them, for `C-x m`.
     marks_before: [Option<std::collections::HashSet<std::ffi::OsString>>; 2],
@@ -988,7 +990,7 @@ impl App {
             files,
             panels: [left, right],
             table_states: [TableState::default(), TableState::default()],
-            active: 0,
+            active: Side::Left,
             status,
             panel_rows: 1,
             dialog: None,
@@ -1048,8 +1050,8 @@ impl App {
             du_seen: [None, None],
             du_cache: std::collections::HashMap::new(),
             git_scanners: [
-                git::Scanner::new(0, git_tx.clone()),
-                git::Scanner::new(1, git_tx),
+                git::Scanner::new(Side::Left, git_tx.clone()),
+                git::Scanner::new(Side::Right, git_tx),
             ],
             git_rx,
             // what the file said, apart from the command line's flags,
@@ -1404,7 +1406,7 @@ impl App {
     }
 
     fn poll_loads(&mut self) {
-        for i in 0..2 {
+        for i in Side::BOTH {
             match self.panels[i].poll_pending() {
                 Some(Err(err)) => {
                     self.status = Some(format!(" {err} "));
@@ -1431,7 +1433,7 @@ impl App {
     /// A tree panel looks again around its selection after something
     /// changed the directories under it.
     pub(super) fn refresh_trees(&mut self) {
-        for side in [0, 1] {
+        for side in Side::BOTH {
             if self.panels[side].list_mode == ListMode::Tree
                 && let Some(tree) = self.trees[side].as_mut()
             {

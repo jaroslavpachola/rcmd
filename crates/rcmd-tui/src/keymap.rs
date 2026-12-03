@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use rcmd_core::panel::{ListMode, SortKey};
 
-use crate::app::Action;
+use crate::app::{Action, Side};
 
 pub type Keymap = HashMap<(KeyCode, KeyModifiers), Action>;
 
@@ -252,10 +252,10 @@ pub const ACTIONS: &[(&str, Action)] = &[
     ("file-history", Action::FileHistory),
     ("checksum", Action::Checksum),
     ("verify-checksum", Action::VerifyChecksum),
-    ("hide-left", Action::HidePanel(0)),
-    ("hide-right", Action::HidePanel(1)),
-    ("drives-left", Action::Drives(0)),
-    ("drives-right", Action::Drives(1)),
+    ("hide-left", Action::HidePanel(Side::Left)),
+    ("hide-right", Action::HidePanel(Side::Right)),
+    ("drives-left", Action::Drives(Side::Left)),
+    ("drives-right", Action::Drives(Side::Right)),
     ("mkdir", Action::Mkdir),
     ("delete", Action::Delete),
     ("delete-perm", Action::DeletePerm),

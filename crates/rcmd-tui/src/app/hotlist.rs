@@ -8,7 +8,7 @@ impl App {
     /// arrival, not once per redraw, which is what `visited` is for.
     pub(super) fn note_visits(&mut self) {
         let now = Self::unix_now();
-        for at in 0..2 {
+        for at in Side::BOTH {
             let here = self.panels[at].display_path();
             if here == self.visited[at] || self.panels[at].is_loading() {
                 continue;

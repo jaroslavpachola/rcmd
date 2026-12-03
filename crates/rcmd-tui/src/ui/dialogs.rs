@@ -1869,8 +1869,8 @@ pub(super) fn draw_filters(
         frame,
         centered(64, shown as u16 + 2, frame.area()),
         match d.panel {
-            0 => " Filter sets (left panel) ",
-            _ => " Filter sets (right panel) ",
+            Side::Left => " Filter sets (left panel) ",
+            Side::Right => " Filter sets (right panel) ",
         },
         base,
     );
@@ -1940,8 +1940,8 @@ pub(super) fn draw_sort_groups(
         Line::from(format!("{text:<width$}")).style(if focused { sel } else { base })
     };
     let side = match d.panel {
-        0 => "left",
-        _ => "right",
+        Side::Left => "left",
+        Side::Right => "right",
     };
     frame.render_widget(
         row_text(

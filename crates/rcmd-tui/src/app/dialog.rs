@@ -1880,7 +1880,7 @@ impl App {
     fn apply_options(&mut self, d: &OptionsDialog) {
         let before = self.config.clone();
         let show_hidden = d.get(Opt::Hidden);
-        for i in 0..2 {
+        for i in Side::BOTH {
             if self.panels[i].show_hidden != show_hidden
                 && let Err(err) = self.panels[i].toggle_hidden()
             {

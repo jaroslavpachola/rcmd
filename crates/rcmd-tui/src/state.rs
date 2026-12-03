@@ -465,7 +465,7 @@ pub fn save_session(app: &crate::app::App) -> Result<()> {
     // where the panel that is not active ended up, for the next start.
     // Only a local directory: reconnecting an sftp:// panel unasked, at
     // startup, is not a favour
-    let other = &app.panels[app.active ^ 1];
+    let other = &app.panels[app.active.other()];
     let other_dir = (other.is_local() && other.archive.is_none())
         .then(|| other.local_cwd().display().to_string());
     let now = std::time::SystemTime::now()

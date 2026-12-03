@@ -327,18 +327,17 @@ impl App {
     /// [`MENUS`] shaped to the panels: Left and Right to their own,
     /// the rest to the one with the focus.
     pub fn menus(&self) -> Menus {
-        let repo: Vec<bool> = self
+        let repo: [bool; 2] = self
             .panels
-            .iter()
-            .map(|p| p.is_local() && p.archive.is_none() && git::in_work_tree(&p.local_cwd()))
-            .collect();
+            .each_ref()
+            .map(|p| p.is_local() && p.archive.is_none() && git::in_work_tree(&p.local_cwd()));
         MENUS
             .iter()
             .enumerate()
             .map(|(i, (title, entries))| {
                 let side = match i {
-                    LEFT_MENU => 0,
-                    RIGHT_MENU => 1,
+                    LEFT_MENU => Side::Left,
+                    RIGHT_MENU => Side::Right,
                     _ => self.active,
                 };
                 (*title, contextual(entries, &self.panels[side], repo[side]))

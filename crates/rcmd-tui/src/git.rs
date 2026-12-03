@@ -6,6 +6,7 @@
 //! Without the feature the module still compiles and [`scan`] returns
 //! `None`, keeping the call sites free of `#[cfg]`.
 
+use crate::app::Side;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ pub struct GitStatus {
 /// A finished scan.
 pub struct Scanned {
     /// The panel side that asked.
-    pub side: usize,
+    pub side: Side,
     pub dir: PathBuf,
     /// `None` outside a repository.
     pub status: Option<GitStatus>,
@@ -47,13 +48,13 @@ struct Slot {
 
 impl Scanner {
     /// Start the side's thread, which hands what it finds to `results`.
-    pub fn new(side: usize, results: std::sync::mpsc::Sender<Scanned>) -> Scanner {
+    pub fn new(side: Side, results: std::sync::mpsc::Sender<Scanned>) -> Scanner {
         Scanner::with(side, results, scan)
     }
 
     /// [`Scanner::new`] with the scan given, for a test to watch.
     fn with(
-        side: usize,
+        side: Side,
         results: std::sync::mpsc::Sender<Scanned>,
         scan: impl Fn(&Path) -> Option<GitStatus> + Send + 'static,
     ) -> Scanner {
@@ -703,7 +704,7 @@ mod index_tests {
         let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
         let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
         let gate = std::sync::Mutex::new((started_tx, gate_rx));
-        let scanner = Scanner::with(1, tx, move |_| {
+        let scanner = Scanner::with(Side::Right, tx, move |_| {
             // each scan says it has begun, then waits to be let through
             let gate = gate.lock().unwrap();
             let _ = gate.0.send(());
@@ -724,7 +725,10 @@ mod index_tests {
             .collect();
         assert_eq!(
             got,
-            [(1, PathBuf::from("/first")), (1, PathBuf::from("/third"))]
+            [
+                (Side::Right, PathBuf::from("/first")),
+                (Side::Right, PathBuf::from("/third"))
+            ]
         );
         // and nothing for the second: the third's scan has begun, and
         // nothing more was asked

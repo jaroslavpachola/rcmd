@@ -170,7 +170,7 @@ pub enum InputAction {
 /// interactive question currently shown (host key / password).
 pub struct ConnectState {
     pub(super) handle: ConnectHandle,
-    pub(super) panel: usize,
+    pub(super) panel: Side,
     pub ask: Option<ConnectAsk>,
     /// A saved connection whose password the keyring keeps: the
     /// keyring's name for it, whether the keyring was already asked,
@@ -417,7 +417,7 @@ impl FindDialog {
 /// `panel`'s panelized listing, where the setting says so.
 pub struct FindState {
     pub handle: FindHandle,
-    pub panel: usize,
+    pub panel: Side,
     pub count: usize,
     /// Matches go to [`Dialog::FindResults`] rather than to the panel.
     pub window: bool,
@@ -533,7 +533,7 @@ impl FindResults {
 /// panel entries as the lines arrive.
 pub(super) struct PanelizeJob {
     pub(super) rx: std::sync::mpsc::Receiver<PanelizeEvent>,
-    pub(super) panel: usize,
+    pub(super) panel: Side,
     pub(super) count: usize,
     pub(super) cancel: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -1377,7 +1377,7 @@ pub struct FiltersDialog {
     pub on: Vec<bool>,
     pub row: usize,
     /// Which panel it applies to - the active one when it opened.
-    pub panel: usize,
+    pub panel: Side,
 }
 
 /// F9 > Left/Right > Group by kind of file: whether the panel keeps to
@@ -1396,7 +1396,7 @@ pub struct SortGroupsDialog {
     pub ok: bool,
     /// The panel it opened on: the one whose cursor `+` reads, and
     /// whose switch it is.
-    pub panel: usize,
+    pub panel: Side,
 }
 
 impl SortGroupsDialog {
@@ -1422,7 +1422,7 @@ pub struct VfsDialog {
     pub selected: usize,
     /// Which panel Enter moves. `C-x a` targets the active one; Far's
     /// M-F1 and M-F2 name a side outright.
-    pub panel: usize,
+    pub panel: Side,
 }
 
 /// The confirmation step of a bulk rename - nothing has touched the

@@ -73,7 +73,10 @@ impl App {
             return;
         }
         // dragging a panel's scrollbar walks the cursor with it
-        for (side, area) in [(0, self.areas.left), (1, self.areas.right)] {
+        for (side, area) in [
+            (Side::Left, self.areas.left),
+            (Side::Right, self.areas.right),
+        ] {
             if let Some(index) = self.scrollbar_entry(side, area, x, y) {
                 self.active = side;
                 self.panels[side].cursor = index;
@@ -91,12 +94,9 @@ impl App {
     /// to the panel they landed on (the active one, if neither).
     pub fn drop_paths(&mut self, paths: Vec<PathBuf>, x: u16, y: u16) {
         let pos = Position { x, y };
-        let side = [0, 1]
+        let side = Side::BOTH
             .into_iter()
-            .find(|&side| match side {
-                0 => self.areas.left.contains(pos),
-                _ => self.areas.right.contains(pos),
-            })
+            .find(|&side| self.area_of(side).contains(pos))
             .unwrap_or(self.active);
         let target = self.panels[side].display_path();
         self.open_transfer_of(Carry::Copy, paths);
@@ -135,11 +135,7 @@ impl App {
         if q.hex || !is_image(path) {
             return None;
         }
-        let area = if q.side == 0 {
-            self.areas.left
-        } else {
-            self.areas.right
-        };
+        let area = self.area_of(q.side);
         Some((
             path.clone(),
             Rect {
@@ -215,16 +211,20 @@ impl App {
             self.on_key(KeyEvent::new(KeyCode::F(n), KeyModifiers::NONE));
             return;
         }
-        for side in [0, 1] {
-            let area = if side == 0 {
-                self.areas.left
-            } else {
-                self.areas.right
-            };
+        for side in Side::BOTH {
+            let area = self.area_of(side);
             if area.contains(pos) {
                 self.panel_click(side, area, x, y, double);
                 return;
             }
+        }
+    }
+
+    /// Where a panel was last drawn.
+    fn area_of(&self, side: Side) -> Rect {
+        match side {
+            Side::Left => self.areas.left,
+            Side::Right => self.areas.right,
         }
     }
 
@@ -233,13 +233,13 @@ impl App {
     /// when the status line is - that row *is* the status line, drawn
     /// where mc draws its mini status rather than loose under the
     /// panels.
-    pub fn panel_mini(&self, side: usize) -> bool {
+    pub fn panel_mini(&self, side: Side) -> bool {
         self.config.show_mini_status || (self.config.show_status && self.active == side)
     }
 
     /// The entry a point on panel `side`'s scrollbar stands for: the
     /// top of the bar is the first entry, the bottom the last.
-    fn scrollbar_entry(&self, side: usize, area: Rect, x: u16, y: u16) -> Option<usize> {
+    fn scrollbar_entry(&self, side: Side, area: Rect, x: u16, y: u16) -> Option<usize> {
         if !self.config.scrollbars || self.panels[side].list_mode == ListMode::Tree {
             return None;
         }
@@ -253,7 +253,7 @@ impl App {
         Some((at * (len - 1) + span / 2) / span)
     }
 
-    fn panel_click(&mut self, side: usize, area: Rect, x: u16, y: u16, double: bool) {
+    fn panel_click(&mut self, side: Side, area: Rect, x: u16, y: u16, double: bool) {
         self.active = side;
         if self.pane.as_ref().is_some_and(|p| p.side() == side) {
             return;
@@ -296,7 +296,7 @@ impl App {
 
     /// Which entry of panel `side` is drawn at (x, y), for a listing
     /// (the tree maps its own clicks).
-    fn entry_at(&self, side: usize, area: Rect, x: u16, y: u16) -> Option<usize> {
+    fn entry_at(&self, side: Side, area: Rect, x: u16, y: u16) -> Option<usize> {
         // 2 border+header rows on top, 1 border row at the bottom
         let content_y = area.y + 2;
         if y < content_y || y + 1 >= area.y + area.height {
@@ -336,12 +336,8 @@ impl App {
             return;
         }
         let pos = Position { x, y };
-        for side in [0, 1] {
-            let area = if side == 0 {
-                self.areas.left
-            } else {
-                self.areas.right
-            };
+        for side in Side::BOTH {
+            let area = self.area_of(side);
             if !area.contains(pos) || self.panels[side].list_mode == ListMode::Tree {
                 continue;
             }
@@ -356,7 +352,7 @@ impl App {
     /// Click on the column-header row: sort by that column, a second
     /// click reverses - mirroring the F9 > Sort menu. Column x-ranges
     /// re-derive the table layout (fixed widths + 1 spacing).
-    fn header_click(&mut self, side: usize, area: Rect, x: u16) {
+    fn header_click(&mut self, side: Side, area: Rect, x: u16) {
         let inner_w = area.width.saturating_sub(2) as usize;
         let rel = x.saturating_sub(area.x + 1) as usize;
         if rel >= inner_w {
@@ -532,12 +528,8 @@ impl App {
             return;
         }
         let pos = Position { x, y };
-        for side in [0, 1] {
-            let area = if side == 0 {
-                self.areas.left
-            } else {
-                self.areas.right
-            };
+        for side in Side::BOTH {
+            let area = self.area_of(side);
             if !area.contains(pos) {
                 continue;
             }

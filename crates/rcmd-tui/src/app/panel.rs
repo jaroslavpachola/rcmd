@@ -265,10 +265,10 @@ impl App {
 
     /// Which panel a menu acts on: mc's Left and Right menus act on
     /// their own panel, everything else on whichever has the focus.
-    fn menu_side(menu: usize) -> Option<usize> {
+    fn menu_side(menu: usize) -> Option<Side> {
         match menu {
-            LEFT_MENU => Some(0),
-            RIGHT_MENU => Some(1),
+            LEFT_MENU => Some(Side::Left),
+            RIGHT_MENU => Some(Side::Right),
             _ => None,
         }
     }
@@ -286,7 +286,7 @@ impl App {
     /// and a dialog that acts on a panel other than the focused one is
     /// how you delete the wrong file. mc leaves the focus alone; this
     /// is the one place rcmd would rather be obvious than identical.
-    fn run_action_on(&mut self, side: usize, action: Action) {
+    fn run_action_on(&mut self, side: Side, action: Action) {
         match action {
             // the preview and info panes replace the panel whose menu
             // was used, so the focus goes to the *other* one - the one
@@ -300,23 +300,23 @@ impl App {
         }
     }
 
-    fn quick_view_on(&mut self, side: usize) {
+    fn quick_view_on(&mut self, side: Side) {
         if self.quick_view_side() == Some(side) {
             self.pane = None;
             return;
         }
         self.pane = None;
-        self.active = side ^ 1;
+        self.active = side.other();
         self.toggle_quick_view();
     }
 
-    fn info_on(&mut self, side: usize) {
+    fn info_on(&mut self, side: Side) {
         if self.info_side() == Some(side) {
             self.pane = None;
             return;
         }
         self.pane = None;
-        self.active = side ^ 1;
+        self.active = side.other();
         self.toggle_info();
     }
 
@@ -562,8 +562,8 @@ impl App {
                 self.git_seen.swap(0, 1);
                 self.disk.swap(0, 1);
                 match self.pane.as_mut() {
-                    Some(Pane::Quick(qv)) => qv.side ^= 1,
-                    Some(Pane::Info { side }) => *side ^= 1,
+                    Some(Pane::Quick(qv)) => qv.side = qv.side.other(),
+                    Some(Pane::Info { side }) => *side = side.other(),
                     None => {}
                 }
             }
@@ -752,7 +752,7 @@ impl App {
             return;
         }
         self.pane = Some(Pane::Quick(QuickView {
-            side: self.active ^ 1,
+            side: self.active.other(),
             view: None,
             note: String::new(),
             top: 0,
@@ -774,7 +774,7 @@ impl App {
         let Some(Pane::Quick(qv)) = self.pane.as_mut() else {
             return;
         };
-        let browse = &self.panels[qv.side ^ 1];
+        let browse = &self.panels[qv.side.other()];
         let entry = browse.selected();
         let name = match entry {
             Some(e) if !e.is_parent() && !e.is_dir() => e.name.clone(),
@@ -814,7 +814,7 @@ impl App {
             return;
         }
         self.pane = Some(Pane::Info {
-            side: self.active ^ 1,
+            side: self.active.other(),
         });
     }
 
@@ -888,7 +888,7 @@ impl App {
                 .and_then(|e| e.extra.volume.as_ref())
                 .map(|v| PathBuf::from(&v.point))
             {
-                let other = &mut self.panels[self.active ^ 1];
+                let other = &mut self.panels[self.active.other()];
                 let result = match other.is_local() {
                     true => other.cd(point.clone()),
                     false => other.to_local(point.clone()),
@@ -989,7 +989,7 @@ impl App {
     /// One panel's worth of macro material: the cursor file, the marked
     /// files, and the directory - all shell-quoted, because a filename
     /// is not a word.
-    fn macro_side(&self, side: usize) -> (String, String, String) {
+    fn macro_side(&self, side: Side) -> (String, String, String) {
         let panel = &self.panels[side];
         let file = panel
             .selected()
@@ -1016,14 +1016,14 @@ impl App {
     fn expand_macros_asking(&mut self, template: &str) -> Expanded {
         let material = Macros {
             here: self.macro_side(self.active),
-            there: self.macro_side(self.active ^ 1),
+            there: self.macro_side(self.active.other()),
             clip: clip_file_read().unwrap_or_default(),
         };
         let (expanded, untag) = expand_template(template, &material);
         // untag is in this-panel/other-panel terms; the panels are not
         let mut sides = [false, false];
         sides[self.active] = untag[0];
-        sides[self.active ^ 1] = untag[1];
+        sides[self.active.other()] = untag[1];
         self.spend_marks(sides);
         expanded
     }
@@ -1031,7 +1031,7 @@ impl App {
     /// `%u` / `%U`: the marks go once the command has them, which is
     /// mc's rule and the difference between those and `%t` / `%T`.
     fn spend_marks(&mut self, untag: [bool; 2]) {
-        for (at, want) in untag.into_iter().enumerate() {
+        for (at, want) in Side::BOTH.into_iter().zip(untag) {
             if want {
                 self.remember_marks(at);
                 self.panels[at].marked.clear();
@@ -1190,7 +1190,7 @@ impl App {
         rcmd_core::usermenu::FileKind,
         bool,
     ) {
-        let side = |i: usize| {
+        let side = |i: Side| {
             let panel = &self.panels[i];
             let entry = panel.selected().filter(|e| !e.is_parent());
             let name = entry.map(|e| panel.name_of(e)).unwrap_or_default();
@@ -1199,7 +1199,7 @@ impl App {
             (name, panel.display_path(), kind, marked)
         };
         let (file, dir, kind, tagged) = side(self.active);
-        let (other_file, other_dir, other_kind, other_tagged) = side(self.active ^ 1);
+        let (other_file, other_dir, other_kind, other_tagged) = side(self.active.other());
         (
             file,
             dir,
@@ -1236,7 +1236,7 @@ impl App {
         } else {
             active.cwd.clone()
         };
-        let other = &mut self.panels[self.active ^ 1];
+        let other = &mut self.panels[self.active.other()];
         let result = if other.is_local() {
             other.cd(target)
         } else {
@@ -1278,7 +1278,7 @@ impl App {
     /// calls the second half the drive menu and keeps it on M-F1/M-F2,
     /// which is why those name a side rather than taking the active
     /// one.
-    fn open_vfs_list(&mut self, panel: usize) {
+    fn open_vfs_list(&mut self, panel: Side) {
         let rows = self.vfs_rows();
         self.dialog = Some(Dialog::Vfs(VfsDialog {
             rows,
@@ -1288,7 +1288,7 @@ impl App {
     }
 
     /// Move one named panel, which is not always the active one.
-    pub(super) fn navigate_panel(&mut self, at: usize, target: &str) {
+    pub(super) fn navigate_panel(&mut self, at: Side, target: &str) {
         if is_remote_url(target) {
             self.active = at;
             self.connect_remote(target);
@@ -1497,7 +1497,7 @@ impl App {
             return;
         }
         let dir = shell_quote(&panel.local_cwd().to_string_lossy());
-        let there = self.macro_side(self.active ^ 1);
+        let there = self.macro_side(self.active.other());
         let clip = clip_file_read().unwrap_or_default();
         let mut lines = Vec::with_capacity(names.len());
         for name in names {
@@ -1518,20 +1518,20 @@ impl App {
     /// C-F1 / C-F2: hide a panel, and give the screen to the other.
     /// The hidden one keeps its directory, its marks and its listing -
     /// it is not showing, which is not the same as not being there.
-    fn hide_panel(&mut self, at: usize) {
+    fn hide_panel(&mut self, at: Side) {
         self.hidden = match self.hidden {
             Some(was) if was == at => None,
             _ => Some(at),
         };
         // never leave the focus on a panel nobody can see
         if self.hidden == Some(self.active) {
-            self.active ^= 1;
+            self.active = self.active.other();
         }
         self.dirty = true;
     }
 
     /// Which panel is hidden, if any.
-    pub fn hidden_panel(&self) -> Option<usize> {
+    pub fn hidden_panel(&self) -> Option<Side> {
         self.hidden
     }
 
@@ -1582,7 +1582,7 @@ impl App {
     }
 
     /// Remember what is marked before something clears it.
-    pub(super) fn remember_marks(&mut self, at: usize) {
+    pub(super) fn remember_marks(&mut self, at: Side) {
         let marked = &self.panels[at].marked;
         if !marked.is_empty() {
             self.marks_before[at] = Some(marked.clone());
@@ -1733,8 +1733,8 @@ impl App {
         }
         let diff =
             compare::compare_listings(&self.panels[0].entries, &self.panels[1].entries, mode);
-        self.remember_marks(0);
-        self.remember_marks(1);
+        self.remember_marks(Side::Left);
+        self.remember_marks(Side::Right);
         self.panels[0].marked.clear();
         self.panels[1].marked.clear();
         for name in &diff.left {
@@ -2275,7 +2275,7 @@ impl App {
     /// archive whose top level is forty files does not spill them over
     /// what is already there.
     fn extract_archives(&mut self) {
-        if !self.panels[self.active].is_local() || !self.panels[self.active ^ 1].is_local() {
+        if !self.panels[self.active].is_local() || !self.panels[self.active.other()].is_local() {
             self.status = Some(" extract works between two local panels ".into());
             return;
         }
@@ -2288,7 +2288,7 @@ impl App {
             self.status = Some(" no archive marked or under the cursor ".into());
             return;
         }
-        let dest_dir = self.panels[self.active ^ 1].local_cwd();
+        let dest_dir = self.panels[self.active.other()].local_cwd();
         for archive in archives {
             let name = archive.file_name().unwrap_or_default();
             let stem = rcmd_core::vfs::archive_stem(name).unwrap_or_else(|| "extracted".into());
@@ -2465,7 +2465,7 @@ impl App {
             let rows = qv.rows.max(1);
             let page = rows.saturating_sub(1).max(1);
             match key.code {
-                KeyCode::Tab | KeyCode::BackTab => self.active ^= 1,
+                KeyCode::Tab | KeyCode::BackTab => self.active = self.active.other(),
                 KeyCode::F(4) => {
                     qv.hex = !qv.hex;
                     qv.top = 0;
@@ -2560,7 +2560,7 @@ impl App {
         // Focused info pane: nothing to scroll - Tab back or quit.
         if self.info_side() == Some(self.active) {
             match key.code {
-                KeyCode::Tab | KeyCode::BackTab => self.active ^= 1,
+                KeyCode::Tab | KeyCode::BackTab => self.active = self.active.other(),
                 KeyCode::F(10) => self.quit = true,
                 _ => {}
             }
@@ -2575,7 +2575,7 @@ impl App {
                 return;
             }
             KeyCode::Tab | KeyCode::BackTab => {
-                self.active ^= 1;
+                self.active = self.active.other();
                 return;
             }
             KeyCode::Up if !alt => {
@@ -2902,7 +2902,7 @@ impl App {
         }
         let in_archive = self.panels[self.active].archive.is_some();
         let verb = if is_move { "Move" } else { "Copy" };
-        let other = &self.panels[self.active ^ 1];
+        let other = &self.panels[self.active.other()];
         // a remote or archive panel on the other side prefills its
         // virtual path - accepting it uploads / packs into the zip
         // moving inside an archive is a rename, so the bare name is the
@@ -3450,7 +3450,7 @@ impl App {
         }
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "archive".into());
-        let other = &self.panels[self.active ^ 1];
+        let other = &self.panels[self.active.other()];
         let dir = match other.is_local() {
             true => other.local_cwd(),
             false => self.panels[self.active].local_cwd(),
@@ -3556,7 +3556,7 @@ impl App {
 
     /// A panel in tree mode needs its figure; leaving the mode drops
     /// it, so coming back starts from wherever the panel has got to.
-    fn sync_tree(&mut self, side: usize) {
+    fn sync_tree(&mut self, side: Side) {
         if self.panels[side].list_mode != ListMode::Tree {
             self.trees[side] = None;
             return;
@@ -3578,7 +3578,7 @@ impl App {
         else {
             return;
         };
-        let other = &mut self.panels[self.active ^ 1];
+        let other = &mut self.panels[self.active.other()];
         let result = if other.is_local() {
             other.cd(path)
         } else {
