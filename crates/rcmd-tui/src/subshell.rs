@@ -53,6 +53,13 @@ const QUIET: Duration = Duration::from_millis(100);
 /// (covers the window before the command's process group takes over).
 const FED_GUARD: Duration = Duration::from_millis(200);
 
+/// How long keys fed to a shell that reads none are retried before
+/// they are let go.
+const FEED_DEADLINE: Duration = Duration::from_secs(2);
+
+/// How long a shell sent SIGHUP has to end before it is killed.
+const HANGUP_GRACE: Duration = Duration::from_millis(300);
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Bash,
@@ -371,7 +378,7 @@ impl Subshell {
 
     /// Raw keyboard passthrough into the shell's pty.
     pub fn feed(&mut self, bytes: &[u8]) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + FEED_DEADLINE;
         let mut off = 0;
         while off < bytes.len() && Instant::now() < deadline {
             // SAFETY: write reads `bytes.len() - off` bytes from the
@@ -483,7 +490,7 @@ impl Drop for Subshell {
             // SAFETY: kill takes any pid; this one is our child, not yet
             // reaped, so not yet another process's
             unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGHUP) };
-            let deadline = Instant::now() + Duration::from_millis(300);
+            let deadline = Instant::now() + HANGUP_GRACE;
             while Instant::now() < deadline {
                 if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
                     break;

@@ -37,6 +37,10 @@ pub struct Request {
 /// The verbs whose request carries a list after its line.
 const TAKES_DATA: &[&str] = &["panelize", "menu"];
 
+/// How long a client waits for a command's answer, one that does not
+/// ask the user, before it is told there is none.
+const REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The verbs a person answers, not rcmd: no timeout on those.
 const ASKS_THE_USER: &[&str] = &["prompt", "menu"];
 
@@ -158,7 +162,7 @@ fn handle(mut stream: UnixStream, tx: &Sender<Request>) -> Result<()> {
             .unwrap_or_else(|_| "error: cancelled".to_string()),
         // anything else that never answers must not wedge the client
         false => answer
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(REPLY_TIMEOUT)
             .unwrap_or_else(|_| "error: no answer".to_string()),
     };
     let _ = writeln!(stream, "{answer}");

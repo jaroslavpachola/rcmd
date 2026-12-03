@@ -43,6 +43,23 @@ use crate::{config, git, keymap, state, ui};
 /// flagged still turns up.
 const IDLE_FRAME: Duration = Duration::from_secs(2);
 
+/// How long the loop waits for a key: briefly while a job, a search or
+/// a reload is under way and has something to show, longer when idle.
+/// The window repaints on the same two.
+pub const BUSY_POLL: Duration = Duration::from_millis(50);
+pub const IDLE_POLL: Duration = Duration::from_millis(500);
+
+/// A watched directory reloads after this long without another change,
+/// or at the latest this long after the first of a burst.
+const WATCH_QUIET: Duration = Duration::from_millis(250);
+const WATCH_LONGEST: Duration = Duration::from_secs(2);
+
+/// Two clicks on one cell within this are a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
+/// How old a panel's free-space figure may grow before it is asked again.
+const FREE_SPACE_AGE: Duration = Duration::from_secs(3);
+
 /// Fallback for `esc_timeout_ms`: how long a lone Esc waits for its
 /// follow-up key before acting as a plain Escape (MC's meta prefix).
 /// Short, so "Esc clears the command line" feels immediate; raise it in
@@ -4356,11 +4373,7 @@ impl App {
                 self.dirty = false;
                 last_frame = Instant::now();
             }
-            let timeout = if busy {
-                Duration::from_millis(50)
-            } else {
-                Duration::from_millis(500)
-            };
+            let timeout = if busy { BUSY_POLL } else { IDLE_POLL };
             if event::poll(timeout)? {
                 // whatever the event turns out to be, the screen may
                 // answer it
@@ -4531,8 +4544,7 @@ impl App {
         for i in 0..2 {
             let fire = match (watch.dirty[i], watch.last[i]) {
                 (Some(first), Some(last)) => {
-                    last.elapsed() >= Duration::from_millis(250)
-                        || first.elapsed() >= Duration::from_secs(2)
+                    last.elapsed() >= WATCH_QUIET || first.elapsed() >= WATCH_LONGEST
                 }
                 _ => false,
             };
@@ -4848,9 +4860,7 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 let now = Instant::now();
                 let double = self.last_click.is_some_and(|(at, x, y)| {
-                    x == mouse.column
-                        && y == mouse.row
-                        && now.duration_since(at) < Duration::from_millis(500)
+                    x == mouse.column && y == mouse.row && now.duration_since(at) < DOUBLE_CLICK
                 });
                 self.last_click = if double {
                     None
@@ -5638,7 +5648,7 @@ impl App {
                 continue;
             }
             let stale = match &self.disk[side] {
-                Some((dir, at, _)) => dir != &panel.cwd || at.elapsed() > Duration::from_secs(3),
+                Some((dir, at, _)) => dir != &panel.cwd || at.elapsed() > FREE_SPACE_AGE,
                 None => true,
             };
             if stale {

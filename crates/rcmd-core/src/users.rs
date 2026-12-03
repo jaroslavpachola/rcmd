@@ -185,14 +185,17 @@ fn finish_list(mut list: Vec<(u32, String)>) -> Vec<(u32, String)> {
 /// ERANGE, and with a fixed buffer the group showed as its number and
 /// chown by its name failed. `call` returns the error number it got.
 fn with_buffer<T>(mut call: impl FnMut(&mut [u8]) -> Result<Option<T>, i32>) -> Option<T> {
-    let mut len = 4096;
+    // enough for any local entry; four times more each time it is not
+    const FIRST: usize = 4096;
+    // past any real entry: a lookup still short of room there is not
+    // going to fit
+    const LAST: usize = 1 << 24;
+    let mut len = FIRST;
     loop {
         let mut buf = vec![0u8; len];
         match call(&mut buf) {
             Ok(found) => return found,
-            // 16 MB is past any real entry: a lookup still short of room
-            // there is not going to fit
-            Err(libc::ERANGE) if len < 1 << 24 => len *= 4,
+            Err(libc::ERANGE) if len < LAST => len *= 4,
             Err(_) => return None,
         }
     }

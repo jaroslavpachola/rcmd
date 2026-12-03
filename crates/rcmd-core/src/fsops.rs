@@ -21,6 +21,9 @@ use crate::vfs::FsProvider;
 
 const CHUNK: usize = 256 * 1024;
 
+/// How often a paused or held job looks whether it may go on.
+const HOLD_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
 #[derive(Debug)]
 pub enum JobEvent {
     /// Totals from the pre-scan (bytes is 0 for move/delete jobs).
@@ -1339,7 +1342,7 @@ impl Ctx {
     /// loop asks this between one piece of work and the next.
     fn cancelled(&self) -> bool {
         while self.pause.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
-            thread::sleep(std::time::Duration::from_millis(50));
+            thread::sleep(HOLD_POLL);
         }
         self.cancel.load(Ordering::Relaxed)
     }
@@ -1579,7 +1582,7 @@ fn spawn_with(
     let worker_held = held.clone();
     let thread = thread::spawn(move || {
         while worker_held.load(Ordering::Relaxed) && !worker_cancel.load(Ordering::Relaxed) {
-            thread::sleep(std::time::Duration::from_millis(50));
+            thread::sleep(HOLD_POLL);
         }
         let mut ctx = Ctx {
             tx: event_tx,

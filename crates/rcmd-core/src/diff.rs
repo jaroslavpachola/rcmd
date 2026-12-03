@@ -276,10 +276,14 @@ fn tokens(line: &str) -> Vec<(&str, Range<usize>)> {
     out
 }
 
+/// How far into a file the binary test looks: 8 KiB, as `diff` and
+/// `git` do.
+pub const BINARY_SNIFF: usize = 8192;
+
 /// Whether bytes look like something other than text: a NUL in the
-/// first 8 KiB, which is `diff`'s and `git`'s test too.
+/// first [`BINARY_SNIFF`] bytes, which is `diff`'s and `git`'s test too.
 pub fn is_binary(bytes: &[u8]) -> bool {
-    bytes[..bytes.len().min(8192)].contains(&0)
+    bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0)
 }
 
 enum Edit {

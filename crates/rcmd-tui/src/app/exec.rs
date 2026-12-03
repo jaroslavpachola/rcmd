@@ -248,9 +248,7 @@ impl App {
                     sub.feed_line(&cmd);
                     session.awaiting = true;
                 }
-            } else if since.elapsed() > Duration::from_secs(30) {
-                // cold-start compinit can take a long while; the
-                // user watches the shell boot and can Ctrl+O out
+            } else if since.elapsed() > START_WAIT {
                 session.start_wait = None;
                 session.pending_cmd = None;
                 bytes.extend_from_slice(
@@ -260,7 +258,7 @@ impl App {
             }
         }
         if let Some(since) = session.cd_wait
-            && (sub.ready() || since.elapsed() > Duration::from_secs(2))
+            && (sub.ready() || since.elapsed() > CD_WAIT)
         {
             session.cd_wait = None;
             if let Some(cmd) = session.pending_cmd.take() {
@@ -429,6 +427,15 @@ impl App {
         Ok(())
     }
 }
+
+/// How long a command typed before the subshell's first prompt waits
+/// for it: a cold-start compinit can take a long while, and the user
+/// watches the shell boot and can Ctrl+O out.
+const START_WAIT: Duration = Duration::from_secs(30);
+
+/// How long a command typed with the subshell on waits for the shell's
+/// `cd` to the panel's directory to come back before it goes anyway.
+const CD_WAIT: Duration = Duration::from_secs(2);
 
 /// The terminal's job-control signals rcmd ignores while a command it
 /// runs has the terminal: Ctrl+C and Ctrl+Z are the command's, and

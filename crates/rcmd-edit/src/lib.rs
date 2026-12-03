@@ -246,7 +246,10 @@ impl Editor {
         charset: Option<&'static encoding_rs::Encoding>,
     ) -> io::Result<Editor> {
         let bytes = std::fs::read(path)?;
-        if bytes[..bytes.len().min(8192)].contains(&0) {
+        // a NUL in the first 8 KiB, the test diff and git make
+        // (rcmd_core::diff::BINARY_SNIFF, which this crate does not see)
+        const BINARY_SNIFF: usize = 8192;
+        if bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "binary file - use the F3 viewer",

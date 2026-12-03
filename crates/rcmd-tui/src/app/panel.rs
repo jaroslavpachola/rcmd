@@ -3481,7 +3481,8 @@ impl App {
         });
         // a process takes a moment to end; the listing waits a little
         // for the ones signalled, so they are gone from it when it can
-        let deadline = Instant::now() + Duration::from_millis(500);
+        const END_WAIT: Duration = Duration::from_millis(500);
+        let deadline = Instant::now() + END_WAIT;
         while Instant::now() < deadline && !paths.iter().all(|p| procs.has_ended(p)) {
             std::thread::sleep(Duration::from_millis(25));
         }

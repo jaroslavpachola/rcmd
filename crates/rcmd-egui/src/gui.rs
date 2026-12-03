@@ -599,7 +599,10 @@ impl eframe::App for Gui {
         // The poll timeout, spelled as a wake-up. An idle rcmd in a
         // terminal wakes twice a second to check its channels; so does
         // this, and for the same reason it costs nothing.
-        ctx.request_repaint_after(Duration::from_millis(if busy { 50 } else { 500 }));
+        ctx.request_repaint_after(match busy {
+            true => rcmd_tui::app::BUSY_POLL,
+            false => rcmd_tui::app::IDLE_POLL,
+        });
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
