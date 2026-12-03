@@ -3958,13 +3958,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("tagged.txt");
         fs::write(&src, b"x").unwrap();
-        let path = std::ffi::CString::new(src.as_os_str().as_encoded_bytes()).unwrap();
         let name = c"user.rcmd-test";
-        let set =
-            unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), b"kept".as_ptr().cast(), 4, 0) };
-        if set != 0 {
+        use std::os::fd::AsRawFd;
+        let file = fs::File::open(&src).unwrap();
+        if !crate::attrs::set_value(file.as_raw_fd(), name, b"kept") {
             return; // this filesystem takes no user attributes
         }
+        drop(file);
         let out = tmp.path().join("out");
         fs::create_dir(&out).unwrap();
         let res = run(
@@ -3974,11 +3974,11 @@ mod tests {
         assert!(!res.aborted);
         let copy =
             std::ffi::CString::new(out.join("tagged.txt").as_os_str().as_encoded_bytes()).unwrap();
-        let mut value = [0u8; 16];
-        let n =
-            unsafe { libc::getxattr(copy.as_ptr(), name.as_ptr(), value.as_mut_ptr().cast(), 16) };
-        assert_eq!(n, 4, "the attribute did not come along");
-        assert_eq!(&value[..4], b"kept");
+        assert_eq!(
+            crate::attrs::value(&copy, name).as_deref(),
+            Some(&b"kept"[..]),
+            "the attribute did not come along"
+        );
     }
 
     /// A copy that cannot fit says so before it writes a byte, rather
