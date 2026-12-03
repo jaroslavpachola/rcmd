@@ -21,9 +21,6 @@ use crate::vfs::FsProvider;
 
 const CHUNK: usize = 256 * 1024;
 
-/// How often a paused or held job looks whether it may go on.
-const HOLD_POLL: std::time::Duration = std::time::Duration::from_millis(50);
-
 #[derive(Debug)]
 pub enum JobEvent {
     /// Totals from the pre-scan (bytes is 0 for move/delete jobs).
@@ -239,35 +236,79 @@ enum Policy {
 pub struct JobHandle {
     pub events: Receiver<JobEvent>,
     pub replies: Sender<Reply>,
-    cancel: Arc<AtomicBool>,
+    flags: Arc<JobFlags>,
+    pub thread: Option<JoinHandle<()>>,
+}
+
+/// What the UI tells a running job, and the bell that wakes a job
+/// waiting on it. The flags are atomics, read between one piece of work
+/// and the next without a lock; every change rings the bell, so a
+/// paused or held job sleeps until there is something to wake for -
+/// where it looked again every 50 ms.
+#[derive(Default)]
+struct JobFlags {
+    cancel: AtomicBool,
     /// Paused: the job stops at its next look at `cancel`, which every
     /// loop in here makes between one piece of work and the next.
-    pause: Arc<AtomicBool>,
+    pause: AtomicBool,
     /// Held: queued behind another job, and not begun.
-    held: Arc<AtomicBool>,
-    pub thread: Option<JoinHandle<()>>,
+    held: AtomicBool,
+    bell: std::sync::Mutex<()>,
+    rung: std::sync::Condvar,
+}
+
+impl JobFlags {
+    /// Set `flag` and wake whoever waits. The store comes before the
+    /// lock, and a waiter checks under it, so no change slips between
+    /// a waiter's look and its sleep.
+    fn set(&self, flag: &AtomicBool, on: bool) {
+        flag.store(on, Ordering::Relaxed);
+        let _bell = self
+            .bell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.rung.notify_all();
+    }
+
+    /// Sleep while `stay` holds, waking at each change.
+    fn wait_while(&self, stay: impl Fn(&JobFlags) -> bool) {
+        let mut bell = self
+            .bell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while stay(self) {
+            bell = self
+                .rung
+                .wait(bell)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    fn is(flag: &AtomicBool) -> bool {
+        flag.load(Ordering::Relaxed)
+    }
 }
 
 impl JobHandle {
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.flags.set(&self.flags.cancel, true);
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.pause.store(paused, Ordering::Relaxed);
+        self.flags.set(&self.flags.pause, paused);
     }
 
     pub fn is_paused(&self) -> bool {
-        self.pause.load(Ordering::Relaxed)
+        JobFlags::is(&self.flags.pause)
     }
 
     /// Let a held job begin.
     pub fn release(&self) {
-        self.held.store(false, Ordering::Relaxed);
+        self.flags.set(&self.flags.held, false);
     }
 
     pub fn is_held(&self) -> bool {
-        self.held.load(Ordering::Relaxed)
+        JobFlags::is(&self.flags.held)
     }
 }
 
@@ -1316,8 +1357,7 @@ enum CopyErr {
 struct Ctx {
     tx: Sender<JobEvent>,
     rx: Receiver<Reply>,
-    cancel: Arc<AtomicBool>,
-    pause: Arc<AtomicBool>,
+    flags: Arc<JobFlags>,
     files_done: u64,
     bytes_done: u64,
     skipped: u64,
@@ -1341,10 +1381,13 @@ impl Ctx {
     /// Whether to stop - and the place a paused job waits, since every
     /// loop asks this between one piece of work and the next.
     fn cancelled(&self) -> bool {
-        while self.pause.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
-            thread::sleep(HOLD_POLL);
+        let flags = &*self.flags;
+        // the lock only for a job that is paused: every other look is
+        // the atomic's alone
+        if JobFlags::is(&flags.pause) {
+            flags.wait_while(|f| JobFlags::is(&f.pause) && !JobFlags::is(&f.cancel));
         }
-        self.cancel.load(Ordering::Relaxed)
+        JobFlags::is(&flags.cancel)
     }
 
     /// Report a move that can be undone. `clean` is false where the
@@ -1371,7 +1414,7 @@ impl Ctx {
             file_total: self.file_total,
         });
         if sent.is_err() {
-            self.cancel.store(true, Ordering::Relaxed);
+            self.flags.set(&self.flags.cancel, true);
         }
     }
 
@@ -1574,21 +1617,17 @@ fn spawn_with(
 ) -> JobHandle {
     let (event_tx, event_rx) = mpsc::channel();
     let (reply_tx, reply_rx) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = cancel.clone();
-    let pause = Arc::new(AtomicBool::new(false));
-    let worker_pause = pause.clone();
-    let held = Arc::new(AtomicBool::new(HOLD.with(std::cell::Cell::get)));
-    let worker_held = held.clone();
+    let flags = Arc::new(JobFlags {
+        held: AtomicBool::new(HOLD.with(std::cell::Cell::get)),
+        ..JobFlags::default()
+    });
+    let worker_flags = flags.clone();
     let thread = thread::spawn(move || {
-        while worker_held.load(Ordering::Relaxed) && !worker_cancel.load(Ordering::Relaxed) {
-            thread::sleep(HOLD_POLL);
-        }
+        worker_flags.wait_while(|f| JobFlags::is(&f.held) && !JobFlags::is(&f.cancel));
         let mut ctx = Ctx {
             tx: event_tx,
             rx: reply_rx,
-            cancel: worker_cancel,
-            pause: worker_pause,
+            flags: worker_flags,
             files_done: 0,
             bytes_done: 0,
             skipped: 0,
@@ -1610,9 +1649,7 @@ fn spawn_with(
     JobHandle {
         events: event_rx,
         replies: reply_tx,
-        cancel,
-        pause,
-        held,
+        flags,
         thread: Some(thread),
     }
 }
@@ -3689,7 +3726,7 @@ mod tests {
                 Ok(JobEvent::AskError { message, .. }) => panic!("asked: {message}"),
                 Ok(_) => {}
                 Err(_) => {
-                    handle.cancel.store(true, Ordering::Relaxed);
+                    handle.cancel();
                     panic!("the copy hung on the FIFO");
                 }
             }
