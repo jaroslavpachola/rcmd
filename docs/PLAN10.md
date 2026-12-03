@@ -384,7 +384,9 @@ which now look for a position and a reason, whatever the words.
 git2 0.20 → 0.21 DONE (2026-12-03): names (`shorthand`, `name`,
 `symbolic_target`, a status entry's `path`) are a `Result` now where
 they were an `Option`; six sites. notify 8 → 9 **held**: 9 asks Rust
-1.91, past rcmd-tui's 1.88, and brings nothing rcmd uses. Then:
+1.91, past rcmd-tui's 1.88, and brings nothing rcmd uses. bzip2 0.4 →
+0.6 DONE (2026-12-03): libbz2-rs-sys by default, so no C bzip2 in the
+static build; no code changed. Then:
 zip 2 → 9, toml 0.8 → 1, bzip2 0.4 → 0.6 (pure Rust: one C library
 fewer for the static musl build), notify 8 → 9, git2 0.20 → 0.21,
 eframe 0.36 → 0.38. jwalk's crates.io page points to `dua-core`, and
