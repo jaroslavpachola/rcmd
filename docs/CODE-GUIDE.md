@@ -474,10 +474,10 @@ Fixing B5 turned up a second dependence on English in the same place: the shell 
 
 The findings are planned as seven rounds in `docs/PLAN10.md`, after rmut's R108 to R115. Defects come first because users can hit them; then the lints that stop the next drift; then the shape of the code.
 
-1. **C1, the defects.** B1 to B13 above, plus the remote socket directory's ownership check, each with a test that fails first.
-2. **C2, lints and hygiene.** The e2e suite in parallel (done); `[workspace.lints]`, resolver 3 and `rust-version`; SAFETY comments and narrower `unsafe`; the stacked panic hooks; misplaced doc comments; one `statvfs`, one user lookup, one shell quote and one human size; named constants; no `set_var` in tests.
+1. **C1, the defects.** B1 to B13 above, plus the remote socket directory's ownership check, each with a test that fails first. Done (4.70.1 to 4.70.16), with the release builds for musl and macOS and what macOS's own unit tests found.
+2. **C2, lints and hygiene.** Done but for the window's tests, which wait on C4.4: the e2e suite in parallel; `[workspace.lints]`, resolver 3 and `rust-version` (1.88, the window 1.95); a `// SAFETY:` on every `unsafe`, which a lint now requires; one panic hook; doc comments on their own items; one `statvfs`, one user lookup, one shell quote; named constants; no `set_var` in tests; every release target built on every push.
 3. **C3, split the big files.** `app/mod.rs`, `ui.rs`, `fsops.rs` and `on_dialog_key`, moves only.
 4. **C4, one frame step for both fronts.** `frame_due`, `poll_interval`, `route_exec` and shared startup in `App`; `App::new_in` for tests in a temp directory.
 5. **C5, types that say what they mean.** `Overlay` and `Side` in `App`; structs for tuples; dialog handlers that return what happens next; typed job replies; the checked writer passed down.
 6. **C6, threads that stop, and the hot paths.** One git worker per side, linear mark keeping, waits that wake at once, Unicode case folding in find.
-7. **C7, dependencies.** ratatui 0.30, zip, toml 1, bzip2 0.6, notify 9, git2 0.21, eframe 0.38, and a look at jwalk and xz2.
+7. **C7, dependencies.** Done: ratatui 0.30, zip 9, toml 1, bzip2 0.6 (pure Rust), git2 0.21, eframe 0.38, liblzma for xz2. Held: notify 9, which asks Rust 1.91. jwalk stays until find and dupes are ported to `dua-core`, a different API.

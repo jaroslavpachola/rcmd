@@ -53,7 +53,7 @@ impl FontDialog {
     pub fn show(&mut self, ctx: &egui::Context) -> Verdict {
         let mut verdict = Verdict::Open { changed: false };
         let before = self.choice.clone();
-        let response = egui::Modal::new(egui::Id::new("font-dialog")).show(ctx, |ui| {
+        let response = egui::Modal::new(egui::Id::unique("font-dialog")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.heading("Font");
             ui.add_space(6.0);

@@ -309,7 +309,7 @@ impl Gui {
             return;
         };
         let mut chosen = None;
-        let area = egui::Area::new(egui::Id::new("context-menu"))
+        let area = egui::Area::new(egui::Id::unique("context-menu"))
             .fixed_pos(pos)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {

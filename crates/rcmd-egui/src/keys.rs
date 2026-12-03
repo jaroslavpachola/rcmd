@@ -400,6 +400,7 @@ mod tests {
                 delta: egui::vec2(0.0, -metrics.height * 0.3),
                 modifiers: egui::Modifiers::NONE,
                 phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
             }];
             steps += collect(&input, egui::Pos2::ZERO, metrics, &mut wheel).len();
         }
