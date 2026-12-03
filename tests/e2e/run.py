@@ -390,7 +390,7 @@ def test_viewer():
         F3,
         wait=STEP * 2,
     )
-    check("viewer: opens", "line 0000" in s.screen())
+    check("viewer: opens", wait_for(s, "line 0000"), s.screen())
     s.keys(
         b"/",
         b"findme\r",  # case-insensitive search
@@ -3440,6 +3440,26 @@ def test_specialfiles():
     shutil.rmtree(root)
 
 
+def test_specialopen():
+    """F3, F4 and the quick view on a FIFO say they will not, where
+    they opened it and waited for a writer that never came, the whole UI
+    with them: each message is the UI still answering after the last."""
+    root, play, home = sandbox()
+    os.mkfifo(os.path.join(play, "pipe"))
+    s = Session(play, home)
+    s.send(END, wait=STEP * 2)         # cursor -> pipe
+    s.send(F3)
+    check("specialopen: F3 refuses a FIFO", wait_for(s, "cannot view a FIFO"), s.screen())
+    s.send(b"\x1b[14~")               # F4
+    check("specialopen: F4 refuses a FIFO", wait_for(s, "cannot edit a FIFO"), s.screen())
+    s.send(b"\x18")                    # Ctrl+X ...
+    s.send(b"q")                       # ... q -> quick view of the pipe
+    check("specialopen: quick view refuses it too",
+          wait_for(s, "cannot view a FIFO"), s.screen())
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_dirsize():
     root, play, home = sandbox()
     os.makedirs(os.path.join(play, "sub"))
@@ -3743,7 +3763,7 @@ def test_escmeta():
     # so these sends drain briefly instead of a full STEP.
     s.send(b"\x1b", wait=0.05)
     s.send(b"9")
-    check("escmeta: Esc 9 opens the menu", "Brief listing" in s.screen())
+    check("escmeta: Esc 9 opens the menu", wait_for(s, "Brief listing"), s.screen())
     # Esc Esc = a real Escape: closes the menu
     s.send(b"\x1b", wait=0.05)
     s.send(b"\x1b")
@@ -3752,7 +3772,7 @@ def test_escmeta():
     s.send(DOWN)                       # cursor -> read.me
     s.send(b"\x1b", wait=0.05)
     s.send(b"3")
-    check("escmeta: Esc 3 views", "esc meta works" in s.screen())
+    check("escmeta: Esc 3 views", wait_for(s, "esc meta works"), s.screen())
     s.send(b"q")
     # Esc t = Alt+T (cycle listing: full -> long)
     s.send(b"\x1b", wait=0.05)
@@ -8223,6 +8243,7 @@ TESTS = [
         test_watch,
         test_watchshared,
         test_specialfiles,
+        test_specialopen,
         test_dirsize,
         test_history,
         test_quickview,

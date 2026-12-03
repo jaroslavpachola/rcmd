@@ -307,6 +307,11 @@ impl App {
             self.status = Some(" cannot view a directory ".into());
             return;
         }
+        // before the filter too: a command reading a FIFO waits as well
+        if let Some(kind) = entry.extra.special.filter(|kind| !kind.viewable()) {
+            self.status = Some(format!(" cannot view a {} ", kind.describe()));
+            return;
+        }
         let name = entry.name.clone();
         if self.panels[self.active].is_local() {
             let path = self.panels[self.active].local_cwd().join(&name);

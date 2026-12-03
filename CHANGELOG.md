@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.70.15 - 2026-12-03
+
+- **F3, F4 and the quick view no longer freeze on a FIFO.** Each of
+  them opened a named pipe like a file, and opening one to read waits
+  until something writes to it, so rcmd stopped answering keys for
+  good. Now F3 and the quick view say "cannot view a FIFO (named
+  pipe)", and the same for a socket or a character device such as
+  `/dev/zero` or a terminal, the way mc refuses them. A block device
+  is still shown, since that is what the hex view is for. F4 refuses
+  every kind of special file, as mc does. Copying them already made
+  a new FIFO or device at the target, not a copy of what it read.
+
 ## 4.70.14 - 2026-12-02
 
 - **The macOS build goes all the way.** With the core library

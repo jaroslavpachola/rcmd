@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io;
 use std::io::{Seek, SeekFrom};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 
 /// Lines longer than this are broken into virtual lines, which bounds
@@ -298,6 +298,14 @@ pub struct FileView {
 
 impl FileView {
     pub fn open(path: &Path) -> io::Result<Self> {
+        // asked before the open, which is what would wait on a FIFO
+        let kind = crate::entry::Special::from_mode(std::fs::metadata(path)?.mode());
+        if let Some(kind) = kind.filter(|kind| !kind.viewable()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("cannot view a {}", kind.describe()),
+            ));
+        }
         let file = File::open(path)?;
         let mut size = file.metadata()?.len();
         // Two kinds of file report zero and are not empty. A block
@@ -671,6 +679,36 @@ impl FileView {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// Opening a FIFO to read waits for a writer, and the viewer opened
+    /// it on the UI thread: F3 on one froze rcmd. It is refused, and
+    /// before the open.
+    #[test]
+    fn a_fifo_is_refused_not_waited_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(
+                FileView::open(&fifo)
+                    .err()
+                    .map(|e| (e.kind(), e.to_string())),
+            );
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("FileView::open waited on the FIFO");
+        assert_eq!(
+            got,
+            Some((
+                io::ErrorKind::InvalidInput,
+                "cannot view a FIFO (named pipe)".into()
+            ))
+        );
+    }
 
     /// A `/proc` file reports a length of zero and hands over its
     /// content only when read: believing the zero showed every one of

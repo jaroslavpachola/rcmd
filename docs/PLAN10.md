@@ -2,8 +2,8 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1. C1 is done but for
-C1.7's handling of special files.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15).
+C1 is done; C2 is next.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
 No features. The defects the read-through found, then the checks that
@@ -79,8 +79,8 @@ release when it is ready; the round need not ship at once.
   wrap through `find_iter` up to `upto`. Replace All (app/editor.rs:875)
   steps one char past an empty match. Tests: find-next on `^foo` from
   mid-line; Replace All of `^` with `# ` prefixes each line once.
-- **C1.7 special files as plain files** (B9) [read] - listing DONE
-  (2026-12-01, 4.70.6). entry.rs:139 classifies FIFOs, sockets and
+- **C1.7 special files as plain files** (B9) [read] - DONE
+  (2026-12-01, 4.70.6, the listing; 2026-12-03, 4.70.15, the rest). entry.rs:139 classifies FIFOs, sockets and
   devices as `File`, and `perm_string` drops the type bits:
   `/dev/null` lists as `-rw-rw-rw-`. Shipped as `EntryStat::special`
   (`Special::Fifo`, `Socket`, `CharDevice`, `BlockDevice`) rather than
@@ -88,11 +88,17 @@ release when it is ready; the round need not ship at once.
   among them, and what they should do with a FIFO is its own question.
   The type letter, mc's marks (`|`, `=`, `-`, `+`) and the info pane's
   kind, from local, sftp, ftp, fish and extfs listings.
-  **Left:** F3, F4 and F5 on a special file. F3 on a FIFO waits for a
-  writer, and a copy reads it as a file, which blocks the same way (or
-  copies a device's endless bytes). mc refuses to view or edit them and
-  copies a FIFO as a FIFO (`mkfifo`) and a device as a device (`mknod`,
-  as root).
+  Then F3, F4 and F5. F3, the filtered view and the quick view on a
+  FIFO opened it, which waits for a writer, and froze rcmd [run]; F4
+  read it the same way. `FileView::open` refuses a FIFO, a socket and
+  a character device before it opens anything (`Special::viewable`),
+  and F3 and the filtered view refuse them before a filter command
+  runs; a block device is still viewed, which the hex view is for.
+  F4 refuses every special file, as mc does (4.70.15). F5 already
+  made a FIFO or device again at the target (`make_node`, 83a5e30),
+  and `LocalFs::open_read` refuses what is not a regular file, so a
+  transfer to a remote panel and a thorough compare ask or report
+  rather than wait.
 - **C1.8 one panel unwatches the other** (B10) [read] - DONE
   (2026-12-01, 4.70.5).
   `update_watches` (app/mod.rs:4450) unwatches the directory a panel

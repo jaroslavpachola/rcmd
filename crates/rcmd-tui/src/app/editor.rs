@@ -31,6 +31,12 @@ impl App {
             self.status = Some(" cannot edit a directory ".into());
             return;
         }
+        // mc's rule: only a regular file is text to edit; a FIFO would
+        // hold the editor until a writer came, a device is not text
+        if let Some(kind) = entry.extra.special {
+            self.status = Some(format!(" cannot edit a {} ", kind.describe()));
+            return;
+        }
         let external = self.config.editor == "external";
         let editor = std::env::var("VISUAL")
             .or_else(|_| std::env::var("EDITOR"))

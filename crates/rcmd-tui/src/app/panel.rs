@@ -432,11 +432,18 @@ impl App {
                 // command goes in front of it, so the cursor sits at 0
                 let panel = &self.panels[self.active];
                 let name = match panel.selected() {
-                    Some(entry) if !entry.is_dir() => entry.name.to_string_lossy().into_owned(),
-                    _ => {
+                    Some(entry) if entry.is_dir() => {
                         self.status = Some(" cannot view a directory ".into());
                         return;
                     }
+                    Some(entry) => match entry.extra.special.filter(|kind| !kind.viewable()) {
+                        Some(kind) => {
+                            self.status = Some(format!(" cannot view a {} ", kind.describe()));
+                            return;
+                        }
+                        None => entry.name.to_string_lossy().into_owned(),
+                    },
+                    None => return,
                 };
                 self.dialog = Some(Dialog::Input(
                     InputDialog::new(

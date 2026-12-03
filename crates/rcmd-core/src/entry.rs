@@ -86,6 +86,15 @@ impl Special {
         }
     }
 
+    /// Whether the viewer may open it. A block device reads like a
+    /// disk, and looking at one is a reason to have a hex viewer; a FIFO
+    /// waits for a writer, a socket is not opened at all, and a
+    /// character device may be endless (`/dev/zero`) or wait for input
+    /// (a terminal). mc views none of them.
+    pub fn viewable(self) -> bool {
+        self == Special::BlockDevice
+    }
+
     /// What the info pane calls it.
     pub fn describe(self) -> &'static str {
         match self {
