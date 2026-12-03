@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18).
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion.
 C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -248,12 +248,19 @@ release when it is ready; the round need not ship at once.
   quoting (fish.rs:692 and 839, extfs.rs:51,
   app/mod.rs:6896) in one function in rcmd-core; human sizes (ui.rs:2164
   and 2240, disks/mod.rs:373) in one function taking the base [read].
+  **Not done, on purpose:** the two formats differ by design - the
+  disk list keeps a decimal at any size ("913.8G, not 935681M", an e2e
+  check holds it) where the panels drop it from 100 up - and both
+  already take the base.
 - **C2.7 named constants**: the 50/500 ms poll (app/mod.rs:4358,
   gui.rs:602, shared after C4), the watch debounce 250 ms / 2 s, the
   double-click 500 ms, the git re-check 3 s, the job hold poll 50 ms,
   the subshell deadlines, the remote reply 10 s, the NSS buffer, the
   editor's 8192-byte binary sniff [read].
-- **C2.8 the env in tests.** complete.rs:328 `set_var`s while other
+- **C2.8 the env in tests.** complete.rs DONE (2026-12-03): completion
+  reads `$PATH`, the variable names and `$HOME` into an `Env` once, and
+  a test builds its own; no test sets a variable now. **Left:** the
+  egui menu tests' `$HOME` (C4.4). Was: complete.rs:328 `set_var`s while other
   tests read the environment; the completion takes the variables it
   looks at as an argument. rcmd-egui's menu tests (menu.rs:279) build
   an `App` from the real `$HOME`'s config and state; they get a temp

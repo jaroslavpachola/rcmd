@@ -24,23 +24,39 @@ pub struct Completed {
 /// command, whose first word is looked up on `$PATH` rather than in
 /// the directory.
 pub fn complete(cwd: &Path, head: &str, commands: bool) -> Option<Completed> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    complete_in(cwd, head, commands, &path)
+    complete_in(cwd, head, commands, &Env::current())
 }
 
-/// ...with the command search path given rather than read.
-fn complete_in(
-    cwd: &Path,
-    head: &str,
-    commands: bool,
-    search: &std::ffi::OsStr,
-) -> Option<Completed> {
+/// What completion reads of the environment: read once by [`complete`],
+/// made by hand in a test - which would otherwise have to set a
+/// variable for the whole process while other tests read it.
+struct Env {
+    /// `$PATH`, where a command's name is looked up.
+    search: std::ffi::OsString,
+    /// The variables' names, for `$NAME`.
+    names: Vec<String>,
+    /// `$HOME`, for `~/`.
+    home: Option<PathBuf>,
+}
+
+impl Env {
+    fn current() -> Env {
+        Env {
+            search: std::env::var_os("PATH").unwrap_or_default(),
+            names: std::env::vars_os()
+                .filter_map(|(k, _)| k.into_string().ok())
+                .collect(),
+            home: std::env::var_os("HOME").map(PathBuf::from),
+        }
+    }
+}
+
+/// ...with the environment given rather than read.
+fn complete_in(cwd: &Path, head: &str, commands: bool, env: &Env) -> Option<Completed> {
     let start = word_start(head);
     let word = &head[start..];
     if let Some(name) = word.strip_prefix('$') {
-        let names = std::env::vars_os()
-            .filter_map(|(k, _)| k.into_string().ok())
-            .filter(|k| k.starts_with(name));
+        let names = env.names.iter().filter(|k| k.starts_with(name)).cloned();
         return finish(names, |n| format!("${n}"), "");
     }
     if let Some(user) = word.strip_prefix('~')
@@ -55,14 +71,14 @@ fn complete_in(
     if commands && head[..start].trim().is_empty() && !word.is_empty() && !word.contains('/') {
         let prefix = unescape(word);
         return finish(
-            path_commands(search)
+            path_commands(&env.search)
                 .into_iter()
                 .filter(|c| c.starts_with(&prefix)),
             escape,
             " ",
         );
     }
-    complete_word(cwd, word)
+    complete_word(cwd, word, env.home.as_deref())
 }
 
 /// The candidates, sorted and deduplicated, as a completion: the word
@@ -142,15 +158,16 @@ pub fn word_start(line: &str) -> usize {
 }
 
 /// Complete `word` (shell-escaped, possibly `~`-prefixed) against the
-/// filesystem, relative paths resolved from `cwd`. `None` = no match.
-pub fn complete_word(cwd: &Path, word: &str) -> Option<Completed> {
+/// filesystem, relative paths resolved from `cwd` and `~/` from `home`.
+/// `None` = no match.
+fn complete_word(cwd: &Path, word: &str, home: Option<&Path>) -> Option<Completed> {
     let raw = unescape(word);
     // split into the directory part (kept verbatim) and the name prefix
     let (dir_text, prefix) = match raw.rfind('/') {
         Some(i) => (&raw[..=i], &raw[i + 1..]),
         None => ("", raw.as_str()),
     };
-    let dir = resolve(cwd, dir_text);
+    let dir = resolve(cwd, dir_text, home);
     let mut matches: Vec<(String, bool)> = std::fs::read_dir(&dir)
         .ok()?
         .filter_map(std::result::Result::ok)
@@ -182,11 +199,11 @@ pub fn complete_word(cwd: &Path, word: &str) -> Option<Completed> {
     })
 }
 
-fn resolve(cwd: &Path, dir_text: &str) -> PathBuf {
+fn resolve(cwd: &Path, dir_text: &str, home: Option<&Path>) -> PathBuf {
     if let Some(rest) = dir_text.strip_prefix("~/")
-        && let Some(home) = std::env::var_os("HOME")
+        && let Some(home) = home
     {
-        return PathBuf::from(home).join(rest);
+        return home.join(rest);
     }
     if dir_text.is_empty() {
         cwd.to_path_buf()
@@ -245,6 +262,15 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// An environment with nothing in it.
+    fn env() -> Env {
+        Env {
+            search: Default::default(),
+            names: Vec::new(),
+            home: None,
+        }
+    }
+
     fn playground() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("subdir")).unwrap();
@@ -266,17 +292,17 @@ mod tests {
     #[test]
     fn unique_match_completes_fully() {
         let dir = playground();
-        let c = complete_word(dir.path(), "subd").unwrap();
+        let c = complete_word(dir.path(), "subd", None).unwrap();
         assert_eq!(c.word, "subdir/");
         assert_eq!(c.matches, ["subdir"]);
-        let c = complete_word(dir.path(), "subdir/in").unwrap();
+        let c = complete_word(dir.path(), "subdir/in", None).unwrap();
         assert_eq!(c.word, "subdir/inner.txt ");
     }
 
     #[test]
     fn ambiguous_match_stops_at_common_prefix() {
         let dir = playground();
-        let c = complete_word(dir.path(), "sam").unwrap();
+        let c = complete_word(dir.path(), "sam", None).unwrap();
         assert_eq!(c.word, "sample.");
         assert_eq!(c.matches, ["sample.rs", "sample.txt"]);
     }
@@ -284,16 +310,16 @@ mod tests {
     #[test]
     fn spaces_round_trip_escaped() {
         let dir = playground();
-        let c = complete_word(dir.path(), "wit").unwrap();
+        let c = complete_word(dir.path(), "wit", None).unwrap();
         assert_eq!(c.word, "with\\ space.txt ");
-        let c = complete_word(dir.path(), "with\\ sp").unwrap();
+        let c = complete_word(dir.path(), "with\\ sp", None).unwrap();
         assert_eq!(c.word, "with\\ space.txt ");
     }
 
     #[test]
     fn every_candidate_knows_the_word_it_makes() {
         let dir = playground();
-        let c = complete_word(dir.path(), "s").unwrap();
+        let c = complete_word(dir.path(), "s", None).unwrap();
         assert_eq!(c.options, ["sample.rs ", "sample.txt ", "subdir/"]);
     }
 
@@ -310,34 +336,43 @@ mod tests {
         }
         // not executable: not a command
         fs::write(bin.join("rcmd-test-data"), "").unwrap();
-        let path = bin.as_os_str();
-        let c = complete_in(dir.path(), "rcmd-test-t", true, path).unwrap();
+        let env = Env {
+            search: bin.clone().into_os_string(),
+            ..env()
+        };
+        let c = complete_in(dir.path(), "rcmd-test-t", true, &env).unwrap();
         assert_eq!(c.word, "rcmd-test-tool ");
-        let c = complete_in(dir.path(), "rcmd-test-", true, path).unwrap();
+        let c = complete_in(dir.path(), "rcmd-test-", true, &env).unwrap();
         assert_eq!(c.matches, ["rcmd-test-other", "rcmd-test-tool"]);
         // the second word is a path again, and so is anything in a field
-        let c = complete_in(dir.path(), "rcmd-test-tool sam", true, path).unwrap();
+        let c = complete_in(dir.path(), "rcmd-test-tool sam", true, &env).unwrap();
         assert_eq!(c.word, "sample.");
-        assert!(complete_in(dir.path(), "rcmd-test-t", false, path).is_none());
+        assert!(complete_in(dir.path(), "rcmd-test-t", false, &env).is_none());
     }
 
     #[test]
     fn variables_and_home_directories() {
         let dir = playground();
-        // SAFETY: a name no other test reads
-        unsafe { std::env::set_var("RCMD_COMPLETE_TEST_VAR", "1") };
-        let c = complete(dir.path(), "echo $RCMD_COMPLETE_TEST_V", true).unwrap();
+        let env = Env {
+            names: vec!["RCMD_COMPLETE_TEST_VAR".into(), "OTHER".into()],
+            home: Some(dir.path().to_path_buf()),
+            ..env()
+        };
+        let c = complete_in(dir.path(), "echo $RCMD_COMPLETE_TEST_V", true, &env).unwrap();
         assert_eq!(c.word, "$RCMD_COMPLETE_TEST_VAR");
-        let c = complete(dir.path(), "cd ~roo", true).unwrap();
+        let c = complete_in(dir.path(), "cd ~roo", true, &env).unwrap();
         assert_eq!(c.word, "~root/");
+        // ~/ is the home the environment names
+        let c = complete_in(dir.path(), "cat ~/sam", true, &env).unwrap();
+        assert_eq!(c.word, "~/sample.");
     }
 
     #[test]
     fn absolute_and_missing() {
         let dir = playground();
         let abs = format!("{}/sam", dir.path().display());
-        let c = complete_word(Path::new("/nowhere"), &abs).unwrap();
+        let c = complete_word(Path::new("/nowhere"), &abs, None).unwrap();
         assert!(c.word.ends_with("sample."));
-        assert!(complete_word(dir.path(), "nosuch").is_none());
+        assert!(complete_word(dir.path(), "nosuch", None).is_none());
     }
 }
