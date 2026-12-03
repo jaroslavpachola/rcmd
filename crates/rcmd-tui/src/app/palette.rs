@@ -3,6 +3,7 @@
 //! few letters of it - or of its menu label - find it, with the key it
 //! is on beside it. A feature with no key to spare needs no key.
 
+use super::dialog::Next;
 use super::*;
 
 /// One action in the palette.
@@ -93,39 +94,40 @@ impl App {
         self.dialog = Some(Dialog::Palette(Box::new(dialog)));
     }
 
-    pub(super) fn on_palette_key(&mut self, mut d: Box<PaletteDialog>, key: KeyEvent) {
+    pub(super) fn on_palette_key(&mut self, mut d: Box<PaletteDialog>, key: KeyEvent) -> Next {
         let last = d.shown.len().saturating_sub(1);
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 let Some(row) = d.shown.get(d.selected).and_then(|&at| d.rows.get(at)) else {
-                    return;
+                    return Next::Close;
                 };
                 let action = row.action;
                 self.remember(&d.field);
                 self.run_action(action);
+                Next::Close
             }
             KeyCode::Up => {
                 d.selected = d.selected.saturating_sub(1);
-                self.dialog = Some(Dialog::Palette(d));
+                Next::Show(Dialog::Palette(d))
             }
             KeyCode::Down => {
                 d.selected = (d.selected + 1).min(last);
-                self.dialog = Some(Dialog::Palette(d));
+                Next::Show(Dialog::Palette(d))
             }
             KeyCode::PageUp => {
                 d.selected = d.selected.saturating_sub(10);
-                self.dialog = Some(Dialog::Palette(d));
+                Next::Show(Dialog::Palette(d))
             }
             KeyCode::PageDown => {
                 d.selected = (d.selected + 10).min(last);
-                self.dialog = Some(Dialog::Palette(d));
+                Next::Show(Dialog::Palette(d))
             }
             _ => {
                 if d.field.key(key) {
                     d.rank();
                 }
-                self.dialog = Some(Dialog::Palette(d));
+                Next::Show(Dialog::Palette(d))
             }
         }
     }

@@ -117,10 +117,11 @@ pub(super) fn on_dialog_key(&mut self, key: KeyEvent) {
 
 While `dialog` is a local, `self` is free to borrow mutably. The same move is made with `self.find.take()`, `self.du.take()` and `self.connect.take()`.
 
+Each dialog's handler is given its dialog and returns what follows, `Next::Show(dialog)` or `Next::Close`; `on_dialog_key` puts a shown one back, once. An arm cannot forget to: one that returns nothing does not compile. `Close` leaves `self.dialog` alone, so an action that opens a dialog of its own - a confirmation, the next form - opens it as it always did, and a debug build asserts that no shown dialog lands on top of one.
+
 ### Where it falls short
 
-- **The put-back is written by hand 167 times.** Every arm of `on_dialog_key` that keeps the dialog open ends with `self.dialog = Some(...)`. An arm that forgets closes the dialog silently, and the compiler cannot notice. A handler that returns an outcome (`enum Next { Keep(Dialog), Close, Open(Dialog) }`), stored once by the caller, makes forgetting a type error.
-- **Checked once, then `expect`ed.** `spawn_transfer` checks that the destination can be written, and `fsops.rs:1025`, `1062` and `1188` each call `writer().expect("checked in spawn_transfer")` again; `1285` does the same for deletes. Passing the `&dyn FsWrite` down from where it was checked removes the four `expect`s and the state they guard against.
+- **Helpers still put dialogs back themselves.** The handlers return `Next`, but what they call - `find_button`, `sync_row_diff`, the hotlist's moves - may still set `self.dialog` and leave the handler to say `Close`. The type holds the handlers, not everything below them.
 - **448 `.clone()` calls** in non-test code, mostly `PathBuf` and `String` handed to callees that only read them. No single site is worth a rewrite; take `&Path` and `&str` when the callee only reads.
 
 ## Types that say what they mean

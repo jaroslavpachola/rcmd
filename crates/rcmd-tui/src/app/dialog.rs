@@ -1,5 +1,17 @@
 use super::*;
 
+/// What a dialog's key handler leaves behind. The handler is given the
+/// dialog, taken out of the App, and has to say: there is no way to
+/// forget to put it back.
+pub(super) enum Next {
+    /// This dialog, changed or not, stays on screen - or the one that
+    /// takes its place does.
+    Show(Dialog),
+    /// This dialog is over. Whatever its action opened, a confirmation
+    /// or a dialog of its own, is in the App already and stays.
+    Close,
+}
+
 impl App {
     /// A click on a list dialog's row: it selects, and a double-click
     /// is the Enter that would have followed. A click anywhere else in
@@ -298,7 +310,7 @@ impl App {
             }
             _ => key,
         };
-        match dialog {
+        let next = match dialog {
             Dialog::Fuzzy(d) => self.on_fuzzy_key(d, key),
             Dialog::Input(d) => self.on_input_dialog_key(d, key),
             Dialog::RenamePreview(d) => self.on_rename_preview_dialog_key(d, key),
@@ -333,19 +345,30 @@ impl App {
             Dialog::UserMenu(d) => self.on_user_menu_dialog_key(d, key),
             Dialog::Options(d) => self.on_options_dialog_key(d, key),
             Dialog::Find(d) => self.on_find_dialog_key(d, key),
+        };
+        if let Next::Show(dialog) = next {
+            // a dialog that stays has opened nothing in its place
+            debug_assert!(self.dialog.is_none(), "a dialog kept over another");
+            self.dialog = Some(dialog);
         }
     }
 
     /// A key in the input dialog.
-    fn on_input_dialog_key(&mut self, mut d: InputDialog, key: KeyEvent) {
+    fn on_input_dialog_key(&mut self, mut d: InputDialog, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
-            KeyCode::Enter => self.submit_input(d),
+            KeyCode::Esc => Next::Close,
+            KeyCode::Enter => {
+                self.submit_input(d);
+                Next::Close
+            }
             // one field and nowhere else to go: Tab completes, as it
             // does on the command line
             KeyCode::Tab => {
+                // completion works on the focused field, which is the
+                // App's dialog: it goes back first, and stays there
                 self.dialog = Some(Dialog::Input(d));
                 self.complete_focused(false);
+                Next::Close
             }
             // the pack form's level: M-0 to M-9, M-- for the default
             KeyCode::Char(c @ ('0'..='9' | '-'))
@@ -355,93 +378,97 @@ impl App {
                 if let InputAction::Pack { level, .. } = &mut d.action {
                     *level = c.to_digit(10);
                 }
-                self.dialog = Some(Dialog::Input(d));
+                Next::Show(Dialog::Input(d))
             }
             _ => {
                 d.field.key(key);
-                self.dialog = Some(Dialog::Input(d));
+                Next::Show(Dialog::Input(d))
             }
         }
     }
 
     /// A key in the rename preview dialog.
-    fn on_rename_preview_dialog_key(&mut self, mut d: RenamePreview, key: KeyEvent) {
+    fn on_rename_preview_dialog_key(&mut self, mut d: RenamePreview, key: KeyEvent) -> Next {
         match key.code {
             KeyCode::Esc | KeyCode::Char('n' | 'N') => {
                 self.status = Some(" bulk rename cancelled ".into());
+                Next::Close
             }
-            KeyCode::Char('y' | 'Y') => self.apply_bulk_rename(d),
+            KeyCode::Char('y' | 'Y') => {
+                self.apply_bulk_rename(d);
+                Next::Close
+            }
             KeyCode::Enter => {
                 if d.yes {
                     self.apply_bulk_rename(d);
+                    Next::Close
                 } else {
                     self.status = Some(" bulk rename cancelled ".into());
+                    Next::Close
                 }
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
                 d.yes = !d.yes;
-                self.dialog = Some(Dialog::RenamePreview(d));
+                Next::Show(Dialog::RenamePreview(d))
             }
-            _ => self.dialog = Some(Dialog::RenamePreview(d)),
+            _ => Next::Show(Dialog::RenamePreview(d)),
         }
     }
 
     /// A key in the history dialog.
-    fn on_history_dialog_key(&mut self, mut selected: usize, key: KeyEvent) {
+    fn on_history_dialog_key(&mut self, mut selected: usize, key: KeyEvent) -> Next {
         // rows are newest first; Enter puts one on the line
         let len = self.cmdline.history().len();
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 let history = self.cmdline.history();
                 if let Some(cmd) = history.get(len.saturating_sub(1) - selected).cloned() {
                     self.cmdline.set_line(&cmd);
                 }
+                Next::Close
             }
-            KeyCode::Up => {
-                self.dialog = Some(Dialog::History(selected.saturating_sub(1)));
-            }
+            KeyCode::Up => Next::Show(Dialog::History(selected.saturating_sub(1))),
             KeyCode::Down => {
                 if selected + 1 < len {
                     selected += 1;
                 }
-                self.dialog = Some(Dialog::History(selected));
+                Next::Show(Dialog::History(selected))
             }
-            _ => self.dialog = Some(Dialog::History(selected)),
+            _ => Next::Show(Dialog::History(selected)),
         }
     }
 
     /// A key in the dir history dialog.
-    fn on_dir_history_dialog_key(&mut self, mut selected: usize, key: KeyEvent) {
+    fn on_dir_history_dialog_key(&mut self, mut selected: usize, key: KeyEvent) -> Next {
         // rows are newest first; Enter moves the history cursor
         // there, so Alt+←/→ carry on from that stop
         let len = self.panels[self.active].history_entries().0.len();
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 let idx = len.saturating_sub(1).saturating_sub(selected);
                 if let Some(loc) = self.panels[self.active].hist_goto(idx) {
                     self.navigate(&loc);
                 }
+                Next::Close
             }
-            KeyCode::Up => {
-                self.dialog = Some(Dialog::DirHistory(selected.saturating_sub(1)));
-            }
+            KeyCode::Up => Next::Show(Dialog::DirHistory(selected.saturating_sub(1))),
             KeyCode::Down => {
                 if selected + 1 < len {
                     selected += 1;
                 }
-                self.dialog = Some(Dialog::DirHistory(selected));
+                Next::Show(Dialog::DirHistory(selected))
             }
-            _ => self.dialog = Some(Dialog::DirHistory(selected)),
+            _ => Next::Show(Dialog::DirHistory(selected)),
         }
     }
 
     /// A key in the vfs dialog.
-    fn on_vfs_dialog_key(&mut self, mut d: VfsDialog, key: KeyEvent) {
+    fn on_vfs_dialog_key(&mut self, mut d: VfsDialog, key: KeyEvent) -> Next {
         let len = d.rows.len();
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 if let Some(row) = d.rows.get(d.selected) {
                     let (target, kind) = (row.target.clone(), row.kind);
@@ -460,6 +487,7 @@ impl App {
                         VfsKind::Mount => self.navigate_panel(at, &target),
                     }
                 }
+                Next::Close
             }
             KeyCode::F(8) | KeyCode::Delete | KeyCode::Char('f' | 'F') => {
                 let panel = d.panel;
@@ -467,8 +495,7 @@ impl App {
                     // a mount point is the machine's, not ours
                     Some(row) if row.kind == VfsKind::Mount => {
                         self.status = Some(" a mount point is not rcmd's to free ".into());
-                        self.dialog = Some(Dialog::Vfs(d));
-                        return;
+                        return Next::Show(Dialog::Vfs(d));
                     }
                     Some(row) => {
                         let row = VfsRow {
@@ -484,89 +511,103 @@ impl App {
                 }
                 // freeing changes the list under the cursor
                 let rows = self.vfs_rows();
-                if !rows.is_empty() {
-                    let selected = d.selected.min(rows.len() - 1);
-                    self.dialog = Some(Dialog::Vfs(VfsDialog {
-                        rows,
-                        selected,
-                        panel,
-                    }));
+                if rows.is_empty() {
+                    return Next::Close;
                 }
+                let selected = d.selected.min(rows.len() - 1);
+                Next::Show(Dialog::Vfs(VfsDialog {
+                    rows,
+                    selected,
+                    panel,
+                }))
             }
             KeyCode::Up => {
                 d.selected = d.selected.saturating_sub(1);
-                self.dialog = Some(Dialog::Vfs(d));
+                Next::Show(Dialog::Vfs(d))
             }
             KeyCode::Down => {
                 if d.selected + 1 < len {
                     d.selected += 1;
                 }
-                self.dialog = Some(Dialog::Vfs(d));
+                Next::Show(Dialog::Vfs(d))
             }
-            _ => self.dialog = Some(Dialog::Vfs(d)),
+            _ => Next::Show(Dialog::Vfs(d)),
         }
     }
 
     /// A key in the find results dialog.
-    fn on_find_results_dialog_key(&mut self, mut d: Box<FindResults>, key: KeyEvent) {
+    fn on_find_results_dialog_key(&mut self, mut d: Box<FindResults>, key: KeyEvent) -> Next {
         let shown = ui::find_list_rows(self.areas.screen);
         let page = shown.saturating_sub(1).max(1) as isize;
         match key.code {
-            KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => self.close_find(),
+            KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => {
+                self.close_find();
+                Next::Close
+            }
             KeyCode::Up => {
                 d.step(-1, shown);
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::Down => {
                 d.step(1, shown);
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::PageUp => {
                 d.step(-page, shown);
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::PageDown => {
                 d.step(page, shown);
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::Home => {
                 d.step(isize::MIN / 2, shown);
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::End => {
                 d.step(isize::MAX / 2, shown);
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::Left | KeyCode::BackTab => {
                 d.button = (d.button + FIND_BUTTONS.len() - 1) % FIND_BUTTONS.len();
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::Right | KeyCode::Tab => {
                 d.button = (d.button + 1) % FIND_BUTTONS.len();
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             // Enter on the list is Chdir, which is what mc's
             // default button does and what the row invites
-            KeyCode::Enter => self.find_button(*d, None),
+            KeyCode::Enter => {
+                self.find_button(*d, None);
+                Next::Close
+            }
             // marks, as in a panel, for the keys below
             KeyCode::Insert | KeyCode::Char(' ') => {
                 if let Some(row) = d.rows.get_mut(d.selected) {
                     row.marked = !row.marked;
                 }
                 d.step(1, shown);
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::Char('*') => {
                 for row in &mut d.rows {
                     row.marked = !row.marked;
                 }
-                self.dialog = Some(Dialog::FindResults(d));
+                Next::Show(Dialog::FindResults(d))
             }
             KeyCode::F(5 | 6 | 8) => {
                 self.find_operate(*d, key.code);
+                Next::Close
             }
-            KeyCode::F(3) => self.find_button(*d, Some(3)),
-            KeyCode::F(4) => self.find_button(*d, Some(4)),
+            KeyCode::F(3) => {
+                self.find_button(*d, Some(3));
+                Next::Close
+            }
+            KeyCode::F(4) => {
+                self.find_button(*d, Some(4));
+                Next::Close
+            }
             KeyCode::Char(c) => {
                 let c = c.to_ascii_lowercase();
                 match FIND_BUTTONS.iter().position(|b| {
@@ -574,30 +615,34 @@ impl App {
                         .next()
                         .is_some_and(|f| f.to_ascii_lowercase() == c)
                 }) {
-                    Some(at) => self.find_button(*d, Some(at)),
-                    None => self.dialog = Some(Dialog::FindResults(d)),
+                    Some(at) => {
+                        self.find_button(*d, Some(at));
+                        Next::Close
+                    }
+                    None => Next::Show(Dialog::FindResults(d)),
                 }
             }
-            _ => self.dialog = Some(Dialog::FindResults(d)),
+            _ => Next::Show(Dialog::FindResults(d)),
         }
     }
 
     /// A key in the pattern dialog.
-    fn on_pattern_dialog_key(&mut self, mut d: Box<PatternDialog>, key: KeyEvent) {
+    fn on_pattern_dialog_key(&mut self, mut d: Box<PatternDialog>, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 if d.row != PATTERN_ROWS || d.ok {
                     self.submit_pattern(&d);
                 }
+                Next::Close
             }
             KeyCode::Up | KeyCode::BackTab => {
                 d.step(-1);
-                self.dialog = Some(Dialog::Pattern(d));
+                Next::Show(Dialog::Pattern(d))
             }
             KeyCode::Down | KeyCode::Tab => {
                 d.step(1);
-                self.dialog = Some(Dialog::Pattern(d));
+                Next::Show(Dialog::Pattern(d))
             }
             KeyCode::Char(' ') if d.row >= PATTERN_FIELDS => {
                 if d.row == PATTERN_ROWS {
@@ -605,32 +650,30 @@ impl App {
                 } else {
                     d.toggle();
                 }
-                self.dialog = Some(Dialog::Pattern(d));
+                Next::Show(Dialog::Pattern(d))
             }
             KeyCode::Left | KeyCode::Right if d.row == PATTERN_ROWS => {
                 d.ok = !d.ok;
-                self.dialog = Some(Dialog::Pattern(d));
+                Next::Show(Dialog::Pattern(d))
             }
             _ if d.row < PATTERN_FIELDS => {
                 if let Some(field) = d.field_mut() {
                     field.key(key);
                 }
-                self.dialog = Some(Dialog::Pattern(d));
+                Next::Show(Dialog::Pattern(d))
             }
-            _ => self.dialog = Some(Dialog::Pattern(d)),
+            _ => Next::Show(Dialog::Pattern(d)),
         }
     }
 
     /// A key in the panelize dialog.
-    fn on_panelize_dialog_key(&mut self, mut d: Box<PanelizeDialog>, key: KeyEvent) {
+    fn on_panelize_dialog_key(&mut self, mut d: Box<PanelizeDialog>, key: KeyEvent) -> Next {
         let presets = self.config.panelize.clone();
         // saving asks for a name in the same field: there is
         // one dialog slot, and a name is one line of typing
         if let Some((mut name, mut cursor)) = d.naming.take() {
-            match key.code {
-                KeyCode::Esc => {
-                    self.dialog = Some(Dialog::Panelize(d));
-                }
+            return match key.code {
+                KeyCode::Esc => Next::Show(Dialog::Panelize(d)),
                 KeyCode::Enter => {
                     let name = name.trim().to_string();
                     if !name.is_empty() {
@@ -643,35 +686,35 @@ impl App {
                         );
                     }
                     d.row = self.config.panelize.len().saturating_sub(1);
-                    self.dialog = Some(Dialog::Panelize(d));
+                    Next::Show(Dialog::Panelize(d))
                 }
                 code => {
                     edit_line(&mut name, &mut cursor, code, key.modifiers);
                     d.naming = Some((name, cursor));
-                    self.dialog = Some(Dialog::Panelize(d));
+                    Next::Show(Dialog::Panelize(d))
                 }
-            }
-            return;
+            };
         }
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 let command = match (d.on_list, presets.get(d.row)) {
                     (true, Some(preset)) => preset.run.clone(),
                     _ => d.command.value.trim().to_string(),
                 };
                 if command.is_empty() {
-                    self.dialog = Some(Dialog::Panelize(d));
+                    Next::Show(Dialog::Panelize(d))
                 } else {
                     if !d.on_list {
                         self.remember(&d.command);
                     }
                     self.run_panelize(&command);
+                    Next::Close
                 }
             }
             KeyCode::Tab | KeyCode::BackTab if !presets.is_empty() => {
                 d.on_list = !d.on_list;
-                self.dialog = Some(Dialog::Panelize(d));
+                Next::Show(Dialog::Panelize(d))
             }
             KeyCode::Up | KeyCode::Down if d.on_list => {
                 let last = presets.len().saturating_sub(1);
@@ -684,40 +727,41 @@ impl App {
                 if let Some(preset) = presets.get(d.row) {
                     d.command.set(preset.run.clone());
                 }
-                self.dialog = Some(Dialog::Panelize(d));
+                Next::Show(Dialog::Panelize(d))
             }
             // C-s saves what is typed, F8 drops what is picked
             KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if !d.command.value.trim().is_empty() {
                     d.naming = Some((String::new(), 0));
                 }
-                self.dialog = Some(Dialog::Panelize(d));
+                Next::Show(Dialog::Panelize(d))
             }
             KeyCode::F(8) | KeyCode::Delete if d.on_list && !presets.is_empty() => {
                 self.save_panelize(None, Some(d.row));
                 d.row = d.row.min(self.config.panelize.len().saturating_sub(1));
                 d.on_list = !self.config.panelize.is_empty();
-                self.dialog = Some(Dialog::Panelize(d));
+                Next::Show(Dialog::Panelize(d))
             }
             _ => {
                 if !d.on_list {
                     d.command.key(key);
                 }
-                self.dialog = Some(Dialog::Panelize(d));
+                Next::Show(Dialog::Panelize(d))
             }
         }
     }
 
     /// A key in the compare dialog.
-    fn on_compare_dialog_key(&mut self, row: usize, key: KeyEvent) {
+    fn on_compare_dialog_key(&mut self, row: usize, key: KeyEvent) -> Next {
         let last = COMPARE_MODES.len() - 1;
         match key.code {
-            KeyCode::Esc => {}
-            KeyCode::Up => self.dialog = Some(Dialog::Compare(row.saturating_sub(1))),
-            KeyCode::Down | KeyCode::Tab => {
-                self.dialog = Some(Dialog::Compare((row + 1).min(last)));
+            KeyCode::Esc => Next::Close,
+            KeyCode::Up => Next::Show(Dialog::Compare(row.saturating_sub(1))),
+            KeyCode::Down | KeyCode::Tab => Next::Show(Dialog::Compare((row + 1).min(last))),
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                self.compare_dirs(COMPARE_MODES[row].1);
+                Next::Close
             }
-            KeyCode::Enter | KeyCode::Char(' ') => self.compare_dirs(COMPARE_MODES[row].1),
             // q, s, t: the first letter of each answer
             KeyCode::Char(c) => {
                 let c = c.to_ascii_lowercase();
@@ -727,16 +771,19 @@ impl App {
                         .next()
                         .is_some_and(|f| f.to_ascii_lowercase() == c)
                 }) {
-                    Some(at) => self.compare_dirs(COMPARE_MODES[at].1),
-                    None => self.dialog = Some(Dialog::Compare(row)),
+                    Some(at) => {
+                        self.compare_dirs(COMPARE_MODES[at].1);
+                        Next::Close
+                    }
+                    None => Next::Show(Dialog::Compare(row)),
                 }
             }
-            _ => self.dialog = Some(Dialog::Compare(row)),
+            _ => Next::Show(Dialog::Compare(row)),
         }
     }
 
     /// A key in the sync dialog.
-    fn on_sync_dialog_key(&mut self, mut d: Box<SyncDialog>, key: KeyEvent) {
+    fn on_sync_dialog_key(&mut self, mut d: Box<SyncDialog>, key: KeyEvent) -> Next {
         let last = d.rows.len().saturating_sub(1);
         // `+` or `-` asked for a mask: the keys are its
         if let Some((field, on)) = d.mask.as_mut() {
@@ -758,36 +805,41 @@ impl App {
                     field.key(key);
                 }
             }
-            self.dialog = Some(Dialog::Sync(d));
-            return;
+            return Next::Show(Dialog::Sync(d));
         }
         match key.code {
-            KeyCode::Esc => {}
-            KeyCode::Enter => self.start_sync(&d),
-            KeyCode::F(3) => self.sync_row_diff(d),
+            KeyCode::Esc => Next::Close,
+            KeyCode::Enter => {
+                self.start_sync(&d);
+                Next::Close
+            }
+            KeyCode::F(3) => {
+                self.sync_row_diff(d);
+                Next::Close
+            }
             KeyCode::Up => {
                 d.cursor = d.cursor.saturating_sub(1);
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             KeyCode::Down => {
                 d.cursor = (d.cursor + 1).min(last);
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             KeyCode::PageUp => {
                 d.cursor = d.cursor.saturating_sub(10);
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             KeyCode::PageDown => {
                 d.cursor = (d.cursor + 10).min(last);
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             KeyCode::Home => {
                 d.cursor = 0;
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             KeyCode::End => {
                 d.cursor = last;
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             // Space skips a row, the arrows say which way it
             // goes: a plan you cannot argue with is a plan you
@@ -797,7 +849,7 @@ impl App {
                     row.on = !row.on;
                 }
                 d.cursor = (d.cursor + 1).min(last);
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             // an arrow towards the side that has it copies it
             // there; towards the side that has nothing, it
@@ -813,14 +865,14 @@ impl App {
                     };
                     row.on = true;
                 }
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             KeyCode::Char('a' | 'A') => {
                 let all_on = d.rows.iter().all(|r| r.on);
                 for row in &mut d.rows {
                     row.on = !all_on;
                 }
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             // m: no preference, the right a mirror of the left,
             // the left a mirror of the right - planned afresh
@@ -831,146 +883,154 @@ impl App {
                     Mirror::Left => Mirror::Off,
                 };
                 d.rows = d.diffs.iter().map(|x| SyncRow::plan(x, d.mirror)).collect();
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
             KeyCode::Char(c @ ('+' | '-')) => {
                 let field = TextField::new("*").with_history("sync-mask");
                 d.mask = Some((field, c == '+'));
-                self.dialog = Some(Dialog::Sync(d));
+                Next::Show(Dialog::Sync(d))
             }
-            _ => self.dialog = Some(Dialog::Sync(d)),
+            _ => Next::Show(Dialog::Sync(d)),
         }
     }
 
     /// A key in the remote menu dialog.
-    fn on_remote_menu_dialog_key(&mut self, mut d: Box<RemoteMenu>, key: KeyEvent) {
+    fn on_remote_menu_dialog_key(&mut self, mut d: Box<RemoteMenu>, key: KeyEvent) -> Next {
         let last = d.items.len().saturating_sub(1);
         match key.code {
             // dropping the reply unanswered is the script's cancel
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 let _ = d.reply.send(d.items[d.selected].clone());
+                Next::Close
             }
             KeyCode::Up => {
                 d.selected = d.selected.saturating_sub(1);
-                self.dialog = Some(Dialog::RemoteMenu(d));
+                Next::Show(Dialog::RemoteMenu(d))
             }
             KeyCode::Down => {
                 d.selected = (d.selected + 1).min(last);
-                self.dialog = Some(Dialog::RemoteMenu(d));
+                Next::Show(Dialog::RemoteMenu(d))
             }
             KeyCode::Home => {
                 d.selected = 0;
-                self.dialog = Some(Dialog::RemoteMenu(d));
+                Next::Show(Dialog::RemoteMenu(d))
             }
             KeyCode::End => {
                 d.selected = last;
-                self.dialog = Some(Dialog::RemoteMenu(d));
+                Next::Show(Dialog::RemoteMenu(d))
             }
-            _ => self.dialog = Some(Dialog::RemoteMenu(d)),
+            _ => Next::Show(Dialog::RemoteMenu(d)),
         }
     }
 
     /// A key in the undo dialog.
-    fn on_undo_dialog_key(&mut self, mut row: usize, key: KeyEvent) {
+    fn on_undo_dialog_key(&mut self, mut row: usize, key: KeyEvent) -> Next {
         // newest first on screen, newest last on the stack
         let last = self.undo_rows().len().saturating_sub(1);
         match key.code {
-            KeyCode::Esc => {}
-            KeyCode::Enter => self.start_undo(last.saturating_sub(row)),
+            KeyCode::Esc => Next::Close,
+            KeyCode::Enter => {
+                self.start_undo(last.saturating_sub(row));
+                Next::Close
+            }
             KeyCode::Up => {
                 row = row.saturating_sub(1);
-                self.dialog = Some(Dialog::Undo(row));
+                Next::Show(Dialog::Undo(row))
             }
             KeyCode::Down => {
                 row = (row + 1).min(last);
-                self.dialog = Some(Dialog::Undo(row));
+                Next::Show(Dialog::Undo(row))
             }
-            KeyCode::Home => self.dialog = Some(Dialog::Undo(0)),
-            KeyCode::End => self.dialog = Some(Dialog::Undo(last)),
-            _ => self.dialog = Some(Dialog::Undo(row)),
+            KeyCode::Home => Next::Show(Dialog::Undo(0)),
+            KeyCode::End => Next::Show(Dialog::Undo(last)),
+            _ => Next::Show(Dialog::Undo(row)),
         }
     }
 
     /// A key in the file history dialog.
-    fn on_file_history_dialog_key(&mut self, mut row: usize, key: KeyEvent) {
+    fn on_file_history_dialog_key(&mut self, mut row: usize, key: KeyEvent) -> Next {
         let files = self.file_history.clone();
         let last = files.len().saturating_sub(1);
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 // newest first on screen, newest last in the list
                 if let Some(path) = files.get(last.saturating_sub(row)) {
                     let path = PathBuf::from(path);
                     self.go_to_file(&path);
                 }
+                Next::Close
             }
             KeyCode::Up => {
                 row = row.saturating_sub(1);
-                self.dialog = Some(Dialog::FileHistory(row));
+                Next::Show(Dialog::FileHistory(row))
             }
             KeyCode::Down => {
                 row = (row + 1).min(last);
-                self.dialog = Some(Dialog::FileHistory(row));
+                Next::Show(Dialog::FileHistory(row))
             }
-            KeyCode::Home => self.dialog = Some(Dialog::FileHistory(0)),
-            KeyCode::End => self.dialog = Some(Dialog::FileHistory(last)),
-            _ => self.dialog = Some(Dialog::FileHistory(row)),
+            KeyCode::Home => Next::Show(Dialog::FileHistory(0)),
+            KeyCode::End => Next::Show(Dialog::FileHistory(last)),
+            _ => Next::Show(Dialog::FileHistory(row)),
         }
     }
 
     /// A key in the filters dialog.
-    fn on_filters_dialog_key(&mut self, mut d: Box<FiltersDialog>, key: KeyEvent) {
+    fn on_filters_dialog_key(&mut self, mut d: Box<FiltersDialog>, key: KeyEvent) -> Next {
         let last = d.on.len().saturating_sub(1);
         match key.code {
-            KeyCode::Esc => {}
-            KeyCode::Enter => self.apply_filters(&d),
+            KeyCode::Esc => Next::Close,
+            KeyCode::Enter => {
+                self.apply_filters(&d);
+                Next::Close
+            }
             KeyCode::Up => {
                 d.row = d.row.saturating_sub(1);
-                self.dialog = Some(Dialog::Filters(d));
+                Next::Show(Dialog::Filters(d))
             }
             KeyCode::Down | KeyCode::Tab => {
                 d.row = (d.row + 1).min(last);
-                self.dialog = Some(Dialog::Filters(d));
+                Next::Show(Dialog::Filters(d))
             }
             KeyCode::Home => {
                 d.row = 0;
-                self.dialog = Some(Dialog::Filters(d));
+                Next::Show(Dialog::Filters(d))
             }
             KeyCode::End => {
                 d.row = last;
-                self.dialog = Some(Dialog::Filters(d));
+                Next::Show(Dialog::Filters(d))
             }
             KeyCode::Char(' ') => {
                 if let Some(on) = d.on.get_mut(d.row) {
                     *on = !*on;
                 }
-                self.dialog = Some(Dialog::Filters(d));
+                Next::Show(Dialog::Filters(d))
             }
             // one key for "show everything again"
             KeyCode::Char('a' | 'A') => {
                 let all_off = d.on.iter().all(|on| !on);
                 d.on.fill(all_off);
-                self.dialog = Some(Dialog::Filters(d));
+                Next::Show(Dialog::Filters(d))
             }
-            _ => self.dialog = Some(Dialog::Filters(d)),
+            _ => Next::Show(Dialog::Filters(d)),
         }
     }
 
     /// A key in the sort groups dialog.
-    fn on_sort_groups_dialog_key(&mut self, mut d: Box<SortGroupsDialog>, key: KeyEvent) {
+    fn on_sort_groups_dialog_key(&mut self, mut d: Box<SortGroupsDialog>, key: KeyEvent) -> Next {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let buttons = d.buttons_row();
         let on_buttons = d.row == buttons;
         match key.code {
-            KeyCode::Esc => return,
+            KeyCode::Esc => return Next::Close,
             // Enter is OK wherever the focus is, as in mc's
             // dialogs - unless it is on Cancel
             KeyCode::Enter => {
                 if !on_buttons || d.ok {
                     self.apply_sort_groups(&d);
                 }
-                return;
+                return Next::Close;
             }
             // the order is the point of the list, so the row
             // moves as the hotlist's entries do
@@ -1014,7 +1074,7 @@ impl App {
                     if d.ok {
                         self.apply_sort_groups(&d);
                     }
-                    return;
+                    return Next::Close;
                 }
             },
             KeyCode::Char('l' | 'L') => {
@@ -1029,16 +1089,16 @@ impl App {
             KeyCode::Char('+') => self.sort_group_from_cursor(&mut d),
             _ => {}
         }
-        self.dialog = Some(Dialog::SortGroups(d));
+        Next::Show(Dialog::SortGroups(d))
     }
 
     /// A key in the learn dialog.
-    fn on_learn_dialog_key(&mut self, mut d: Box<LearnDialog>, key: KeyEvent) {
+    fn on_learn_dialog_key(&mut self, mut d: Box<LearnDialog>, key: KeyEvent) -> Next {
         let name = keymap::key_name(key.code, key.modifiers);
         // Esc closes: it is the one key a dialog cannot also be
         // learning, and F10 is in the list
         if key.code == KeyCode::Esc {
-            return;
+            return Next::Close;
         }
         match LEARN_KEYS.iter().position(|k| *k == name) {
             Some(at) => {
@@ -1054,42 +1114,46 @@ impl App {
             // dialog is for, as much as the checklist is
             None => d.last = Some((name, false)),
         }
-        self.dialog = Some(Dialog::Learn(d));
+        Next::Show(Dialog::Learn(d))
     }
 
     /// A key in the skin dialog.
-    fn on_skin_dialog_key(&mut self, row: usize, key: KeyEvent) {
+    fn on_skin_dialog_key(&mut self, row: usize, key: KeyEvent) -> Next {
         let names = crate::theme::list();
         match pick_key(&names, row, key) {
-            PickKey::Move(to) => self.dialog = Some(Dialog::Skin(to)),
-            PickKey::Close => {}
-            PickKey::Ignored => self.dialog = Some(Dialog::Skin(row)),
+            PickKey::Move(to) => Next::Show(Dialog::Skin(to)),
+            PickKey::Close => Next::Close,
+            PickKey::Ignored => Next::Show(Dialog::Skin(row)),
             PickKey::Chose(to) => {
-                let Some(name) = names.get(to) else { return };
+                let Some(name) = names.get(to) else {
+                    return Next::Close;
+                };
                 self.config.theme = name.clone();
                 let warning = ui::init_theme(name);
                 self.repaint = true;
                 let saved = name.clone();
                 if let Err(err) = self.update_state(|s| s.theme = Some(saved)) {
                     self.status = Some(format!(" could not save state: {err} "));
+                    Next::Close
                 } else {
                     self.status = Some(match warning {
                         Some(warning) => format!(" {warning} "),
                         None => format!(" theme: {name} "),
                     });
+                    Next::Close
                 }
             }
         }
     }
 
     /// A key in the branches dialog.
-    fn on_branches_dialog_key(&mut self, mut d: Box<BranchPick>, key: KeyEvent) {
+    fn on_branches_dialog_key(&mut self, mut d: Box<BranchPick>, key: KeyEvent) -> Next {
         match pick_key(&d.rows, d.row, key) {
             PickKey::Move(to) => {
                 d.row = to;
-                self.dialog = Some(Dialog::Branches(d));
+                Next::Show(Dialog::Branches(d))
             }
-            PickKey::Close => {}
+            PickKey::Close => Next::Close,
             PickKey::Chose(at) => {
                 let name = d.names[at].clone();
                 self.status = Some(match crate::git::switch(&d.dir, &name) {
@@ -1098,84 +1162,95 @@ impl App {
                 });
                 self.git_refresh();
                 self.reload_panels();
+                Next::Close
             }
-            PickKey::Ignored => self.dialog = Some(Dialog::Branches(d)),
+            PickKey::Ignored => Next::Show(Dialog::Branches(d)),
         }
     }
 
     /// A key in the charset dialog.
-    fn on_charset_dialog_key(&mut self, row: usize, key: KeyEvent) {
+    fn on_charset_dialog_key(&mut self, row: usize, key: KeyEvent) -> Next {
         match charset_pick_key(row, key) {
-            PickKey::Move(to) => self.dialog = Some(Dialog::Charset(to)),
-            PickKey::Close => {}
+            PickKey::Move(to) => Next::Show(Dialog::Charset(to)),
+            PickKey::Close => Next::Close,
             PickKey::Chose(to) => {
                 let side = self.active;
                 self.panels[side].charset = charset_at(to);
                 self.status = Some(format!(" {} ", CHARSET_ROWS[to]));
+                Next::Close
             }
-            PickKey::Ignored => self.dialog = Some(Dialog::Charset(row)),
+            PickKey::Ignored => Next::Show(Dialog::Charset(row)),
         }
     }
 
     /// A key in the jobs dialog.
-    fn on_jobs_dialog_key(&mut self, mut selected: usize, key: KeyEvent) {
+    fn on_jobs_dialog_key(&mut self, mut selected: usize, key: KeyEvent) -> Next {
         let len = self.jobs.len();
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 // bring it to the front: its dialog returns
                 if let Some(job) = self.jobs.get_mut(selected) {
                     job.background = false;
                 }
+                Next::Close
             }
             KeyCode::Char('c' | 'C') | KeyCode::Delete => {
                 if let Some(job) = self.jobs.get(selected) {
                     job.handle.cancel();
                 }
-                self.dialog = Some(Dialog::Jobs(selected));
+                Next::Show(Dialog::Jobs(selected))
             }
             KeyCode::Char('p' | 'P') => {
                 if let Some(job) = self.jobs.get(selected) {
                     job.handle.set_paused(!job.handle.is_paused());
                 }
-                self.dialog = Some(Dialog::Jobs(selected));
+                Next::Show(Dialog::Jobs(selected))
             }
             KeyCode::Up => {
                 selected = selected.saturating_sub(1);
-                self.dialog = Some(Dialog::Jobs(selected));
+                Next::Show(Dialog::Jobs(selected))
             }
             KeyCode::Down => {
                 if selected + 1 < len {
                     selected += 1;
                 }
-                self.dialog = Some(Dialog::Jobs(selected));
+                Next::Show(Dialog::Jobs(selected))
             }
-            _ => self.dialog = Some(Dialog::Jobs(selected)),
+            _ => Next::Show(Dialog::Jobs(selected)),
         }
     }
 
     /// A key in the confirm dialog.
-    fn on_confirm_dialog_key(&mut self, mut d: ConfirmDialog, key: KeyEvent) {
+    fn on_confirm_dialog_key(&mut self, mut d: ConfirmDialog, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('n') => self.confirm_no(&d),
-            KeyCode::Char('y') => self.confirm_yes(d),
+            KeyCode::Esc | KeyCode::Char('n') => {
+                self.confirm_no(&d);
+                Next::Close
+            }
+            KeyCode::Char('y') => {
+                self.confirm_yes(d);
+                Next::Close
+            }
             KeyCode::Enter => {
                 if d.yes {
                     self.confirm_yes(d);
+                    Next::Close
                 } else {
                     self.confirm_no(&d);
+                    Next::Close
                 }
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
                 d.yes = !d.yes;
-                self.dialog = Some(Dialog::Confirm(d));
+                Next::Show(Dialog::Confirm(d))
             }
-            _ => self.dialog = Some(Dialog::Confirm(d)),
+            _ => Next::Show(Dialog::Confirm(d)),
         }
     }
 
     /// A key in the hotlist dialog.
-    fn on_hotlist_dialog_key(&mut self, mut d: Box<HotlistDialog>, key: KeyEvent) {
+    fn on_hotlist_dialog_key(&mut self, mut d: Box<HotlistDialog>, key: KeyEvent) -> Next {
         let rows = self.hotlist_rows(&d);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -1190,8 +1265,7 @@ impl App {
                         f.push(c);
                     }
                     d.row = 0;
-                    self.dialog = Some(Dialog::Hotlist(d));
-                    return;
+                    return Next::Show(Dialog::Hotlist(d));
                 }
                 KeyCode::Backspace => {
                     match d.filter.as_mut() {
@@ -1203,64 +1277,62 @@ impl App {
                         _ => d.filter = None,
                     }
                     d.row = 0;
-                    self.dialog = Some(Dialog::Hotlist(d));
-                    return;
+                    return Next::Show(Dialog::Hotlist(d));
                 }
                 // the first Esc drops the filter, a second one
                 // closes the hotlist
                 KeyCode::Esc => {
                     d.filter = None;
                     d.row = 0;
-                    self.dialog = Some(Dialog::Hotlist(d));
-                    return;
+                    return Next::Show(Dialog::Hotlist(d));
                 }
                 _ => {}
             }
         }
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             // C-s: narrow the list by what you type, which on a
             // list ranked by where you actually go is the whole
             // of "take me there"
             KeyCode::Char('s') if ctrl => {
                 d.filter = Some(String::new());
                 d.row = 0;
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::Up if alt => {
                 self.hotlist_reorder(&mut d, &rows, false);
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::Down if alt => {
                 self.hotlist_reorder(&mut d, &rows, true);
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::Up => {
                 d.row = d.row.saturating_sub(1);
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::Down => {
                 d.row = (d.row + 1).min(last);
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::Home => {
                 d.row = 0;
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::End => {
                 d.row = last;
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::Enter => match rows.get(d.row) {
                 Some(HotRow::Up) => {
                     let was = d.group.pop();
                     d.row = was.unwrap_or(0);
-                    self.dialog = Some(Dialog::Hotlist(d));
+                    Next::Show(Dialog::Hotlist(d))
                 }
                 Some(HotRow::Group(at)) => {
                     d.group.push(*at);
                     d.row = 0;
-                    self.dialog = Some(Dialog::Hotlist(d));
+                    Next::Show(Dialog::Hotlist(d))
                 }
                 Some(HotRow::Entry(at)) => {
                     let path = self
@@ -1269,12 +1341,14 @@ impl App {
                         .map(|e| e.path.clone())
                         .unwrap_or_default();
                     self.hotlist_go(&path);
+                    Next::Close
                 }
                 Some(HotRow::Recent(loc)) => {
                     let loc = loc.clone();
                     self.navigate(&loc);
+                    Next::Close
                 }
-                None => {}
+                None => Next::Close,
             },
             // add the panel's directory, asking what to call it
             KeyCode::Char('a') => {
@@ -1288,10 +1362,12 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.clone());
                 self.ask_hotlist_label(" Add to hotlist ", label, d.group, None, path);
+                Next::Close
             }
             // ...a group to put things in...
             KeyCode::Char('g') => {
                 self.ask_hotlist_label(" New group ", String::new(), d.group, None, String::new());
+                Next::Close
             }
             // ...and a new name for whatever is under the cursor
             KeyCode::Char('e') => match rows.get(d.row) {
@@ -1299,8 +1375,9 @@ impl App {
                     let at = *at;
                     let entry = self.hot_group(&d.group)[at].clone();
                     self.ask_hotlist_label(" Rename ", entry.label, d.group, Some(at), entry.path);
+                    Next::Close
                 }
-                _ => self.dialog = Some(Dialog::Hotlist(d)),
+                _ => Next::Show(Dialog::Hotlist(d)),
             },
             // pick an entry up, walk to a group, put it down
             KeyCode::Char('m') => {
@@ -1315,7 +1392,7 @@ impl App {
                 self.save_hotlist();
                 let last = self.hotlist_rows(&d).len().saturating_sub(1);
                 d.row = d.row.min(last);
-                self.dialog = Some(Dialog::Hotlist(d));
+                Next::Show(Dialog::Hotlist(d))
             }
             KeyCode::Char('d') => match rows.get(d.row) {
                 Some(HotRow::Entry(at) | HotRow::Group(at)) => {
@@ -1326,7 +1403,7 @@ impl App {
                             true => "group",
                             false => "entry",
                         };
-                        self.dialog = Some(Dialog::Confirm(ConfirmDialog {
+                        Next::Show(Dialog::Confirm(ConfirmDialog {
                             title: " Hotlist ".into(),
                             message: format!(
                                 "Drop the {what} \"{}\" from the hotlist?",
@@ -1340,42 +1417,43 @@ impl App {
                                 index: at,
                             },
                             command: None,
-                        }));
+                        }))
                     } else {
                         self.hotlist_drop(&d.group, at);
                         let last = self.hotlist_rows(&d).len().saturating_sub(1);
                         d.row = d.row.min(last);
-                        self.dialog = Some(Dialog::Hotlist(d));
+                        Next::Show(Dialog::Hotlist(d))
                     }
                 }
                 // the recent half is a log, not a list
-                _ => self.dialog = Some(Dialog::Hotlist(d)),
+                _ => Next::Show(Dialog::Hotlist(d)),
             },
-            _ => self.dialog = Some(Dialog::Hotlist(d)),
+            _ => Next::Show(Dialog::Hotlist(d)),
         }
     }
 
     /// A key in the link dialog.
-    fn on_link_dialog_key(&mut self, mut d: Box<LinkDialog>, key: KeyEvent) {
+    fn on_link_dialog_key(&mut self, mut d: Box<LinkDialog>, key: KeyEvent) -> Next {
         let last = d.rows(); // the button row
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Up => {
                 d.row = d.row.checked_sub(1).unwrap_or(last);
-                self.dialog = Some(Dialog::Link(d));
+                Next::Show(Dialog::Link(d))
             }
             KeyCode::Down | KeyCode::Tab => {
                 d.row = if d.row >= last { 0 } else { d.row + 1 };
-                self.dialog = Some(Dialog::Link(d));
+                Next::Show(Dialog::Link(d))
             }
             KeyCode::Left | KeyCode::Right if d.row == last => {
                 d.ok = !d.ok;
-                self.dialog = Some(Dialog::Link(d));
+                Next::Show(Dialog::Link(d))
             }
             KeyCode::Enter => {
                 if d.ok {
                     self.submit_link(*d);
                 }
+                Next::Close
             }
             _ => {
                 match d.row {
@@ -1383,50 +1461,50 @@ impl App {
                     1 => d.name.key(key),
                     _ => false,
                 };
-                self.dialog = Some(Dialog::Link(d));
+                Next::Show(Dialog::Link(d))
             }
         }
     }
 
     /// A key in the chown dialog.
-    fn on_chown_dialog_key(&mut self, mut d: Box<ChownDialog>, key: KeyEvent) {
+    fn on_chown_dialog_key(&mut self, mut d: Box<ChownDialog>, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Up if d.column < 2 => {
                 d.move_by(-1);
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::Down if d.column < 2 => {
                 d.move_by(1);
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::PageUp if d.column < 2 => {
                 d.move_by(-(CHOWN_ROWS as isize));
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::PageDown if d.column < 2 => {
                 d.move_by(CHOWN_ROWS as isize);
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::Home if d.column < 2 => {
                 d.move_by(isize::MIN / 2);
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::End if d.column < 2 => {
                 d.move_by(isize::MAX / 2);
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             // Tab walks user list -> group list -> recurse -> buttons
             KeyCode::Tab => {
                 d.column = (d.column + 1) % CHOWN_STOPS;
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             // ...and only the box itself takes Space. A letter
             // key must never flip it: names get typed at these
             // lists, and "jarda" would tick it on the r
             KeyCode::Char(' ') if d.column == CHOWN_RECURSE_COL => {
                 d.recurse = !d.recurse;
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::Left | KeyCode::Right => {
                 if d.column == CHOWN_BUTTON_COL {
@@ -1439,12 +1517,12 @@ impl App {
                 } else {
                     d.column = if key.code == KeyCode::Left { 0 } else { 1 };
                 }
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::Down | KeyCode::Up => {
                 // on the button row, up returns to the lists
                 d.column = 0;
-                self.dialog = Some(Dialog::Chown(d));
+                Next::Show(Dialog::Chown(d))
             }
             KeyCode::Enter => {
                 if d.column == CHOWN_RECURSE_COL {
@@ -1469,22 +1547,23 @@ impl App {
                         self.apply_fs_op(&paths, "chown", |w, p| w.set_owner(p, uid, gid));
                     }
                 }
+                Next::Close
             }
-            _ => self.dialog = Some(Dialog::Chown(d)),
+            _ => Next::Show(Dialog::Chown(d)),
         }
     }
 
     /// A key in the chmod dialog.
-    fn on_chmod_dialog_key(&mut self, mut d: Box<ChmodDialog>, key: KeyEvent) {
+    fn on_chmod_dialog_key(&mut self, mut d: Box<ChmodDialog>, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Up => {
                 d.row = d.row.checked_sub(1).unwrap_or(CHMOD_ROWS);
-                self.dialog = Some(Dialog::Chmod(d));
+                Next::Show(Dialog::Chmod(d))
             }
             KeyCode::Down | KeyCode::Tab => {
                 d.row = if d.row >= CHMOD_ROWS { 0 } else { d.row + 1 };
-                self.dialog = Some(Dialog::Chmod(d));
+                Next::Show(Dialog::Chmod(d))
             }
             KeyCode::Left | KeyCode::Right if d.row == CHMOD_ROWS => {
                 let count = CHMOD_BUTTONS.len();
@@ -1493,41 +1572,44 @@ impl App {
                 } else {
                     (d.button + 1) % count
                 };
-                self.dialog = Some(Dialog::Chmod(d));
+                Next::Show(Dialog::Chmod(d))
             }
             // Space flips a bit, and the octal follows along
             KeyCode::Char(' ') if d.row < CHMOD_BITS.len() => {
                 d.mode ^= CHMOD_BITS[d.row].1;
                 d.sync_octal();
-                self.dialog = Some(Dialog::Chmod(d));
+                Next::Show(Dialog::Chmod(d))
             }
             KeyCode::Char(' ') if d.row == CHMOD_RECURSE_ROW => {
                 d.recurse = !d.recurse;
-                self.dialog = Some(Dialog::Chmod(d));
+                Next::Show(Dialog::Chmod(d))
             }
-            KeyCode::Enter => self.submit_chmod(*d),
+            KeyCode::Enter => {
+                self.submit_chmod(*d);
+                Next::Close
+            }
             code => {
                 // ...and typing in the octal moves the bits
                 if d.row == CHMOD_OCTAL_ROW {
                     edit_line(&mut d.octal, &mut d.octal_cursor, code, key.modifiers);
                     d.sync_mode();
                 }
-                self.dialog = Some(Dialog::Chmod(d));
+                Next::Show(Dialog::Chmod(d))
             }
         }
     }
 
     /// A key in the chattr dialog.
-    fn on_chattr_dialog_key(&mut self, mut d: Box<ChattrDialog>, key: KeyEvent) {
+    fn on_chattr_dialog_key(&mut self, mut d: Box<ChattrDialog>, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Up => {
                 d.row = d.row.checked_sub(1).unwrap_or(CHATTR_ROWS);
-                self.dialog = Some(Dialog::Chattr(d));
+                Next::Show(Dialog::Chattr(d))
             }
             KeyCode::Down | KeyCode::Tab => {
                 d.row = if d.row >= CHATTR_ROWS { 0 } else { d.row + 1 };
-                self.dialog = Some(Dialog::Chattr(d));
+                Next::Show(Dialog::Chattr(d))
             }
             KeyCode::Left | KeyCode::Right if d.row == CHATTR_ROWS => {
                 let count = CHATTR_BUTTONS.len();
@@ -1536,30 +1618,36 @@ impl App {
                 } else {
                     (d.button + 1) % count
                 };
-                self.dialog = Some(Dialog::Chattr(d));
+                Next::Show(Dialog::Chattr(d))
             }
             KeyCode::Char(' ') if d.row < CHATTR_ROWS => {
                 d.flags ^= rcmd_core::attrs::FLAGS[d.row].1;
-                self.dialog = Some(Dialog::Chattr(d));
+                Next::Show(Dialog::Chattr(d))
             }
-            KeyCode::Enter => self.submit_chattr(*d),
-            _ => self.dialog = Some(Dialog::Chattr(d)),
+            KeyCode::Enter => {
+                self.submit_chattr(*d);
+                Next::Close
+            }
+            _ => Next::Show(Dialog::Chattr(d)),
         }
     }
 
     /// A key in the transfer dialog.
-    fn on_transfer_dialog_key(&mut self, mut d: Box<TransferDialog>, key: KeyEvent) {
+    fn on_transfer_dialog_key(&mut self, mut d: Box<TransferDialog>, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Up => {
                 d.row = d.row.checked_sub(1).unwrap_or(TRANSFER_ROWS);
-                self.dialog = Some(Dialog::Transfer(d));
+                Next::Show(Dialog::Transfer(d))
             }
             KeyCode::Down | KeyCode::Tab => {
                 d.row = if d.row >= TRANSFER_ROWS { 0 } else { d.row + 1 };
-                self.dialog = Some(Dialog::Transfer(d));
+                Next::Show(Dialog::Transfer(d))
             }
-            KeyCode::Enter => self.submit_transfer(*d),
+            KeyCode::Enter => {
+                self.submit_transfer(*d);
+                Next::Close
+            }
             // on the button row the arrows pick a button, on a
             // checkbox row Space flips it, and the destination
             // line takes everything else as typing
@@ -1571,12 +1659,12 @@ impl App {
                 } else {
                     (d.button + 1) % TRANSFER_BUTTONS.len()
                 };
-                self.dialog = Some(Dialog::Transfer(d));
+                Next::Show(Dialog::Transfer(d))
             }
             KeyCode::Char(' ') if (TRANSFER_DEST_ROW + 1..TRANSFER_ROWS).contains(&d.row) => {
                 let row = d.row - TRANSFER_DEST_ROW - 1;
                 d.toggle(row);
-                self.dialog = Some(Dialog::Transfer(d));
+                Next::Show(Dialog::Transfer(d))
             }
             _ => {
                 match d.row {
@@ -1584,17 +1672,17 @@ impl App {
                     TRANSFER_DEST_ROW => d.dest.key(key),
                     _ => false,
                 };
-                self.dialog = Some(Dialog::Transfer(d));
+                Next::Show(Dialog::Transfer(d))
             }
         }
     }
 
     /// A key in the tree dialog.
-    fn on_tree_dialog_key(&mut self, mut tree: Box<Tree>, key: KeyEvent) {
+    fn on_tree_dialog_key(&mut self, mut tree: Box<Tree>, key: KeyEvent) -> Next {
         let plain = !key.modifiers.contains(KeyModifiers::ALT)
             && !key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             // mc: Enter leaves the tree and takes *this* panel
             // to the selected directory
             KeyCode::Enter => {
@@ -1609,6 +1697,7 @@ impl App {
                         self.status = Some(format!(" tree: {err} "));
                     }
                 }
+                Next::Close
             }
             code => {
                 match code {
@@ -1634,92 +1723,95 @@ impl App {
                     }
                     _ => {}
                 }
-                self.dialog = Some(Dialog::Tree(tree));
+                Next::Show(Dialog::Tree(tree))
             }
         }
     }
 
     /// A key in the user menu dialog.
-    fn on_user_menu_dialog_key(&mut self, mut d: Box<UserMenuDialog>, key: KeyEvent) {
+    fn on_user_menu_dialog_key(&mut self, mut d: Box<UserMenuDialog>, key: KeyEvent) -> Next {
         let len = d.entries().len();
         let run = |app: &mut Self, d: Box<UserMenuDialog>, at: usize| match d.entries().get(at) {
             Some(entry) if entry.is_submenu() => {
                 let mut d = d;
                 d.path.push(at);
                 d.row = 0;
-                app.dialog = Some(Dialog::UserMenu(d));
+                Next::Show(Dialog::UserMenu(d))
             }
             Some(entry) => {
                 let run = entry.run.clone();
                 app.run_macro_command(&run, false);
+                Next::Close
             }
-            None => app.dialog = Some(Dialog::UserMenu(d)),
+            None => Next::Show(Dialog::UserMenu(d)),
         };
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 let at = d.row;
-                run(self, d, at);
+                run(self, d, at)
             }
             KeyCode::Left | KeyCode::Backspace if !d.path.is_empty() => {
                 let was = d.path.pop().unwrap_or(0);
                 d.row = was;
-                self.dialog = Some(Dialog::UserMenu(d));
+                Next::Show(Dialog::UserMenu(d))
             }
             KeyCode::Char(c @ '1'..='9') => {
                 let at = c as usize - '1' as usize;
                 match at < len {
                     true => run(self, d, at),
-                    false => self.dialog = Some(Dialog::UserMenu(d)),
+                    false => Next::Show(Dialog::UserMenu(d)),
                 }
             }
             KeyCode::Up => {
                 d.row = d.row.saturating_sub(1);
-                self.dialog = Some(Dialog::UserMenu(d));
+                Next::Show(Dialog::UserMenu(d))
             }
             KeyCode::Down => {
                 d.row = (d.row + 1).min(len.saturating_sub(1));
-                self.dialog = Some(Dialog::UserMenu(d));
+                Next::Show(Dialog::UserMenu(d))
             }
             KeyCode::Home => {
                 d.row = 0;
-                self.dialog = Some(Dialog::UserMenu(d));
+                Next::Show(Dialog::UserMenu(d))
             }
             KeyCode::End => {
                 d.row = len.saturating_sub(1);
-                self.dialog = Some(Dialog::UserMenu(d));
+                Next::Show(Dialog::UserMenu(d))
             }
-            _ => self.dialog = Some(Dialog::UserMenu(d)),
+            _ => Next::Show(Dialog::UserMenu(d)),
         }
     }
 
     /// A key in the options dialog.
-    fn on_options_dialog_key(&mut self, mut d: OptionsDialog, key: KeyEvent) {
+    fn on_options_dialog_key(&mut self, mut d: OptionsDialog, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 if d.cursor != OPTION_ROWS.len() || d.ok {
                     self.apply_options(&d);
                 }
+                Next::Close
             }
             KeyCode::Char(' ') if d.cursor == OPTION_ROWS.len() => {
                 // Space presses the focused button, like MC
                 if d.ok {
                     self.apply_options(&d);
                 }
+                Next::Close
             }
             KeyCode::Up => {
                 d.step(-1);
-                self.dialog = Some(Dialog::Options(d));
+                Next::Show(Dialog::Options(d))
             }
             KeyCode::Down | KeyCode::Tab => {
                 d.step(1);
-                self.dialog = Some(Dialog::Options(d));
+                Next::Show(Dialog::Options(d))
             }
             KeyCode::Left | KeyCode::Right
                 if d.nudge(if key.code == KeyCode::Left { -5 } else { 5 }) =>
             {
-                self.dialog = Some(Dialog::Options(d));
+                Next::Show(Dialog::Options(d))
             }
             KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
                 if d.cursor == OPTION_ROWS.len() {
@@ -1727,28 +1819,29 @@ impl App {
                 } else {
                     d.toggle();
                 }
-                self.dialog = Some(Dialog::Options(d));
+                Next::Show(Dialog::Options(d))
             }
-            _ => self.dialog = Some(Dialog::Options(d)),
+            _ => Next::Show(Dialog::Options(d)),
         }
     }
 
     /// A key in the find dialog.
-    fn on_find_dialog_key(&mut self, mut d: Box<FindDialog>, key: KeyEvent) {
+    fn on_find_dialog_key(&mut self, mut d: Box<FindDialog>, key: KeyEvent) -> Next {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 if d.row != FIND_ROWS || d.ok {
                     self.submit_find(*d);
                 }
+                Next::Close
             }
             KeyCode::Tab | KeyCode::Down => {
                 d.step(1);
-                self.dialog = Some(Dialog::Find(d));
+                Next::Show(Dialog::Find(d))
             }
             KeyCode::BackTab | KeyCode::Up => {
                 d.step(-1);
-                self.dialog = Some(Dialog::Find(d));
+                Next::Show(Dialog::Find(d))
             }
             KeyCode::Char(' ') if d.row >= FIND_FIELDS => {
                 if d.row == FIND_ROWS {
@@ -1756,17 +1849,17 @@ impl App {
                 } else {
                     d.toggle();
                 }
-                self.dialog = Some(Dialog::Find(d));
+                Next::Show(Dialog::Find(d))
             }
             KeyCode::Left | KeyCode::Right if d.row == FIND_ROWS => {
                 d.ok = !d.ok;
-                self.dialog = Some(Dialog::Find(d));
+                Next::Show(Dialog::Find(d))
             }
             _ => {
                 if let Some(field) = d.field() {
                     field.key(key);
                 }
-                self.dialog = Some(Dialog::Find(d));
+                Next::Show(Dialog::Find(d))
             }
         }
     }

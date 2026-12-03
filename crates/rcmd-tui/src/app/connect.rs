@@ -1,3 +1,4 @@
+use super::dialog::Next;
 use super::*;
 
 impl App {
@@ -111,15 +112,16 @@ impl App {
         self.load_state().connections
     }
 
-    pub(super) fn on_connections_key(&mut self, mut row: usize, key: KeyEvent) {
+    pub(super) fn on_connections_key(&mut self, mut row: usize, key: KeyEvent) -> Next {
         let saved = self.saved_connections();
         let last = saved.len().saturating_sub(1);
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc => Next::Close,
             KeyCode::Enter => {
                 if let Some(conn) = saved.get(row) {
                     self.connect_saved(conn);
                 }
+                Next::Close
             }
             KeyCode::Insert | KeyCode::Char('a') => {
                 // the panel's own server, if it is on one, is the
@@ -128,11 +130,11 @@ impl App {
                     true => format!("name {}", self.panels[self.active].display_path()),
                     false => String::new(),
                 };
-                self.dialog = Some(Dialog::Input(InputDialog::new(
+                Next::Show(Dialog::Input(InputDialog::new(
                     " New connection: name, URL, and a key file if any ",
                     &here,
                     InputAction::SaveConnection,
-                )));
+                )))
             }
             KeyCode::Delete | KeyCode::F(8) => {
                 if let Some(conn) = saved.get(row) {
@@ -141,7 +143,7 @@ impl App {
                     let _ = self.update_state(|s| s.connections.retain(|c| c.name != name));
                     self.status = Some(format!(" forgot {name} "));
                 }
-                self.dialog = Some(Dialog::Connections(row.min(last.saturating_sub(1))));
+                Next::Show(Dialog::Connections(row.min(last.saturating_sub(1))))
             }
             // k: keep the password in the keyring, or stop keeping it
             KeyCode::Char('k') => {
@@ -162,17 +164,17 @@ impl App {
                         false => format!(" {name}: the keyring keeps nothing for it "),
                     });
                 }
-                self.dialog = Some(Dialog::Connections(row));
+                Next::Show(Dialog::Connections(row))
             }
             KeyCode::Up => {
                 row = row.saturating_sub(1);
-                self.dialog = Some(Dialog::Connections(row));
+                Next::Show(Dialog::Connections(row))
             }
             KeyCode::Down => {
                 row = (row + 1).min(last);
-                self.dialog = Some(Dialog::Connections(row));
+                Next::Show(Dialog::Connections(row))
             }
-            _ => self.dialog = Some(Dialog::Connections(row)),
+            _ => Next::Show(Dialog::Connections(row)),
         }
     }
 

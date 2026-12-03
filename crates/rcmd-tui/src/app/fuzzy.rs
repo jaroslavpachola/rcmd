@@ -5,6 +5,7 @@
 
 use std::sync::mpsc;
 
+use super::dialog::Next;
 use super::*;
 
 /// The most paths one walk collects: past that the tree is too big for
@@ -76,7 +77,7 @@ impl App {
         true
     }
 
-    pub(super) fn on_fuzzy_key(&mut self, mut d: Box<FuzzyDialog>, key: KeyEvent) {
+    pub(super) fn on_fuzzy_key(&mut self, mut d: Box<FuzzyDialog>, key: KeyEvent) -> Next {
         let page = ui::find_list_rows(self.areas.screen)
             .saturating_sub(2)
             .max(1);
@@ -85,12 +86,11 @@ impl App {
                 if let Some(handle) = d.walking.take() {
                     handle.cancel();
                 }
-                return;
+                return Next::Close;
             }
             KeyCode::Enter | KeyCode::F(3 | 4) => {
                 let Some(&at) = d.shown.get(d.selected) else {
-                    self.dialog = Some(Dialog::Fuzzy(d));
-                    return;
+                    return Next::Show(Dialog::Fuzzy(d));
                 };
                 if let Some(handle) = d.walking.take() {
                     handle.cancel();
@@ -101,7 +101,7 @@ impl App {
                 let side = self.active;
                 if is_dir && key.code == KeyCode::Enter {
                     let _ = self.panels[side].request_dir(path, LoadKind::Enter);
-                    return;
+                    return Next::Close;
                 }
                 if let Some(dir) = path.parent() {
                     let _ = self.panels[side].request_dir(dir.to_path_buf(), LoadKind::Enter);
@@ -114,7 +114,7 @@ impl App {
                     KeyCode::F(4) => self.open_editor(),
                     _ => {}
                 }
-                return;
+                return Next::Close;
             }
             KeyCode::Up => d.selected = d.selected.saturating_sub(1),
             KeyCode::Down => d.selected = (d.selected + 1).min(d.shown.len().saturating_sub(1)),
@@ -128,7 +128,7 @@ impl App {
                 }
             }
         }
-        self.dialog = Some(Dialog::Fuzzy(d));
+        Next::Show(Dialog::Fuzzy(d))
     }
 }
 
