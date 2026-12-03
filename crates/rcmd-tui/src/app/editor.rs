@@ -1,5 +1,326 @@
 use super::*;
 
+/// Full-screen F4 internal editor: buffer logic lives in `rcmd_edit`,
+/// this is viewport + prompt presentation state.
+pub struct EditorState {
+    pub ed: rcmd_edit::Editor,
+    /// What each line is next to the saved text - [`change`] - for the
+    /// gutter, and the revision it was worked out at.
+    pub marks: (u64, Vec<u8>),
+    pub hl: Option<rcmd_edit::Highlighter>,
+    /// Shown in the title bar (the sftp URL for remote scratch edits).
+    pub title: String,
+    pub top: usize,
+    /// In wrap mode: which wrapped segment of `top` is the first row.
+    pub top_seg: usize,
+    /// Horizontal scroll in screen columns.
+    pub left: usize,
+    /// Soft-wrap (Alt+W) instead of horizontal scrolling.
+    pub wrap: bool,
+    /// Text area size; updated on every draw.
+    pub rows: usize,
+    pub cols: usize,
+    /// What the last search asked, answers and all, for Shift+F7.
+    pub search: ViewSearch,
+    pub prompt: Option<EditPrompt>,
+    pub note: Option<String>,
+    /// Fixed soft-wrap column from the editor options; 0 = the window
+    /// width, which is mc's "dynamic" wrap.
+    pub wrap_column: usize,
+    /// The editor's own menu bar (F9) when it is open.
+    pub menu: Option<MenuState>,
+    /// What closing this editor has to do afterwards, if anything.
+    pub follow_up: Option<EditFollowUp>,
+    /// Bookmarked lines (M-k), in order.
+    pub bookmarks: Vec<usize>,
+    /// Draw the line-number gutter (M-n).
+    pub line_numbers: bool,
+    /// Width the gutter took in the last draw, so a mouse click knows
+    /// where the text starts.
+    pub gutter: usize,
+}
+
+/// Each line of `now` marked against `saved`: added, changed, or with
+/// saved lines gone from below it.
+pub fn line_marks(saved: &[String], now: &[String]) -> Vec<u8> {
+    let mut marks = vec![0u8; now.len().max(1)];
+    let mut last = None;
+    for row in rcmd_core::diff::rows(saved, now) {
+        match (row.left, row.right) {
+            (Some(_), Some(at)) => {
+                if !row.same {
+                    marks[at] |= change::CHANGED;
+                }
+                last = Some(at);
+            }
+            (None, Some(at)) => {
+                marks[at] |= change::ADDED;
+                last = Some(at);
+            }
+            (Some(_), None) => marks[last.unwrap_or(0)] |= change::DELETED_BELOW,
+            (None, None) => {}
+        }
+    }
+    marks
+}
+
+/// A line's mark in the editor gutter, next to the text as it was saved.
+pub mod change {
+    pub const ADDED: u8 = 1;
+    pub const CHANGED: u8 = 2;
+    /// Lines that were saved are gone from just below this one.
+    pub const DELETED_BELOW: u8 = 4;
+}
+
+/// Past this many lines the gutter's diff is not worth a keystroke.
+const MARKS_MAX_LINES: usize = 100_000;
+
+impl EditorState {
+    /// Bring the gutter's change marks up to the text, if it moved.
+    pub fn refresh_marks(&mut self) {
+        let revision = self.ed.revision();
+        if self.marks.0 == revision && !self.marks.1.is_empty() {
+            return;
+        }
+        let marks = match self.ed.line_count() > MARKS_MAX_LINES {
+            true => Vec::new(),
+            false => {
+                let (now, saved) = self.ed.lines_and_saved();
+                line_marks(&saved, &now)
+            }
+        };
+        self.marks = (revision, marks);
+    }
+
+    /// How wide a wrapped row is: the window, or the column the options
+    /// pin it to when that is narrower.
+    pub fn wrap_width(&self) -> usize {
+        let cols = self.cols.max(1);
+        match self.wrap_column {
+            0 => cols,
+            fixed => fixed.clamp(1, cols),
+        }
+    }
+}
+
+pub enum EditPrompt {
+    /// F7: mc's search dialog, the viewer's own - a literal pattern, a
+    /// regular expression or hexadecimal bytes, case, whole words,
+    /// backwards.
+    Search(Box<ViewSearch>),
+    ReplaceFind(TextField),
+    ReplaceWith {
+        pattern: String,
+        field: TextField,
+    },
+    /// Per-match decision: Replace / Skip / All / Quit.
+    ConfirmReplace {
+        pattern: String,
+        replacement: String,
+        m: rcmd_edit::Match,
+        count: usize,
+        button: usize,
+    },
+    /// Quit with unsaved changes: Save / Discard / Cancel.
+    ConfirmQuit {
+        button: usize,
+    },
+    /// mc's editor options, as a form of the editor's own.
+    Options(EditOptions),
+    /// M-l: which line to go to.
+    Goto {
+        value: String,
+        cursor: usize,
+    },
+    /// F12: the name to save under.
+    SaveAs(TextField),
+    /// A save would overwrite a change someone else made on disk.
+    Clobber {
+        button: usize,
+    },
+    /// M-Tab with several words to choose from: which one.
+    Complete {
+        words: Vec<String>,
+        selected: usize,
+        /// How much of each word is already typed.
+        typed: usize,
+    },
+    /// Options > Syntax: which syntax to highlight as, whatever the
+    /// file is called. Row 0 is plain text.
+    Syntax {
+        row: usize,
+        top: usize,
+    },
+    /// M-e: which codepage the file is in. Re-reads it, so it is only
+    /// offered while there is nothing unsaved to lose.
+    Charset(usize),
+}
+
+/// How many rows of the syntax picker are on screen at once.
+pub const SYNTAX_ROWS: usize = 15;
+
+/// The syntax picker's rows: plain text, then everything syntect knows.
+pub fn syntax_rows() -> Vec<&'static str> {
+    let mut rows = vec!["Plain text (no highlighting)"];
+    rows.extend(rcmd_edit::syntax_names());
+    rows
+}
+
+/// The editor's settings form. mc keeps these in a dialog of their own
+/// and so does rcmd: they belong to the editor, are set while editing,
+/// and the panel's grouped options dialog is already a screenful.
+#[derive(Clone)]
+pub struct EditOptions {
+    pub tab_size: u16,
+    pub fill_tabs: bool,
+    pub auto_indent: bool,
+    pub backspace_tabs: bool,
+    /// 0 = the window width (mc's dynamic wrap).
+    pub wrap_column: u16,
+    pub line_numbers: bool,
+    pub backups: bool,
+    pub clipboard: bool,
+    pub trim_trailing: bool,
+    pub final_newline: bool,
+    pub show_whitespace: bool,
+    /// 0 = no margin.
+    pub margin: u16,
+    /// Focused row: an index into [`EDIT_OPTION_ROWS`], or its length
+    /// for the OK/Cancel row.
+    pub cursor: usize,
+    pub ok: bool,
+}
+
+/// One row of that form. The numbers are nudged with Left/Right, the
+/// rest tick with Space - the same hands the panel's form takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EditOpt {
+    TabSize,
+    FillTabs,
+    AutoIndent,
+    BackspaceTabs,
+    WrapColumn,
+    LineNumbers,
+    Backups,
+    Clipboard,
+    TrimTrailing,
+    FinalNewline,
+    ShowWhitespace,
+    Margin,
+}
+
+pub const EDIT_OPTION_ROWS: &[(EditOpt, &str)] = &[
+    (EditOpt::TabSize, "Tab size"),
+    (EditOpt::FillTabs, "Fill tabs with spaces"),
+    (EditOpt::AutoIndent, "Return does autoindent"),
+    (EditOpt::BackspaceTabs, "Backspace through tabs"),
+    (EditOpt::WrapColumn, "Wrap column"),
+    (EditOpt::LineNumbers, "Show line numbers"),
+    (EditOpt::Backups, "Keep a file~ backup on save"),
+    (EditOpt::Clipboard, "Share the system clipboard"),
+    (EditOpt::TrimTrailing, "Trim trailing blanks on save"),
+    (EditOpt::FinalNewline, "End the file with a newline"),
+    (EditOpt::ShowWhitespace, "Show tabs and trailing blanks"),
+    (EditOpt::Margin, "Right margin"),
+];
+
+impl EditOptions {
+    pub fn get(&self, opt: EditOpt) -> bool {
+        match opt {
+            EditOpt::FillTabs => self.fill_tabs,
+            EditOpt::AutoIndent => self.auto_indent,
+            EditOpt::BackspaceTabs => self.backspace_tabs,
+            EditOpt::LineNumbers => self.line_numbers,
+            EditOpt::Backups => self.backups,
+            EditOpt::Clipboard => self.clipboard,
+            EditOpt::TrimTrailing => self.trim_trailing,
+            EditOpt::FinalNewline => self.final_newline,
+            EditOpt::ShowWhitespace => self.show_whitespace,
+            _ => false,
+        }
+    }
+
+    /// How the row reads: a number shows its value, a switch its box.
+    pub fn value(&self, opt: EditOpt) -> String {
+        match opt {
+            EditOpt::TabSize => format!("{:>6}", self.tab_size),
+            // a column of zero is not a column: it is "as wide as the
+            // window is", which is what mc calls dynamic wrapping
+            EditOpt::WrapColumn => match self.wrap_column {
+                0 => "window".to_string(),
+                n => format!("{n:>6}"),
+            },
+            EditOpt::Margin => match self.margin {
+                0 => "none".to_string(),
+                n => format!("{n:>6}"),
+            },
+            _ => String::new(),
+        }
+    }
+
+    fn toggle(&mut self) {
+        match EDIT_OPTION_ROWS.get(self.cursor).map(|(opt, _)| *opt) {
+            Some(EditOpt::FillTabs) => self.fill_tabs = !self.fill_tabs,
+            Some(EditOpt::AutoIndent) => self.auto_indent = !self.auto_indent,
+            Some(EditOpt::BackspaceTabs) => self.backspace_tabs = !self.backspace_tabs,
+            Some(EditOpt::LineNumbers) => self.line_numbers = !self.line_numbers,
+            Some(EditOpt::Backups) => self.backups = !self.backups,
+            Some(EditOpt::Clipboard) => self.clipboard = !self.clipboard,
+            Some(EditOpt::TrimTrailing) => self.trim_trailing = !self.trim_trailing,
+            Some(EditOpt::FinalNewline) => self.final_newline = !self.final_newline,
+            Some(EditOpt::ShowWhitespace) => self.show_whitespace = !self.show_whitespace,
+            _ => {}
+        }
+    }
+
+    /// Left/Right on a number row. False = this row has no number, so
+    /// the key means something else.
+    fn nudge(&mut self, step: i32) -> bool {
+        match EDIT_OPTION_ROWS.get(self.cursor).map(|(opt, _)| *opt) {
+            Some(EditOpt::TabSize) => {
+                self.tab_size = (self.tab_size as i32 + step).clamp(1, 16) as u16;
+                true
+            }
+            Some(EditOpt::WrapColumn) => {
+                // 0, then the useful range: one step off zero lands on
+                // a column worth wrapping at rather than on 1
+                let now = self.wrap_column as i32;
+                let next = match (now, step) {
+                    (0, s) if s > 0 => 40,
+                    (40, s) if s < 0 => 0,
+                    (n, s) => (n + s * 5).clamp(0, 512),
+                };
+                self.wrap_column = if next < 40 && next != 0 {
+                    if step < 0 { 0 } else { 40 }
+                } else {
+                    next as u16
+                };
+                true
+            }
+            // none, then the columns people set a margin at
+            Some(EditOpt::Margin) => {
+                const STOPS: &[u16] = &[0, 72, 79, 80, 100, 120];
+                let at = STOPS.iter().position(|m| *m >= self.margin).unwrap_or(0) as i32;
+                let next = (at + step.signum()).clamp(0, STOPS.len() as i32 - 1);
+                self.margin = STOPS[next as usize];
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn step(&mut self, step: isize) {
+        let last = EDIT_OPTION_ROWS.len() as isize; // the button row
+        let mut cursor = self.cursor as isize + step;
+        if cursor < 0 {
+            cursor = last;
+        } else if cursor > last {
+            cursor = 0;
+        }
+        self.cursor = cursor as usize;
+    }
+}
+
 /// The editor's note for a file whose bytes did not all decode: what the
 /// U+FFFD marks are, that F2 will not write them over the file, and how
 /// to read it right.

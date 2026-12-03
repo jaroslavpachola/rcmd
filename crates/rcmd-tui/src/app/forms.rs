@@ -4,6 +4,89 @@
 
 use super::*;
 
+/// The codepage picker's rows, which are the charset labels.
+pub static CHARSET_ROWS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    rcmd_core::charset::CHARSETS
+        .iter()
+        .map(|(label, _)| *label)
+        .collect()
+});
+
+/// Which row a codepage sits on; row 0 (UTF-8) for "none".
+pub fn charset_row(label: Option<&str>) -> usize {
+    match label {
+        None => 0,
+        Some(label) => CHARSET_ROWS
+            .iter()
+            .position(|row| *row == label)
+            .unwrap_or(0),
+    }
+}
+
+/// ...and back: row 0 is UTF-8, which is no recoding at all.
+pub fn charset_at(row: usize) -> Option<&'static rcmd_core::charset::Encoding> {
+    match row {
+        0 => None,
+        at => CHARSET_ROWS
+            .get(at)
+            .and_then(|label| rcmd_core::charset::by_label(label)),
+    }
+}
+
+/// What a key does in a pick list. One reading of the keys, so the
+/// codepage picker answers to the same hands wherever it is opened.
+pub enum PickKey {
+    Move(usize),
+    Chose(usize),
+    Close,
+    Ignored,
+}
+
+pub fn charset_pick_key(row: usize, key: KeyEvent) -> PickKey {
+    pick_key(&CHARSET_ROWS, row, key)
+}
+
+/// One key in a pick-one list. Shared by the codepage picker and the
+/// skin list, so both answer to the same hands.
+pub fn pick_key(rows: &[impl AsRef<str>], row: usize, key: KeyEvent) -> PickKey {
+    let last = rows.len().saturating_sub(1);
+    match key.code {
+        KeyCode::Esc => PickKey::Close,
+        KeyCode::Enter => PickKey::Chose(row),
+        KeyCode::Up => PickKey::Move(row.saturating_sub(1)),
+        KeyCode::Down => PickKey::Move((row + 1).min(last)),
+        KeyCode::PageUp => PickKey::Move(row.saturating_sub(10)),
+        KeyCode::PageDown => PickKey::Move((row + 10).min(last)),
+        KeyCode::Home => PickKey::Move(0),
+        KeyCode::End => PickKey::Move(last),
+        // a letter walks the rows starting with it, from the one the
+        // cursor is on - a list of skins has a dozen `mod...` in it,
+        // and always landing on the first is a key that stops working
+        KeyCode::Char(c) => {
+            let c = c.to_ascii_lowercase();
+            let starts = |label: &str| {
+                label
+                    .chars()
+                    .next()
+                    .is_some_and(|f| f.to_ascii_lowercase() == c)
+            };
+            let after = rows
+                .iter()
+                .skip(row + 1)
+                .position(|label| starts(label.as_ref()));
+            match after.map(|at| at + row + 1).or_else(|| {
+                rows.iter()
+                    .take(row + 1)
+                    .position(|label| starts(label.as_ref()))
+            }) {
+                Some(at) => PickKey::Move(at),
+                None => PickKey::Ignored,
+            }
+        }
+        _ => PickKey::Ignored,
+    }
+}
+
 impl InputAction {
     /// The name of the history ring this field walks. Fields that ask
     /// the same kind of question share one - a destination is a

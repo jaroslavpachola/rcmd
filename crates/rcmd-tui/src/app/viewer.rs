@@ -1,5 +1,256 @@
 use super::*;
 
+/// Ctrl+X Q: one panel becomes a live preview of the file under the
+/// other panel's cursor (chunked access via [`FileView`], so huge files
+/// preview instantly).
+pub struct QuickView {
+    /// Which panel renders the preview.
+    pub side: usize,
+    pub view: Option<(PathBuf, FileView)>,
+    /// Shown instead of content when there is nothing to preview.
+    pub note: String,
+    pub top: usize,
+    /// F4 while the preview is focused: hex dump instead of text.
+    pub hex: bool,
+    /// Content rows; updated on every draw, drives paging.
+    pub rows: usize,
+}
+
+/// Full-screen F3 viewer state; the chunked file access lives in
+/// [`FileView`], this is only presentation state.
+pub struct Viewer {
+    pub file: FileView,
+    pub path: PathBuf,
+    /// Syntect highlighting, present only under the editor's size
+    /// ceiling (2 MB) for a recognized syntax; None = plain (fast).
+    pub hl: Option<rcmd_edit::Highlighter>,
+    pub hex: bool,
+    /// Soft-wrap long lines (F2) instead of horizontal scrolling.
+    pub wrap: bool,
+    /// Follow mode ('f', tail -f): pick up appended data every loop
+    /// tick and stick to the bottom.
+    pub follow: bool,
+    pub top: usize,
+    /// In wrap mode: which wrapped segment of `top` is the first row.
+    pub top_seg: usize,
+    pub left: usize,
+    /// Content columns; updated on every draw, drives wrapping.
+    pub cols: usize,
+    /// Top row of the hex view (16 bytes per row).
+    pub hex_top: u64,
+    /// Hex mode with a cursor on it: F2 turns it on where the viewer is
+    /// on the file itself rather than a copy of it.
+    pub hex_edit: bool,
+    /// Which byte that cursor is on.
+    pub hex_cursor: u64,
+    /// In the hex column: the low nibble is what the next digit fills.
+    pub hex_low: bool,
+    /// The cursor is in the ASCII column rather than the hex one.
+    pub hex_ascii: bool,
+    /// Bytes changed and not yet written, by offset - the file on disk
+    /// is untouched until F6.
+    pub hex_edits: BTreeMap<u64, u8>,
+    /// Each byte change and what the byte was before it (`None` = as it
+    /// is on disk): Ctrl+Z walks back through them.
+    pub hex_undo: Vec<(u64, Option<u8>)>,
+    /// The last search hit in the hex view, as (offset, length): the
+    /// hex view shows bytes, so its hit is a byte range, not a line.
+    pub hex_hit: Option<(u64, u64)>,
+    /// Leaving with bytes unwritten: Save / Discard / Cancel.
+    pub confirm_quit: Option<usize>,
+    /// The viewer is on a scratch copy (an archive member, a remote
+    /// file), so writing to it would write to nothing that lasts.
+    pub scratch: bool,
+    /// Content rows; updated on every draw, drives paging.
+    pub rows: usize,
+    /// What the last search asked for, so "next" repeats it exactly.
+    pub search: ViewSearch,
+    pub found: Option<usize>,
+    /// The search dialog when it is open.
+    pub prompt: Option<ViewSearch>,
+    /// The goto prompt (value, cursor) when it is open.
+    pub goto: Option<(String, usize)>,
+    /// MC's ten numbered marks; `m<digit>` sets one, `r<digit>`
+    /// returns to it.
+    pub bookmarks: [Option<usize>; 10],
+    /// An `m` or `r` waiting for its digit - Some(true) is set,
+    /// Some(false) is go.
+    pub pending_mark: Option<bool>,
+    /// A column ruler under the title.
+    pub ruler: bool,
+    /// The codepage picker (M-e) when it is open, with its row.
+    pub charset_pick: Option<usize>,
+    /// nroff mode (F8): overstrikes read as bold and underline rather
+    /// than shown as the control characters they are.
+    pub nroff: bool,
+    /// The file on disk to read when unfiltered - the file itself, or
+    /// the scratch copy of an archive member or a remote file.
+    pub source: PathBuf,
+    /// What the title says in that state.
+    pub source_title: PathBuf,
+    /// The `[[view]]` rule this file matches, if any: F6 swaps the
+    /// filter in and out without leaving the viewer.
+    pub filter: Option<crate::config::OpenRule>,
+    /// Whether what is on screen is the filter's output.
+    pub filtered: bool,
+    /// Whether the filter is unwanted - Shift+F3, or F6 - so that
+    /// stepping to the next file keeps the answer.
+    pub opened_raw: bool,
+    pub note: Option<String>,
+    /// Scratch files (an extracted archive member, a filter's output);
+    /// removed when the viewer closes.
+    pub temps: Vec<PathBuf>,
+}
+
+/// Viewer state that survives swapping the filter in and out or moving
+/// to the next file: how the text is shown, and what to look for in it.
+#[derive(Clone, Default)]
+pub struct ViewKeep {
+    pub wrap: bool,
+    pub hex: bool,
+    pub ruler: bool,
+    pub nroff: bool,
+    pub search: ViewSearch,
+    /// M-!'s command: a filter for this one opening, in place of
+    /// whatever `[[view]]` rule the name would have matched.
+    pub filter: Option<crate::config::OpenRule>,
+}
+
+impl Viewer {
+    /// Whether the bytes on screen are bytes of a file that can be
+    /// written back: the file itself, not a copy and not a filter's
+    /// output.
+    pub fn editable(&self) -> Option<&'static str> {
+        if self.scratch {
+            return Some(" this is a copy, not the file - hex edit needs the file ");
+        }
+        if self.filtered {
+            return Some(" this is the filter's output - F6 for the file itself ");
+        }
+        None
+    }
+
+    /// The byte at `offset` as it stands, pending edits included.
+    pub fn byte_at(&self, offset: u64) -> Option<u8> {
+        if let Some(&byte) = self.hex_edits.get(&offset) {
+            return Some(byte);
+        }
+        self.file.read_at(offset, 1).ok()?.first().copied()
+    }
+}
+
+/// MC's viewer search dialog: what to look for, and the four answers
+/// that change how. The same struct is the open dialog and the
+/// remembered search, so "search next" repeats the options too.
+#[derive(Clone, Debug, Default)]
+pub struct ViewSearch {
+    pub field: TextField,
+    pub kind: SearchKind,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub backwards: bool,
+    /// Which row has the focus, indexing [`VIEW_SEARCH_ROWS`].
+    pub row: usize,
+}
+
+/// The dialog's rows in display order: the field, then the answers.
+pub const VIEW_SEARCH_ROWS: usize = 5;
+/// The row holding the pattern itself.
+pub const VIEW_SEARCH_FIELD: usize = 0;
+/// The row holding the Normal / Regular expression / Hexadecimal choice.
+pub const VIEW_SEARCH_KIND: usize = 1;
+
+impl ViewSearch {
+    /// The core's shape of the same question.
+    pub fn to_search(&self) -> Search {
+        Search {
+            pattern: self.field.value.trim().to_string(),
+            kind: self.kind,
+            case_sensitive: self.case_sensitive,
+            whole_word: self.whole_word,
+            backwards: self.backwards,
+            // the dialog does not ask; the viewer's mode answers
+            nroff: false,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.field.value.trim().is_empty()
+    }
+
+    /// One key in the dialog. `Some(true)` = Enter, search; `Some(false)`
+    /// = Esc, never mind; `None` = the dialog goes on.
+    pub fn key(&mut self, key: KeyEvent) -> Option<bool> {
+        match key.code {
+            KeyCode::Esc => return Some(false),
+            KeyCode::Enter => return Some(true),
+            KeyCode::Tab | KeyCode::Down => self.row = (self.row + 1) % VIEW_SEARCH_ROWS,
+            KeyCode::BackTab | KeyCode::Up => {
+                self.row = (self.row + VIEW_SEARCH_ROWS - 1) % VIEW_SEARCH_ROWS;
+            }
+            KeyCode::Char(' ') if self.row != VIEW_SEARCH_FIELD => self.toggle(),
+            KeyCode::Left | KeyCode::Right if self.row == VIEW_SEARCH_KIND => self.toggle(),
+            _ if self.row == VIEW_SEARCH_FIELD => {
+                self.field.key(key);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// The same question as a regular expression over a line of text,
+    /// which is what the editor searches: a literal pattern escaped, a
+    /// hexadecimal one spelled out as the text its bytes make, whole
+    /// words bounded where the pattern begins and ends in a word.
+    pub fn to_regex(&self) -> Result<regex::Regex, String> {
+        let text = self.field.value.trim();
+        let body = match self.kind {
+            SearchKind::Regex => text.to_string(),
+            SearchKind::Normal => regex::escape(text),
+            SearchKind::Hex => {
+                let bytes: Vec<u8> = text
+                    .split_whitespace()
+                    .flat_map(|w| {
+                        let w = w.trim_start_matches("0x");
+                        (0..w.len() / 2)
+                            .filter_map(move |i| u8::from_str_radix(&w[i * 2..i * 2 + 2], 16).ok())
+                    })
+                    .collect();
+                regex::escape(&String::from_utf8_lossy(&bytes))
+            }
+        };
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let pattern = if self.whole_word {
+            let lead = if word(text.chars().next()) { r"\b" } else { "" };
+            let tail = if word(text.chars().last()) { r"\b" } else { "" };
+            format!("{lead}(?:{body}){tail}")
+        } else {
+            body
+        };
+        regex::RegexBuilder::new(&pattern)
+            .case_insensitive(!self.case_sensitive)
+            .build()
+            .map_err(|err| err.to_string())
+    }
+
+    /// Space on a row: the kind cycles, the rest tick.
+    pub fn toggle(&mut self) {
+        match self.row {
+            VIEW_SEARCH_KIND => {
+                self.kind = match self.kind {
+                    SearchKind::Normal => SearchKind::Regex,
+                    SearchKind::Regex => SearchKind::Hex,
+                    SearchKind::Hex => SearchKind::Normal,
+                }
+            }
+            2 => self.case_sensitive = !self.case_sensitive,
+            3 => self.whole_word = !self.whole_word,
+            4 => self.backwards = !self.backwards,
+            _ => {}
+        }
+    }
+}
+
 impl App {
     pub(super) fn on_viewer_key(&mut self, key: KeyEvent) {
         // looked up before the borrow below, which is the whole App
