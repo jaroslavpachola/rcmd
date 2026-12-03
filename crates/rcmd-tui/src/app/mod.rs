@@ -59,6 +59,17 @@ pub const ESC_TIMEOUT_MS: u64 = 250;
 /// Command lines kept across sessions (in the state file).
 const HISTORY_CAP: usize = 100;
 
+/// Where [`App::route_exec`] sends a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecRoute {
+    /// The subshell: the terminal's own screen, or the window's pane.
+    Shell,
+    /// A child of its own, the terminal handed over or detached.
+    Child,
+}
+
+/// A command for the front end to run: typed, quiet (an editor or an
+/// opener, no pause after), or a shell of its own.
 pub enum Exec {
     Command(String),
     /// Like Command, but without the "Press Enter" pause - for editors
@@ -1295,16 +1306,39 @@ impl App {
         }
     }
 
+    /// Whether a frame is owed: when something changed, when something
+    /// is moving, or once in a while regardless - the last is insurance
+    /// against a state change that forgot to say so, and at one frame
+    /// every two seconds it costs nothing. Both front ends ask.
+    pub fn frame_due(&self, busy: bool, last_frame: Instant) -> bool {
+        self.dirty || busy || last_frame.elapsed() >= IDLE_FRAME
+    }
+
+    /// How long to wait for input before the next tick: briefly while
+    /// something moves, longer when nothing does. The terminal polls
+    /// for it; the window asks to be woken after it.
+    pub fn poll_interval(busy: bool) -> Duration {
+        match busy {
+            true => BUSY_POLL,
+            false => IDLE_POLL,
+        }
+    }
+
+    /// Where a queued command runs: in the subshell, which keeps its
+    /// state between commands - unless it is `Exec::Quiet` (an editor,
+    /// an opener), or there is no subshell - or as a child of its own.
+    pub fn route_exec(&self, exec: &Exec) -> ExecRoute {
+        match !matches!(exec, Exec::Quiet(_)) && self.subshell_alive() {
+            true => ExecRoute::Shell,
+            false => ExecRoute::Child,
+        }
+    }
+
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let mut last_frame = Instant::now();
         while !self.exiting() {
             let busy = self.tick();
-            // ...and a frame is drawn when something changed, when
-            // something is moving, or once in a while regardless - the
-            // last of those is insurance against a state change that
-            // forgot to say so, and at one frame every two seconds it
-            // costs nothing.
-            if self.dirty || busy || last_frame.elapsed() >= IDLE_FRAME {
+            if self.frame_due(busy, last_frame) {
                 if self.take_repaint() {
                     terminal.clear()?;
                 }
@@ -1314,8 +1348,7 @@ impl App {
                 self.dirty = false;
                 last_frame = Instant::now();
             }
-            let timeout = if busy { BUSY_POLL } else { IDLE_POLL };
-            if event::poll(timeout)? {
+            if event::poll(App::poll_interval(busy))? {
                 // whatever the event turns out to be, the screen may
                 // answer it
                 self.dirty = true;
@@ -1328,13 +1361,12 @@ impl App {
                 }
             }
             if let Some(exec) = self.take_exec() {
-                if self.subshell.is_some() && !matches!(exec, Exec::Quiet(_)) {
-                    // Ctrl+O and typed commands live in the subshell;
-                    // Quiet (editors, openers) stays a one-shot child
-                    self.subshell_session(terminal, exec)?;
-                } else {
-                    self.execute(terminal, exec)?;
-                    self.finish_remote_edit();
+                match self.route_exec(&exec) {
+                    ExecRoute::Shell => self.subshell_session(terminal, exec)?,
+                    ExecRoute::Child => {
+                        self.execute(terminal, exec)?;
+                        self.finish_remote_edit();
+                    }
                 }
             }
             self.hold_quit_for_jobs();
@@ -1681,6 +1713,78 @@ mod tests {
 
     /// An App given its own files keeps its state in them: a test's App
     /// is in a directory of its own, and the user's state file is not
+    /// An App in a directory of its own, `dirs` its panels (both in the
+    /// first when there is one), no subshell, its own state file.
+    fn app_in(dir: &std::path::Path, dirs: &[PathBuf]) -> App {
+        let files = AppFiles {
+            state: Some(dir.join("state.toml")),
+            config: None,
+        };
+        let config = Config {
+            subshell: false,
+            ..Config::default()
+        };
+        App::new_in(dirs, config, Vec::new(), &Startup::Panels, files).unwrap()
+    }
+
+    /// A frame is owed when something changed or moves, or when the
+    /// idle one is due - and not otherwise.
+    #[test]
+    fn a_frame_is_drawn_when_one_is_owed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        app.clear_dirty();
+        let now = Instant::now();
+        assert!(!app.frame_due(false, now));
+        assert!(app.frame_due(true, now), "something moving");
+        assert!(app.frame_due(false, now - IDLE_FRAME), "the idle frame");
+        app.set_dirty();
+        assert!(app.frame_due(false, now), "something changed");
+        assert!(App::poll_interval(true) < App::poll_interval(false));
+    }
+
+    /// Without a subshell everything runs as a child; a quiet command
+    /// does even with one.
+    #[test]
+    fn a_command_goes_where_it_can_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        assert_eq!(
+            app.route_exec(&Exec::Command("ls".into())),
+            ExecRoute::Child
+        );
+        assert_eq!(app.route_exec(&Exec::Quiet("ls".into())), ExecRoute::Child);
+        assert_eq!(app.route_exec(&Exec::Shell), ExecRoute::Child);
+    }
+
+    /// Actions by name, as the keymap and the remote control run them,
+    /// on an App that stands in a temp directory.
+    #[test]
+    fn named_actions_change_what_they_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (left, right) = (dir.path().join("left"), dir.path().join("right"));
+        std::fs::create_dir(&left).unwrap();
+        std::fs::create_dir(&right).unwrap();
+        std::fs::write(left.join(".hidden"), "x").unwrap();
+        let mut app = app_in(dir.path(), &[left.clone(), right.clone()]);
+        assert!(!app.run_named_action("no-such-action"));
+
+        let shown = app.panels[app.active].show_hidden;
+        assert!(app.run_named_action("toggle-hidden"));
+        assert_eq!(app.panels[app.active].show_hidden, !shown);
+
+        let before = (app.panels[0].cwd.clone(), app.panels[1].cwd.clone());
+        assert!(app.run_named_action("swap-panels"));
+        assert_eq!(
+            (app.panels[1].cwd.clone(), app.panels[0].cwd.clone()),
+            before
+        );
+
+        // F7 asks for the new directory's name first
+        assert!(app.run_named_action("mkdir"));
+        assert!(matches!(app.dialog, Some(Dialog::Input(_))));
+    }
+
     /// read for it nor written by it.
     #[test]
     fn an_app_in_a_directory_of_its_own_keeps_its_state_there() {

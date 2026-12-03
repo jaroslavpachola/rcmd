@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.71.0 - 2026-12-03
+
+- **The window logs a remote panel's dialogue too.** `rcmd-egui -l
+  FILE` writes the FTP and shell-link conversation to FILE, as `rcmd
+  -l FILE` does.
+
 ## 4.70.23 - 2026-12-03
 
 - **An SFTP connection through a proxy says why the proxy failed, even

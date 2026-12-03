@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use rcmd_tui::app::Startup;
-use rcmd_tui::{app, config, mcimport, remote, state, ui};
+use rcmd_tui::{app, config, mcimport, remote, state};
 
 struct Args {
     printwd: Option<PathBuf>,
@@ -71,25 +71,14 @@ fn main() -> Result<()> {
         (None, Some(true)) if cfg.theme == "bw" => "mc".to_string(),
         (None, _) => cfg.theme.clone(),
     };
-    warnings.extend(ui::init_theme(&theme));
-    if let Some(spec) = &args.over.colors {
-        warnings.extend(ui::set_color_spec(spec));
+    warnings.extend(rcmd_tui::startup::apply_looks(
+        &cfg,
+        &theme,
+        args.over.colors.as_deref(),
+    ));
+    if let Some(path) = &args.over.ftplog {
+        warnings.extend(rcmd_tui::startup::open_vfs_log(path));
     }
-    if let Some(path) = &args.over.ftplog
-        && let Err(err) = rcmd_core::vfslog::open(path)
-    {
-        warnings.push(format!("cannot write {}: {err}", path.display()));
-    }
-    ui::set_tab_size(cfg.edit_tab_size as usize);
-    ui::set_formats(&cfg.time_format, &cfg.time_format_old, cfg.si_units);
-    // the editor's own syntax files, alongside the themes
-    if let Some(config) = config::config_path()
-        && let Some(dir) = config.parent()
-    {
-        rcmd_edit::set_user_syntax_dir(dir.join("syntax"));
-    }
-    // after the directory: a theme may be a file in it
-    warnings.extend(ui::set_syntax_theme(&cfg.syntax_theme));
     let mouse = cfg.mouse;
     let title = cfg.terminal_title;
     let mut terminal = ratatui::init();

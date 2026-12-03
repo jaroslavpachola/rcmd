@@ -18,6 +18,7 @@ pub mod keyring;
 pub mod mcimport;
 pub mod remote;
 pub mod scratch;
+pub mod startup;
 pub mod state;
 pub mod subshell;
 pub mod theme;

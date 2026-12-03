@@ -27,10 +27,6 @@ use crate::select::Selecting;
 use crate::settings::{self, Window};
 use crate::term::TerminalPane;
 
-/// Redraw at least this often even when nothing said it changed - the
-/// same insurance `App::run` takes, for the same reason.
-const IDLE_FRAME: Duration = Duration::from_secs(2);
-
 pub struct Gui {
     app: App,
     terminal: Terminal<EguiBackend>,
@@ -156,8 +152,7 @@ impl Gui {
     /// what an opener always wanted, and a machine with no subshell at
     /// all falls back to a terminal emulator.
     fn run_exec(&mut self, cmd: Exec) {
-        let quiet = matches!(cmd, Exec::Quiet(_));
-        if !quiet && self.app.subshell_alive() {
+        if self.app.route_exec(&cmd) == rcmd_tui::app::ExecRoute::Shell {
             let (cols, rows) = self.size;
             self.pane.open(&mut self.app, cmd, cols, rows);
             self.app.set_dirty();
@@ -559,7 +554,7 @@ impl eframe::App for Gui {
 
         let busy = self.app.tick();
 
-        if self.app.dirty() || busy || self.last_frame.elapsed() >= IDLE_FRAME {
+        if self.app.frame_due(busy, self.last_frame) {
             if self.app.take_repaint() {
                 let _ = self.terminal.clear();
             }
@@ -599,10 +594,7 @@ impl eframe::App for Gui {
         // The poll timeout, spelled as a wake-up. An idle rcmd in a
         // terminal wakes twice a second to check its channels; so does
         // this, and for the same reason it costs nothing.
-        ctx.request_repaint_after(match busy {
-            true => rcmd_tui::app::BUSY_POLL,
-            false => rcmd_tui::app::IDLE_POLL,
-        });
+        ctx.request_repaint_after(App::poll_interval(busy));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

@@ -101,9 +101,7 @@ impl App {
         if touched(&["time_format", "time_format_old", "si_units"]) {
             ui::set_formats(&now.time_format, &now.time_format_old, now.si_units);
         }
-        if touched(&["edit_tab_size"]) {
-            ui::set_tab_size(now.edit_tab_size as usize);
-        }
+        // the tab size among them
         ui::set_editor_look(&now);
         if touched(&["mouse"]) {
             set_mouse_capture(now.mouse);

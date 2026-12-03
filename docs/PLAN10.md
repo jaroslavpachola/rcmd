@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3 (all four), C4.4 and C2.8's rest.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 (the fchown 4.70.17), C2.4, C2.5, C2.6's quoting (4.70.18), C2.8's completion, C2.7, C7 (4.70.19, 4.70.20) but notify and jwalk, C6.6 (4.70.21), C6.2 and C6.3 (4.70.22), C6.1, C6.4 (4.70.23), C3 (all four), C4 (4.71.0), C2.8's rest.
 C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -328,13 +328,20 @@ Moves only, one commit each.
 The terminal's `App::run` (app/mod.rs:4338) and the window's `Gui::ui`
 (gui.rs:560) write the same step twice [read].
 
-- **C4.1** `App::frame_due()` and `App::poll_interval(busy)`: tick,
+- **C4.1** - DONE (2026-12-03): `App::frame_due(busy, last_frame)`
+  and `App::poll_interval(busy)`, both fronts asking; the window's own
+  `IDLE_FRAME` gone. Was: `App::frame_due()` and `App::poll_interval(busy)`: tick,
   draw when dirty, busy or the idle frame is due, take the repaint
   flag. Both fronts call them.
-- **C4.2** `App::route_exec(exec) -> ExecRoute`: subshell unless
+- **C4.2** - DONE (2026-12-03): `App::route_exec(&exec) -> ExecRoute`,
+  `Shell` or `Child`, both fronts asking. Was: `App::route_exec(exec) -> ExecRoute`: subshell unless
   `Exec::Quiet`, `finish_remote_edit` after, holding quit while jobs
   run. The fronts keep only how they hand the terminal over.
-- **C4.3** `rcmd_tui::startup::apply_looks(&cfg)`: the six calls
+- **C4.3** - DONE (2026-12-03, 4.71.0): `rcmd_tui::startup::apply_looks`
+  and `open_vfs_log`; the tab size once, by `set_editor_look` in
+  `App::new` (the mains and a config reload had each set it a second
+  time); the window takes `-l` now, rather than saying why not. Was:
+  `rcmd_tui::startup::apply_looks(&cfg)`: the six calls
   both `main.rs` make (theme, colour spec, tab size, formats, user
   syntax dir, syntax theme), returning the warnings. `set_tab_size`
   once, not twice. egui says why it skips `-l` or takes it.
@@ -348,7 +355,9 @@ The terminal's `App::run` (app/mod.rs:4338) and the window's `Gui::ui`
   `App::new_in(dirs)` taking its config and state paths, so
   tests build an `App` in a temp directory; `App::new` reads
   `state.toml` once instead of five times (app/mod.rs:3860-3965).
-- **C4.5** Unit tests for what moved: the frame decision, the exec
+- **C4.5** - DONE (2026-12-03): the frame decision, the routing, and
+  `toggle-hidden`, `swap-panels` and `mkdir` run by name on an App in
+  a temp directory. **C4 is done.** Was: Unit tests for what moved: the frame decision, the exec
   routing, and a first handful of `run_action` paths through
   `new_in`.
 

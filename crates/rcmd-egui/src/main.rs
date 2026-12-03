@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use ratatui::crossterm::event::KeyEvent;
 use rcmd_tui::app::{App, Startup};
-use rcmd_tui::{config, ui};
+use rcmd_tui::config;
 
 struct Args {
     dirs: Vec<PathBuf>,
@@ -34,6 +34,7 @@ struct Args {
     theme: Option<String>,
     colors: Option<String>,
     font_size: Option<f32>,
+    ftplog: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
@@ -50,20 +51,17 @@ fn main() -> Result<()> {
     // asking a terminal to report them, which is not a question here
     cfg.mouse = true;
 
+    // the window takes -S and the config's theme; -b and -c are a
+    // terminal's questions, about colours that may not be arriving
     let theme = args.theme.clone().unwrap_or_else(|| cfg.theme.clone());
-    warnings.extend(ui::init_theme(&theme));
-    if let Some(spec) = &args.colors {
-        warnings.extend(ui::set_color_spec(spec));
+    warnings.extend(rcmd_tui::startup::apply_looks(
+        &cfg,
+        &theme,
+        args.colors.as_deref(),
+    ));
+    if let Some(path) = &args.ftplog {
+        warnings.extend(rcmd_tui::startup::open_vfs_log(path));
     }
-    ui::set_tab_size(cfg.edit_tab_size as usize);
-    ui::set_formats(&cfg.time_format, &cfg.time_format_old, cfg.si_units);
-    if let Some(path) = config::config_path()
-        && let Some(dir) = path.parent()
-    {
-        rcmd_edit::set_user_syntax_dir(dir.join("syntax"));
-    }
-    // after the directory: a theme may be a file in it
-    warnings.extend(ui::set_syntax_theme(&cfg.syntax_theme));
 
     // $RCMD_EGUI_KEYS: keys played in at startup, spelled the way
     // `config.toml` spells them ("ctrl+o", "f5", "alt+H"), comma
@@ -151,6 +149,7 @@ fn parse_args() -> Result<Args> {
     let mut theme = None;
     let mut colors = None;
     let mut font_size = None;
+    let mut ftplog = None;
 
     while let Some(arg) = it.next() {
         let mut next = |flag: &str| -> Result<PathBuf> {
@@ -170,6 +169,9 @@ fn parse_args() -> Result<Args> {
             Some("-C" | "--colors") => {
                 colors = Some(next("-C")?.to_string_lossy().into_owned());
             }
+            // the same log the terminal build writes: a remote panel's
+            // dialogue is the same in a window
+            Some("-l" | "--ftplog") => ftplog = Some(next("-l")?),
             Some("--font-size") => {
                 let size: f32 = next("--font-size")?
                     .to_string_lossy()
@@ -210,6 +212,7 @@ fn parse_args() -> Result<Args> {
         theme,
         colors,
         font_size,
+        ftplog,
     })
 }
 
@@ -225,6 +228,7 @@ rcmd in a window: the same panels, keys, themes and config.toml as the
   -S, --skin NAME      theme: mc, dark, bw
   -b, --nocolor        black and white
   -C, --colors SPEC    mc colour spec: keyword=fg,bg:keyword=fg,bg
+  -l, --ftplog FILE    log the FTP/fish dialogue to FILE
       --font-size N    point size of the grid font for this session
                        (default 14; [window] in config.toml and the Font
                        dialog set it for good)
