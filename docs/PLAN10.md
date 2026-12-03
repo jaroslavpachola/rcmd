@@ -372,41 +372,42 @@ The terminal's `App::run` (app/mod.rs:4338) and the window's `Gui::ui`
 
 ### C7 - dependencies
 
-Each its own commit with its own e2e run [audit, 2026-12-01]:
-ratatui 0.29 → 0.30 DONE (2026-12-03, 4.70.19): one change, the egui
-backend's `type Error`; unicode-width 0.2.3 for everything, vt100-ctt
-already on it. 0.30 draws a right title over a centred one, where 0.29
-drew it the other way: four e2e checks lost the marked total's tail.
-`render_panel_frame` centres the middle title between the ends, so
-neither covers the other. toml 0.8 → 1 DONE (2026-12-03, 4.70.20):
-nothing to change but two e2e checks that matched the parser's words,
-which now look for a position and a reason, whatever the words.
-git2 0.20 → 0.21 DONE (2026-12-03): names (`shorthand`, `name`,
-`symbolic_target`, a status entry's `path`) are a `Result` now where
-they were an `Option`; six sites. notify 8 → 9 **held**: 9 asks Rust
-1.91, past rcmd-tui's 1.88, and brings nothing rcmd uses. bzip2 0.4 →
-0.6 DONE (2026-12-03): libbz2-rs-sys by default, so no C bzip2 in the
-static build; no code changed. zip 2 → 9 DONE (2026-12-03): 9.7, the
-newest on 1.88 (9.9 asks 1.89; resolver 3 picks by `rust-version`).
-`data_start()` is an `Option` - known once `by_index_raw` has read the
-local header, which a test now holds - and a member without it is read
-the long way; `file_names()` yields `Result`s. xz2 → liblzma DONE
-(2026-12-03): the fork, same API, a current xz vendored; without its
-default `bindgen`, which would want libclang. eframe and egui_extras
-0.36 → 0.38 DONE (2026-12-03): `Id::new` is `Id::unique` for the two
-window-wide ids, and a wheel event carries its `source`; 0.38 asks
-Rust 1.95, the window's floor already. Checked by clippy and the
-window's unit tests; the window itself not opened. jwalk **kept**:
-its page points to `dua-core`, which is not jwalk's next version but
-another API (`Walk`, `MultiWalk`, a `descend` predicate, cancellation
-of its own) - moving find.rs and dupes.rs onto it is a port, for a
-round of its own. **C7 is done** but for notify (held) and jwalk.
-Was: then
-zip 2 → 9, toml 0.8 → 1, bzip2 0.4 → 0.6 (pure Rust: one C library
-fewer for the static musl build), notify 8 → 9, git2 0.20 → 0.21,
-eframe 0.36 → 0.38. jwalk's crates.io page points to `dua-core`, and
-xz2 looks unmaintained beside its `liblzma` fork: check both before
-choosing.
+Each its own commit with its own e2e run [audit, 2026-12-01]. Done
+2026-12-03 but for notify and jwalk.
+
+- **ratatui 0.29 → 0.30** - DONE (4.70.19). One change, the egui
+  backend's `type Error`; unicode-width 0.2.3 for everything, vt100-ctt
+  already on it. 0.30 draws a right title over a centred one, where
+  0.29 drew it the other way: four e2e checks lost the marked total's
+  tail. `render_panel_frame` centres the middle title between the
+  ends, so neither covers the other.
+- **toml 0.8 → 1** - DONE (4.70.20). No code changed; two e2e checks
+  matched the parser's words, and look for a position and a reason
+  now, whatever the words.
+- **git2 0.20 → 0.21** - DONE. Names (`shorthand`, `name`,
+  `symbolic_target`, a status entry's `path`) are a `Result` where they
+  were an `Option`; six sites.
+- **bzip2 0.4 → 0.6** - DONE. libbz2-rs-sys by default: no C bzip2 in
+  the static build. No code changed.
+- **zip 2 → 9** - DONE. 9.7, the newest on 1.88 (9.9 asks 1.89;
+  resolver 3 picks by `rust-version`). `data_start()` is an `Option`,
+  known once `by_index_raw` has read the local header, which a test
+  holds; a member without it is read the long way. `file_names()`
+  yields `Result`s.
+- **xz2 → liblzma** - DONE. The maintained fork, the same API, a
+  current xz vendored; without its default `bindgen`, which would want
+  libclang.
+- **eframe and egui_extras 0.36 → 0.38** - DONE. `Id::unique` for the
+  two window-wide ids, `Id::new` being deprecated; a wheel event
+  carries its `source`. 0.38 asks Rust 1.95, the window's floor
+  already. Checked by clippy and the window's unit tests; the window
+  itself not opened.
+- **notify 8 → 9** - held: 9 asks Rust 1.91, past rcmd-tui's 1.88, and
+  brings nothing rcmd uses.
+- **jwalk** - kept. Its page points to `dua-core`, which is not
+  jwalk's next version but another API (`Walk`, `MultiWalk`, a
+  `descend` predicate, cancellation of its own): moving find.rs and
+  dupes.rs onto it is a port, for a round of its own.
 
 ## Not in this plan
 
