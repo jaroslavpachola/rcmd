@@ -1586,11 +1586,11 @@ def test_visits():
     """Where rcmd has been is remembered between sessions, and the
     hotlist's recent half is ranked by how often you go there."""
     root, play, home = sandbox()
-    for name in ("often", "once"):
+    for name in ("often", "just-once"):
         os.makedirs(os.path.join(play, name))
 
     s = Session(play, home, args=(play, play))
-    s.send(b"\x13once\r", wait=STEP)   # quick search: Enter goes in
+    s.send(b"\x13just\r", wait=STEP)   # quick search: Enter goes in
     s.send(BACKSPACE, wait=STEP)
     for _ in range(2):                         # and twice into often
         s.send(b"\x13often\r", wait=STEP)   # quick search: Enter goes in
@@ -1602,21 +1602,25 @@ def test_visits():
     s.send(ALT_UP, wait=STEP * 2)
     screen = s.screen()
     check("visits: the hotlist offers where we have been",
-          "/often" in screen and "/once" in screen, screen)
+          "play/often" in screen and "play/just-once" in screen, screen)
+    # the hotlist names whole paths; the listing behind it, bare names
     lines = screen.splitlines()
-    often = next(i for i, l in enumerate(lines) if "/often" in l)
-    once = next(i for i, l in enumerate(lines) if "/once" in l)
+    often = next(i for i, l in enumerate(lines) if "play/often" in l)
+    once = next(i for i, l in enumerate(lines) if "play/just-once" in l)
     check("visits: the busier one is higher", often < once,
           f"often at {often}, once at {once}")
 
-    # C-s narrows the list by what you type, and Enter goes there
+    # C-s narrows the list by what you type, and Enter goes there. The
+    # filter reads whole paths: what is typed has a "-", which a temp
+    # directory's random name never has, or the sandbox itself could
+    # match and leave more than the one row
     s.send(b"\x13", wait=STEP)
-    s.send(b"onc", wait=STEP)
+    s.send(b"t-onc", wait=STEP)
     check("visits: the search field shows what was typed",
-          wait_for(s, "search: onc"), s.screen())
+          wait_for(s, "search: t-onc"), s.screen())
     s.send(b"\r", wait=STEP * 2)
     check("visits: Enter went to the one row left",
-          wait_for(s, os.path.join(play, "once")))
+          wait_for(s, os.path.join(play, "just-once")))
     s.quit()
     shutil.rmtree(root)
 
