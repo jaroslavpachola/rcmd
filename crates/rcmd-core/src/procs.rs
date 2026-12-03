@@ -266,6 +266,7 @@ impl ProcFs {
     pub fn signal(&self, path: &Path, signal: i32) -> io::Result<()> {
         let pid = self.resolve(path)?;
         let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+        // SAFETY: kill takes any pid and signal; a wrong one is an error
         match unsafe { libc::kill(pid, signal) } {
             0 => Ok(()),
             _ => Err(io::Error::last_os_error()),
@@ -359,6 +360,7 @@ fn read_small(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn clock_ticks() -> u64 {
+    // SAFETY: sysconf has no preconditions; -1 is its error
     match unsafe { libc::sysconf(libc::_SC_CLK_TCK) } {
         n if n > 0 => n as u64,
         _ => 100,
@@ -366,6 +368,7 @@ fn clock_ticks() -> u64 {
 }
 
 fn page_size() -> u64 {
+    // SAFETY: sysconf has no preconditions; -1 is its error
     match unsafe { libc::sysconf(libc::_SC_PAGESIZE) } {
         n if n > 0 => n as u64,
         _ => 4096,
@@ -496,6 +499,7 @@ mod tests {
         let entry = entries.iter().find(|e| e.name == name).expect("listed");
         assert!(entry.size > 0, "a resident size");
         assert!(entry.mtime.is_some(), "a start time");
+        // SAFETY: getuid has no preconditions and cannot fail
         assert_eq!(entry.extra.uid, Some(unsafe { libc::getuid() }));
         assert!(entry.extra.cpu.is_some());
 

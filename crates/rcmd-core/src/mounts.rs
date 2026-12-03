@@ -49,6 +49,20 @@ pub struct FsFacts {
 /// The facts for `path`, from `/proc/self/mounts` (the longest mount
 /// point that holds it) and a `statvfs`. `None` where there is no
 /// `/proc`, or the path cannot be stat'ed.
+/// What statvfs says of the filesystem holding `path`: its sizes in
+/// `f_frsize` units and its inodes. The one place rcmd asks it.
+pub fn statvfs(path: &std::path::Path) -> std::io::Result<libc::statvfs> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "a NUL in the path"))?;
+    // SAFETY: a plain C struct of integers, for which all zeroes is a value
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a NUL-terminated path, and `st` is the struct it fills
+    match unsafe { libc::statvfs(c.as_ptr(), &mut st) } {
+        0 => Ok(st),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 pub fn facts(path: &std::path::Path) -> Option<FsFacts> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::metadata(path).ok()?;
@@ -64,9 +78,13 @@ pub fn facts(path: &std::path::Path) -> Option<FsFacts> {
                 .then(|| (point, unescape(source), fstype.to_string()))
         })
         .max_by_key(|(point, _, _)| point.len())?;
-    let c = std::ffi::CString::new(real.as_os_str().as_encoded_bytes()).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    let ok = unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0;
+    // fsfilcnt_t: a u64 on Linux, a u32 on macOS, so the cast is needed
+    // on one of them
+    #[allow(clippy::unnecessary_cast)]
+    let (inodes_free, inodes_total) = match statvfs(&real) {
+        Ok(st) => (st.f_favail as u64, st.f_files as u64),
+        Err(_) => (0, 0),
+    };
     // dev_t: a u64 on Linux, an i32 on macOS
     let dev = meta.dev() as libc::dev_t;
     Some(FsFacts {
@@ -74,8 +92,8 @@ pub fn facts(path: &std::path::Path) -> Option<FsFacts> {
         source,
         fstype,
         device: format!("{}:{}", libc::major(dev), libc::minor(dev)),
-        inodes_free: if ok { st.f_favail as u64 } else { 0 },
-        inodes_total: if ok { st.f_files as u64 } else { 0 },
+        inodes_free,
+        inodes_total,
     })
 }
 

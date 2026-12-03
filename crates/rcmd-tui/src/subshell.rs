@@ -145,6 +145,9 @@ impl Subshell {
             .stdout(slave.try_clone().context("dup pty slave")?)
             .stderr(slave);
         let ctl = pipe_w.as_raw_fd();
+        // SAFETY: the closure runs between fork and exec, where only
+        // async-signal-safe calls may be made: setsid, ioctl, fcntl and
+        // dup2 are, and it allocates nothing
         unsafe {
             command.pre_exec(move || {
                 if libc::setsid() < 0 {
@@ -222,6 +225,8 @@ impl Subshell {
         }
         let mut chunk = [0u8; 4096];
         loop {
+            // SAFETY: read writes at most `chunk.len()` bytes into it; the
+            // fd is the pty master this struct owns
             let n = unsafe {
                 libc::read(
                     self.master.as_raw_fd(),
@@ -253,6 +258,7 @@ impl Subshell {
             self.buf.drain(..cut);
         }
         loop {
+            // SAFETY: as above, on the hook pipe this struct owns
             let n = unsafe {
                 libc::read(
                     self.pipe_r.as_raw_fd(),
@@ -368,6 +374,8 @@ impl Subshell {
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut off = 0;
         while off < bytes.len() && Instant::now() < deadline {
+            // SAFETY: write reads `bytes.len() - off` bytes from the
+            // slice's rest; the fd is the pty master this struct owns
             let n = unsafe {
                 libc::write(
                     self.master.as_raw_fd(),
@@ -396,9 +404,8 @@ impl Subshell {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        unsafe {
-            libc::ioctl(self.master.as_raw_fd(), ioctls::SET_WINSIZE, &ws);
-        }
+        // SAFETY: SET_WINSIZE reads one struct winsize, which `ws` is
+        unsafe { libc::ioctl(self.master.as_raw_fd(), ioctls::SET_WINSIZE, &ws) };
     }
 
     /// `exit` (or a crash) killed the shell: start a fresh one in its
@@ -432,6 +439,7 @@ impl Subshell {
     /// Foreground process group of the pty == the shell itself?
     fn fg_is_shell(&self) -> bool {
         let mut pgrp: libc::pid_t = 0;
+        // SAFETY: GET_PGRP writes one pid_t, which `pgrp` is
         let rc = unsafe { libc::ioctl(self.master.as_raw_fd(), ioctls::GET_PGRP, &raw mut pgrp) };
         rc == 0 && pgrp == self.child.id() as libc::pid_t
     }
@@ -472,9 +480,9 @@ impl Drop for Subshell {
         // an already-reaped child means the pid may be recycled - don't
         // signal it (try_wait returns the cached status without waiting)
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            unsafe {
-                libc::kill(self.child.id() as libc::pid_t, libc::SIGHUP);
-            }
+            // SAFETY: kill takes any pid; this one is our child, not yet
+            // reaped, so not yet another process's
+            unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGHUP) };
             let deadline = Instant::now() + Duration::from_millis(300);
             while Instant::now() < deadline {
                 if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
@@ -567,6 +575,8 @@ fn open_pty(cols: u16, rows: u16) -> Result<(OwnedFd, OwnedFd)> {
         ws_ypixel: 0,
     };
     let (mut master, mut slave) = (0, 0);
+    // SAFETY: openpty writes two fds and reads one winsize, all ours;
+    // the null name buffer and termios are allowed
     let rc = unsafe {
         libc::openpty(
             &raw mut master,
@@ -579,6 +589,7 @@ fn open_pty(cols: u16, rows: u16) -> Result<(OwnedFd, OwnedFd)> {
     if rc != 0 {
         bail!("openpty: {}", std::io::Error::last_os_error());
     }
+    // SAFETY: openpty succeeded, so both are open fds nothing else owns
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
     set_nonblocking(&master)?;
     // don't leak the pty into the shell or F5/F6 job children (the
@@ -601,30 +612,34 @@ fn plain_cwd(pid: u32) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStringExt as _;
-        unsafe {
-            let mut info: libc::proc_vnodepathinfo = std::mem::zeroed();
-            let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
-            let got = libc::proc_pidinfo(
+        // SAFETY: a plain C struct of integers and char arrays; all
+        // zeroes is a value
+        let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+        // SAFETY: proc_pidinfo writes at most `size` bytes into `info`,
+        // which is that size
+        let got = unsafe {
+            libc::proc_pidinfo(
                 pid as libc::c_int,
                 libc::PROC_PIDVNODEPATHINFO,
                 0,
                 (&raw mut info).cast::<libc::c_void>(),
                 size,
-            );
-            if got != size {
-                return None;
-            }
-            // vip_path is a fixed buffer holding a NUL-terminated path
-            let bytes: Vec<u8> = info
-                .pvi_cdir
-                .vip_path
-                .iter()
-                .flatten()
-                .map(|&c| c as u8)
-                .take_while(|&c| c != 0)
-                .collect();
-            (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+            )
+        };
+        if got != size {
+            return None;
         }
+        // vip_path is a fixed buffer holding a NUL-terminated path
+        let bytes: Vec<u8> = info
+            .pvi_cdir
+            .vip_path
+            .iter()
+            .flatten()
+            .map(|&c| c as u8)
+            .take_while(|&c| c != 0)
+            .collect();
+        (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsString::from_vec(bytes)))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -633,39 +648,31 @@ fn plain_cwd(pid: u32) -> Option<PathBuf> {
     }
 }
 
+/// The hook channel: both ends close-on-exec (std's pipe sets it, with
+/// pipe2 where there is one), the read end nonblocking.
 fn control_pipe() -> Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0 as libc::c_int; 2];
-    // pipe2 is Linux's; elsewhere close-on-exec goes on by hand
-    // afterwards, which is a race only if something else is forking
-    // at the same moment - nothing is, this is the startup path
-    #[cfg(target_os = "linux")]
-    let made = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-    #[cfg(not(target_os = "linux"))]
-    let made = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if made != 0 {
-        bail!("pipe: {}", std::io::Error::last_os_error());
-    }
-    let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    #[cfg(not(target_os = "linux"))]
-    {
-        set_cloexec(&r)?;
-        set_cloexec(&w)?;
-    }
+    let (r, w) = std::io::pipe().context("pipe")?;
+    let (r, w) = (OwnedFd::from(r), OwnedFd::from(w));
     set_nonblocking(&r)?;
     Ok((r, w))
 }
 
 fn set_nonblocking(fd: &OwnedFd) -> Result<()> {
+    // SAFETY: fcntl's F_GETFL and F_SETFL take and give an int, on an fd
+    // `fd` keeps open
     let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
-    if flags < 0
-        || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
-    {
+    if flags < 0 {
+        bail!("fcntl: {}", std::io::Error::last_os_error());
+    }
+    // SAFETY: as above
+    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         bail!("fcntl: {}", std::io::Error::last_os_error());
     }
     Ok(())
 }
 
 fn set_cloexec(fd: &OwnedFd) -> Result<()> {
+    // SAFETY: F_SETFD takes an int, on an fd `fd` keeps open
     if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
         bail!("fcntl: {}", std::io::Error::last_os_error());
     }

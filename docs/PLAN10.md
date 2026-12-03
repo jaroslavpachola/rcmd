@@ -2,7 +2,7 @@
 
 **Status:** drafted 2026-12-01, from a read-through of the whole
 workspace for the code guide ("rcmd code guide: Rust through a real
-file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9.
+file manager", a Claude doc). Built: C1.1 (4.70.1), C1.2-C1.4 (4.70.2), C1.6 (4.70.3), C1.5 (4.70.4), C1.8 (4.70.5), C1.7's listing (4.70.6), C1.9 (4.70.7), C1.10 (4.70.8), C1.11 (4.70.9), C1.12 (4.70.10), C1.13 (4.70.11), C1.14 (4.70.12-4.70.14), C2.1, C1.7's rest (4.70.15), C2.2, C1.15 (4.70.16), C2.9, C2.3 but the fchown.
 C1 is done; C2 is under way.
 **Baseline:** 4.70.0 (tag v4.70.0).
 
@@ -200,11 +200,18 @@ release when it is ready; the round need not ship at once.
   `redundant_closure_for_method_calls`,
   `semicolon_if_nothing_returned`, `unnested_or_patterns` (all
   machine-fixable); `match_bool` allowed by name, as the house style.
-- **C2.3 unsafe.** A `// SAFETY:` on each of the 74 blocks (3 have
-  one) [audit], each block narrowed to the FFI call (ui.rs:2192 wraps a
-  loop, app/mod.rs:6869 both branches of an `if`). `libc::pipe2` in
-  subshell.rs:640 becomes `std::io::pipe()`. `fchown`'s result checked
-  (fsops.rs:2406); `sigaction` for `signal` in exec.rs.
+- **C2.3 unsafe** - DONE but for the fchown (2026-12-03). Every block
+  has its `// SAFETY:`, and `undocumented_unsafe_blocks` is on, so a
+  new one without fails clippy on all three targets. Narrowed: the
+  getpwent and getgrent loops (moved to `rcmd_core::users`, C2.6), the
+  job-control calls in exec.rs (`set_disposition`, `give_terminal_to`,
+  `take_terminal_back`, one call each), `plain_cwd`'s macOS branch.
+  exec.rs ignores and restores the terminal signals by `sigaction`,
+  whole, where `signal` handed back only the handler. The control pipe
+  is `std::io::pipe()`, close-on-exec everywhere, which took the macOS
+  branch with it. Was: a `// SAFETY:` on each of the 74 blocks (3 had
+  one) [audit], each block narrowed to the FFI call. **Left:**
+  `fchown`'s result (fsops.rs `preserve_attrs`).
 - **C2.4 the panic hooks.** exec.rs:102 calls `ratatui::init()` after
   every command outside the subshell, and each call chains another
   panic hook [read]. One `released(terminal, f)` helper restores and
@@ -212,14 +219,17 @@ release when it is ready; the round need not ship at once.
 - **C2.5 doc comments on the wrong item** [read]: the debounce note on
   `watch_can_fire` (app/mod.rs:4475, it describes `tick_watch`); the
   archive-URL note on `NOTIFY_AFTER` (app/mod.rs:6762); the NSS note on
-  `format_size` (ui.rs:2238); the tab-expansion note on `FileLines`
+  `format_size` (ui.rs:2238, gone with C2.6's move); the tab-expansion note on `FileLines`
   (ui.rs:3874); the menu-bar note on `label_len` (ui.rs:4022); the
   overlay note on `save_session` (state.rs:404); the half sentence in
   `locate`'s doc (help.rs:821).
-- **C2.6 one of each.** `statvfs` (fsops.rs:354, mounts.rs:69,
-  disks/mod.rs:154, app/mod.rs:6570) as one `rcmd_core::statvfs`; the
-  user and group lookups (users.rs, app/mod.rs:6869, ui.rs:2192) in
-  `rcmd_core::users`; shell quoting (fish.rs:692 and 839, extfs.rs:51,
+- **C2.6 one of each.** statvfs and the user lookups DONE
+  (2026-12-03, with C2.3): `rcmd_core::statvfs` for the four, and
+  `all_users` / `all_groups` in `rcmd_core::users`. Was: `statvfs`
+  (fsops.rs:354, mounts.rs:69, disks/mod.rs:154, app/mod.rs:6570) as
+  one `rcmd_core::statvfs`; the user and group lookups (users.rs,
+  app/mod.rs:6869, ui.rs:2192) in `rcmd_core::users`. **Left:** shell
+  quoting (fish.rs:692 and 839, extfs.rs:51,
   app/mod.rs:6896) in one function in rcmd-core; human sizes (ui.rs:2164
   and 2240, disks/mod.rs:373) in one function taking the base [read].
 - **C2.7 named constants**: the 50/500 ms poll (app/mod.rs:4358,

@@ -3227,8 +3227,8 @@ impl App {
         }
         let panel = &self.panels[self.active];
         let entry = panel.selected();
-        let users = crate::ui::all_users();
-        let groups = crate::ui::all_groups();
+        let users = rcmd_core::users::all_users();
+        let groups = rcmd_core::users::all_groups();
         let find = |list: &[(u32, String)], id: Option<u32>| {
             id.and_then(|id| list.iter().position(|entry| entry.0 == id))
                 .unwrap_or(0)

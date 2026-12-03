@@ -6580,12 +6580,7 @@ fn select_match(ed: &mut rcmd_edit::Editor, m: rcmd_edit::Match) {
 /// (free, total) bytes of the filesystem holding `path`.
 #[cfg(unix)]
 fn free_space(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut vfs) } != 0 {
-        return None;
-    }
+    let vfs = rcmd_core::statvfs(path).ok()?;
     let frsize = vfs.f_frsize as u64;
     Some((vfs.f_bavail as u64 * frsize, vfs.f_blocks as u64 * frsize))
 }

@@ -59,6 +59,7 @@ pub fn trash_dirs() -> Vec<TrashDir> {
             top: None,
         });
     }
+    // SAFETY: getuid has no preconditions and cannot fail
     let uid = unsafe { libc::getuid() };
     for top in mount_points() {
         let top = PathBuf::from(top);
@@ -243,6 +244,8 @@ fn parse_date(text: &str) -> Option<SystemTime> {
     let (date, time) = text.split_once('T')?;
     let mut d = date.split('-').map(str::parse::<i32>);
     let mut t = time.split(':').map(str::parse::<i32>);
+    // SAFETY: a plain C struct; all zeroes is a value, and on the
+    // platforms with a tm_zone pointer a null one, which mktime ignores
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     tm.tm_year = d.next()?.ok()? - 1900;
     tm.tm_mon = d.next()?.ok()? - 1;
@@ -255,6 +258,7 @@ fn parse_date(text: &str) -> Option<SystemTime> {
         .ok()
         .or_else(|| time.get(6..8).and_then(|s| s.parse().ok()))?;
     tm.tm_isdst = -1;
+    // SAFETY: `tm` is a whole struct tm, which mktime reads and normalizes
     let secs = unsafe { libc::mktime(&mut tm) };
     (secs >= 0).then(|| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64))
 }

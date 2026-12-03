@@ -149,11 +149,7 @@ struct Sizes {
 }
 
 fn statvfs(point: &str) -> Option<Sizes> {
-    let c = std::ffi::CString::new(point).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
-        return None;
-    }
+    let st = crate::statvfs(std::path::Path::new(point)).ok()?;
     let unit = st.f_frsize as u64;
     let total = st.f_blocks as u64 * unit;
     Some(Sizes {

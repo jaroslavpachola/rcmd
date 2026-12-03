@@ -19,9 +19,7 @@ impl App {
         // process group, so Ctrl+C/Ctrl+Z hit it and never rcmd. We ignore
         // the terminal signals meanwhile (SIGTTOU also lets us tcsetpgrp
         // back from the "background").
-        let old_sigint = unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
-        let old_sigtstp = unsafe { libc::signal(libc::SIGTSTP, libc::SIG_IGN) };
-        let old_sigttou = unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+        let old = JOB_SIGNALS.map(|signal| set_disposition(signal, libc::SIG_IGN));
         let mut command = std::process::Command::new(&shell);
         match &exec {
             Exec::Command(cmd) => {
@@ -37,12 +35,16 @@ impl App {
         if let Some(server) = &self.remote {
             command.env("RCMD_SOCKET", server.path());
         }
+        // SAFETY: the closure runs between fork and exec, where only
+        // async-signal-safe calls may be made: sigaction and setpgid are
+        // (set_disposition allocates nothing)
         unsafe {
             command.pre_exec(|| {
-                libc::signal(libc::SIGINT, libc::SIG_DFL);
-                libc::signal(libc::SIGTSTP, libc::SIG_DFL);
-                libc::signal(libc::SIGTTOU, libc::SIG_DFL);
-                libc::signal(libc::SIGTTIN, libc::SIG_DFL);
+                // an ignored signal stays ignored across exec
+                for signal in JOB_SIGNALS {
+                    set_disposition(signal, libc::SIG_DFL);
+                }
+                set_disposition(libc::SIGTTIN, libc::SIG_DFL);
                 libc::setpgid(0, 0);
                 Ok(())
             });
@@ -50,12 +52,12 @@ impl App {
         match command.spawn() {
             Ok(child) => {
                 let pid = child.id() as libc::pid_t;
-                unsafe {
-                    libc::setpgid(pid, pid); // idempotent with pre_exec's
-                    libc::tcsetpgrp(libc::STDIN_FILENO, pid);
-                }
+                // SAFETY: setpgid takes any pid; idempotent with pre_exec's
+                unsafe { libc::setpgid(pid, pid) };
+                give_terminal_to(pid);
                 loop {
                     let mut status: libc::c_int = 0;
+                    // SAFETY: `status` is the int waitpid writes
                     let rc = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
                     if rc < 0 {
                         break;
@@ -63,28 +65,23 @@ impl App {
                     if libc::WIFSTOPPED(status) {
                         // Ctrl+Z: we cannot park a stopped child (no jobs
                         // table), so take the tty, say so, and resume it.
-                        unsafe {
-                            libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpgrp());
-                        }
+                        take_terminal_back();
                         println!("[rcmd has no job control - resuming]");
-                        unsafe {
-                            libc::tcsetpgrp(libc::STDIN_FILENO, pid);
-                            libc::kill(-pid, libc::SIGCONT);
-                        }
+                        give_terminal_to(pid);
+                        // SAFETY: kill takes any pid; -pid is the group
+                        unsafe { libc::kill(-pid, libc::SIGCONT) };
                         continue;
                     }
                     if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) != 0 {
-                        unsafe { libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpgrp()) };
+                        take_terminal_back();
                         println!("[exit code {}]", libc::WEXITSTATUS(status));
                     } else if libc::WIFSIGNALED(status) {
-                        unsafe { libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpgrp()) };
+                        take_terminal_back();
                         println!("[killed by signal {}]", libc::WTERMSIG(status));
                     }
                     break;
                 }
-                unsafe {
-                    libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpgrp());
-                }
+                take_terminal_back();
             }
             Err(err) => println!("cannot run {shell}: {err}"),
         }
@@ -94,10 +91,8 @@ impl App {
             let mut sink = String::new();
             let _ = std::io::stdin().read_line(&mut sink);
         }
-        unsafe {
-            libc::signal(libc::SIGINT, old_sigint);
-            libc::signal(libc::SIGTSTP, old_sigtstp);
-            libc::signal(libc::SIGTTOU, old_sigttou);
+        for (signal, old) in JOB_SIGNALS.into_iter().zip(old) {
+            restore_disposition(signal, &old);
         }
         *terminal = ratatui::init();
         if self.config.mouse {
@@ -397,9 +392,11 @@ impl App {
                     revents: 0,
                 },
             ];
+            // SAFETY: poll reads and writes the three pollfds `fds` holds
             unsafe { libc::poll(fds.as_mut_ptr(), 3, 100) };
             if fds[0].revents & libc::POLLIN != 0 {
                 let mut keys = [0u8; 1024];
+                // SAFETY: read writes at most `keys.len()` bytes into it
                 let n = unsafe { libc::read(0, keys.as_mut_ptr().cast(), keys.len()) };
                 if n > 0 {
                     let keys = &keys[..n as usize];
@@ -431,4 +428,46 @@ impl App {
         self.end_subshell();
         Ok(())
     }
+}
+
+/// The terminal's job-control signals rcmd ignores while a command it
+/// runs has the terminal: Ctrl+C and Ctrl+Z are the command's, and
+/// SIGTTOU lets rcmd take the terminal back from the background.
+const JOB_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTSTP, libc::SIGTTOU];
+
+/// Set what `signal` does to `handler` (`SIG_IGN`, `SIG_DFL`), and say
+/// what it did before, whole, for [`restore_disposition`]. sigaction
+/// rather than signal: signal's semantics differ between systems, and
+/// what it hands back is only the handler, not its flags and mask.
+/// Allocates nothing, so a `pre_exec` closure may call it.
+fn set_disposition(signal: libc::c_int, handler: libc::sighandler_t) -> libc::sigaction {
+    // SAFETY: a plain C struct; all zeroes is a value, an empty mask
+    // and no flags among it
+    let mut new: libc::sigaction = unsafe { std::mem::zeroed() };
+    new.sa_sigaction = handler;
+    // SAFETY: as above
+    let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: both structs are whole and ours, and `signal` is one of
+    // the standard ones; a bad one is an error, not undefined behaviour
+    unsafe { libc::sigaction(signal, &new, &mut old) };
+    old
+}
+
+/// Put back what [`set_disposition`] handed back.
+fn restore_disposition(signal: libc::c_int, old: &libc::sigaction) {
+    // SAFETY: `old` is a whole struct sigaction, as sigaction filled it
+    unsafe { libc::sigaction(signal, old, std::ptr::null_mut()) };
+}
+
+/// Make `group` the terminal's foreground process group.
+fn give_terminal_to(group: libc::pid_t) {
+    // SAFETY: tcsetpgrp on stdin takes any group; a wrong one, or a
+    // stdin that is no terminal, is an error, not undefined behaviour
+    unsafe { libc::tcsetpgrp(libc::STDIN_FILENO, group) };
+}
+
+/// Make rcmd's own process group the terminal's foreground again.
+fn take_terminal_back() {
+    // SAFETY: getpgrp has no preconditions and cannot fail
+    give_terminal_to(unsafe { libc::getpgrp() });
 }

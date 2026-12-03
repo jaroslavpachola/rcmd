@@ -349,10 +349,8 @@ fn free_bytes(path: &Path) -> Option<u64> {
         return Some(fake);
     }
     let dir = path.ancestors().find(|p| p.exists())?;
-    let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0)
-        .then(|| st.f_bavail as u64 * st.f_frsize as u64)
+    let st = crate::statvfs(dir).ok()?;
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
 }
 
 /// The free space a test says a directory has, in place of a disk small
@@ -2107,6 +2105,7 @@ fn make_node(dst: &Path, meta: &fs::Metadata) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let path = std::ffi::CString::new(dst.as_os_str().as_encoded_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL in the name"))?;
+    // SAFETY: a NUL-terminated path; mknod reads nothing else of ours
     let rc = unsafe {
         libc::mknod(
             path.as_ptr(),
@@ -2175,7 +2174,9 @@ fn copy_fresh(
         None => true,
         Some(old) => {
             use std::os::unix::fs::MetadataExt;
-            old.is_file() && old.nlink() == 1 && old.uid() == unsafe { libc::geteuid() }
+            // SAFETY: geteuid has no preconditions and cannot fail
+            let euid = unsafe { libc::geteuid() };
+            old.is_file() && old.nlink() == 1 && old.uid() == euid
         }
     };
     let (mut output, written) = match staged {
@@ -2356,6 +2357,8 @@ fn sparse_copy(
     let mut buf = vec![0u8; CHUNK];
     let mut pos: i64 = 0;
     while (pos as u64) < size {
+        // SAFETY: lseek on an fd `input` holds open; a bad one is an
+        // error, not undefined behaviour
         let data = unsafe { libc::lseek(fd, pos, libc::SEEK_DATA) };
         if data < 0 {
             let err = io::Error::last_os_error();
@@ -2367,6 +2370,7 @@ fn sparse_copy(
                 _ => Err(CopyErr::Io(err)),
             };
         }
+        // SAFETY: as for SEEK_DATA above
         let hole = unsafe { libc::lseek(fd, data, libc::SEEK_HOLE) };
         let hole = if hole < 0 { size as i64 } else { hole };
         let mut at = data as u64;
@@ -2437,7 +2441,10 @@ fn preserve_attrs(target: &fs::File, src: &Path, meta: &fs::Metadata) {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     let fd = target.as_raw_fd();
+    // SAFETY: geteuid has no preconditions and cannot fail
     if unsafe { libc::geteuid() } == 0 {
+        // SAFETY: fchown on an fd `target` holds open; a bad one is an
+        // error, not undefined behaviour
         unsafe { libc::fchown(fd, meta.uid(), meta.gid()) };
     }
     copy_xattrs(src, fd);
@@ -3633,6 +3640,7 @@ mod tests {
         fs::write(src.join("a.txt"), b"a").unwrap();
         let fifo = src.join("pipe");
         let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
         let dst = tmp.path().join("dst");
 
@@ -3667,6 +3675,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let fifo = tmp.path().join("pipe");
         let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
         let (tx, rx) = mpsc::channel();
         let path = fifo.clone();

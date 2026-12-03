@@ -22,6 +22,7 @@ pub mod iso;
 pub mod mail;
 pub mod mask;
 pub mod mounts;
+pub use mounts::statvfs;
 pub mod panel;
 pub mod patch;
 pub mod pattern;

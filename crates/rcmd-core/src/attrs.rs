@@ -43,6 +43,8 @@ pub fn get(path: &Path) -> io::Result<u32> {
     use std::os::fd::AsRawFd;
     let file = open(path)?;
     let mut flags: libc::c_int = 0;
+    // SAFETY: the fd is open for the call's length, and GETFLAGS writes
+    // one int into `flags`, which is one
     if unsafe { libc::ioctl(file.as_raw_fd(), FS_IOC_GETFLAGS, &mut flags) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -55,6 +57,8 @@ pub fn set(path: &Path, flags: u32) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let file = open(path)?;
     let flags = flags as libc::c_int;
+    // SAFETY: the fd is open for the call's length, and SETFLAGS reads
+    // one int from `flags`, which is one
     if unsafe { libc::ioctl(file.as_raw_fd(), FS_IOC_SETFLAGS, &flags) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -162,6 +166,7 @@ mod sys {
         // most `len` bytes into `ptr`, which is null when `len` is 0
         #[cfg(not(target_os = "macos"))]
         let got = unsafe { libc::llistxattr(path.as_ptr(), ptr, len) };
+        // SAFETY: as above
         #[cfg(target_os = "macos")]
         let got = unsafe { libc::listxattr(path.as_ptr(), ptr, len, libc::XATTR_NOFOLLOW) };
         got
@@ -172,6 +177,7 @@ mod sys {
         // SAFETY: as in `list`; the name is NUL-terminated too
         #[cfg(not(target_os = "macos"))]
         let got = unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), ptr, len) };
+        // SAFETY: as above; position 0, which only a resource fork uses
         #[cfg(target_os = "macos")]
         let got = unsafe {
             libc::getxattr(
@@ -192,6 +198,7 @@ mod sys {
         // NUL-terminated; a bad fd is an error, not undefined behaviour
         #[cfg(not(target_os = "macos"))]
         let rc = unsafe { libc::fsetxattr(fd, name.as_ptr(), ptr, len, 0) };
+        // SAFETY: as above
         #[cfg(target_os = "macos")]
         let rc = unsafe { libc::fsetxattr(fd, name.as_ptr(), ptr, len, 0, 0) };
         rc

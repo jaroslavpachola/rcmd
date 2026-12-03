@@ -30,11 +30,11 @@ pub fn group_name(gid: u32) -> String {
 fn lookup_name(id: u32, user: bool) -> Option<String> {
     with_buffer(|buf| {
         let name = if user {
-            // SAFETY: `pwd` is plain data the call fills in, `buf` is ours
-            // and its length is the one passed, and `out` is read only
-            // after the call says it filled `pwd`.
+            // SAFETY: a plain C struct the call fills in; all zeroes is a value
             let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
             let mut out: *mut libc::passwd = std::ptr::null_mut();
+            // SAFETY: `buf` is ours and its length is the one passed, and
+            // `out` is read only after the call says it filled `pwd`
             let rc = unsafe {
                 libc::getpwuid_r(id, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut out)
             };
@@ -43,9 +43,10 @@ fn lookup_name(id: u32, user: bool) -> Option<String> {
             }
             (!out.is_null()).then_some(pwd.pw_name)
         } else {
-            // SAFETY: as above, for the group.
+            // SAFETY: a plain C struct the call fills in; all zeroes is a value
             let mut grp: libc::group = unsafe { std::mem::zeroed() };
             let mut out: *mut libc::group = std::ptr::null_mut();
+            // SAFETY: as for getpwuid_r above
             let rc = unsafe {
                 libc::getgrgid_r(id, &mut grp, buf.as_mut_ptr().cast(), buf.len(), &mut out)
             };
@@ -54,9 +55,9 @@ fn lookup_name(id: u32, user: bool) -> Option<String> {
             }
             (!out.is_null()).then_some(grp.gr_name)
         };
-        // SAFETY: a found entry's name is a NUL-terminated string inside
-        // `buf`, which is still alive here.
         Ok(name.map(|name| {
+            // SAFETY: a found entry's name is a NUL-terminated string
+            // inside `buf`, which is still alive here
             unsafe { std::ffi::CStr::from_ptr(name) }
                 .to_string_lossy()
                 .into_owned()
@@ -69,9 +70,10 @@ fn lookup_name(id: u32, user: bool) -> Option<String> {
 pub fn uid_of(name: &str) -> Option<u32> {
     let name = std::ffi::CString::new(name).ok()?;
     with_buffer(|buf| {
-        // SAFETY: as in `lookup_name`; `name` is NUL-terminated and alive.
+        // SAFETY: a plain C struct the call fills in; all zeroes is a value
         let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
         let mut out: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: as in `lookup_name`; `name` is NUL-terminated and alive
         let rc = unsafe {
             libc::getpwnam_r(
                 name.as_ptr(),
@@ -92,9 +94,10 @@ pub fn uid_of(name: &str) -> Option<u32> {
 pub fn gid_of(name: &str) -> Option<u32> {
     let name = std::ffi::CString::new(name).ok()?;
     with_buffer(|buf| {
-        // SAFETY: as in `lookup_name`; `name` is NUL-terminated and alive.
+        // SAFETY: a plain C struct the call fills in; all zeroes is a value
         let mut grp: libc::group = unsafe { std::mem::zeroed() };
         let mut out: *mut libc::group = std::ptr::null_mut();
+        // SAFETY: as in `lookup_name`; `name` is NUL-terminated and alive
         let rc = unsafe {
             libc::getgrnam_r(
                 name.as_ptr(),
@@ -109,6 +112,71 @@ pub fn gid_of(name: &str) -> Option<u32> {
             rc => Err(rc),
         }
     })
+}
+
+/// Every user the system will name, id and name, sorted by name.
+/// `getpwent` rather than reading /etc/passwd, so whatever NSS knows
+/// about (LDAP, SSSD) is in the list too. Capped: a directory service
+/// can hand back a great many, and a pick list is not the place to meet
+/// them all.
+///
+/// `getpwent`'s place in the list is the process's, not the caller's:
+/// two threads walking it at once would each see part of it. rcmd asks
+/// from the UI thread only, for the chown dialog.
+pub fn all_users() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    // SAFETY: setpwent, getpwent and endpwent take nothing of ours
+    unsafe { libc::setpwent() };
+    while out.len() < LIST_CAP {
+        // SAFETY: as above; the entry it returns lives in libc's static
+        // storage until the next call, and is read before then
+        let entry = unsafe { libc::getpwent() };
+        // SAFETY: a non-null entry is a whole passwd, its name a
+        // NUL-terminated string
+        let Some((id, name)) = (unsafe { entry.as_ref() })
+            .map(|e| (e.pw_uid, unsafe { std::ffi::CStr::from_ptr(e.pw_name) }))
+        else {
+            break;
+        };
+        out.push((id, name.to_string_lossy().into_owned()));
+    }
+    // SAFETY: as for setpwent
+    unsafe { libc::endpwent() };
+    finish_list(out)
+}
+
+/// The same for groups.
+pub fn all_groups() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    // SAFETY: setgrent, getgrent and endgrent take nothing of ours
+    unsafe { libc::setgrent() };
+    while out.len() < LIST_CAP {
+        // SAFETY: as above; the entry it returns lives in libc's static
+        // storage until the next call, and is read before then
+        let entry = unsafe { libc::getgrent() };
+        // SAFETY: a non-null entry is a whole group, its name a
+        // NUL-terminated string
+        let Some((id, name)) = (unsafe { entry.as_ref() })
+            .map(|e| (e.gr_gid, unsafe { std::ffi::CStr::from_ptr(e.gr_name) }))
+        else {
+            break;
+        };
+        out.push((id, name.to_string_lossy().into_owned()));
+    }
+    // SAFETY: as for setgrent
+    unsafe { libc::endgrent() };
+    finish_list(out)
+}
+
+/// The most [`all_users`] and [`all_groups`] list.
+const LIST_CAP: usize = 4096;
+
+/// Sorted by name, one row per name - NSS can hand the same account
+/// back twice when two sources carry it.
+fn finish_list(mut list: Vec<(u32, String)>) -> Vec<(u32, String)> {
+    list.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    list.dedup_by(|a, b| a.1 == b.1 && a.0 == b.0);
+    list
 }
 
 /// Run a `get*_r` lookup with a buffer that grows until the entry fits.

@@ -2212,61 +2212,6 @@ pub fn human_size(bytes: u64) -> String {
     }
 }
 
-/// Every user the system will name, id and name, sorted by name.
-/// `getpwent` rather than reading /etc/passwd, so whatever NSS knows
-/// about (LDAP, SSSD) is in the list too. Capped: a directory service
-/// can hand back a great many, and a pick list is not the place to meet
-/// them all.
-pub fn all_users() -> Vec<(u32, String)> {
-    const CAP: usize = 4096;
-    let mut out = Vec::new();
-    unsafe {
-        libc::setpwent();
-        loop {
-            let entry = libc::getpwent();
-            if entry.is_null() || out.len() >= CAP {
-                break;
-            }
-            let name = std::ffi::CStr::from_ptr((*entry).pw_name)
-                .to_string_lossy()
-                .into_owned();
-            out.push(((*entry).pw_uid, name));
-        }
-        libc::endpwent();
-    }
-    finish_list(out)
-}
-
-/// The same for groups.
-pub fn all_groups() -> Vec<(u32, String)> {
-    const CAP: usize = 4096;
-    let mut out = Vec::new();
-    unsafe {
-        libc::setgrent();
-        loop {
-            let entry = libc::getgrent();
-            if entry.is_null() || out.len() >= CAP {
-                break;
-            }
-            let name = std::ffi::CStr::from_ptr((*entry).gr_name)
-                .to_string_lossy()
-                .into_owned();
-            out.push(((*entry).gr_gid, name));
-        }
-        libc::endgrent();
-    }
-    finish_list(out)
-}
-
-/// Sorted by name, one row per name - NSS can hand the same account
-/// back twice when two sources carry it.
-fn finish_list(mut list: Vec<(u32, String)>) -> Vec<(u32, String)> {
-    list.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-    list.dedup_by(|a, b| a.1 == b.1 && a.0 == b.0);
-    list
-}
-
-/// getpwuid_r / getgrgid_r, tolerating missing entries.
 /// Fits in 7 columns: plain bytes below 10M, then K/M/G like MC.
 fn format_size(size: u64) -> String {
     if size < 10_000_000 {
