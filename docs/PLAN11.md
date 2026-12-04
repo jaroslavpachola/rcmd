@@ -1,0 +1,403 @@
+# rcmd 11 - the second read-through
+
+**Status:** drafted 2026-12-04, from a review of the whole workspace at
+4.72.0, after PLAN10 closed: four independent read-throughs (the core,
+the application layer, the drawing/editor/window, the shell
+integration), the worst of each checked again by hand. Nothing built
+yet.
+**Baseline:** 4.72.0 (tag v4.72.0).
+
+No features. PLAN10 made the code say what it means; this one is about
+what it still gets wrong at the edges - a remote writer that never
+hears the server say no, a shell that is assumed to be at its prompt,
+a name with an escape in it, a second instance writing the same state
+file. The manual test plan beside it (docs/MANUAL-TESTING.md) is how
+the rest gets found: what a review cannot see, a person at the keys
+does.
+
+The same markers: **[run]** (seen happen, in a pty or a test harness),
+**[read]** (read in the code), **[plausible]** (read, but depends on
+something not checked - says what).
+
+## Standing constraints (unchanged)
+
+- Keyboard-first; MC hands stay unbroken.
+- `rcmd-core` stays TUI-free; threads + mpsc, no async.
+- Every phase ends pty-verified, subshell on *and* off.
+- A bug fix starts with a test that fails on the old code.
+
+## Phases
+
+### D1 - data loss and security
+
+Each a patch release with its failing-first test.
+
+- **D1.1 a remote transfer never hears the verdict** [read].
+  ftp.rs:739 reads the 226/426/452 after a transfer only in
+  `Transfer::drop`, to decide whether to pool the connection; an
+  aborted RETR (426) is a short file counted as copied, a STOR that
+  ends 452 (disk full) the same - and F6 then deletes the source.
+  sftp.rs:1247 drops the `ssh2::File`'s close status alike. Give
+  `FsWrite`/`FsRead` handles an explicit `finish() -> io::Result<()>`
+  (fish's `SshWrite` already checks on flush) and fail the file on it.
+- **D1.2 a failed zip finish replaces the archive** [read].
+  fsops/pack.rs:86: `zip.finish()`'s error is reported and then the
+  temp is renamed over the original anyway. A failed finish is a
+  failed pack: remove the temp, keep the original.
+- **D1.3 a remote overwrite can lose both files** [read].
+  fsops/transfer.rs:482: `remove_file(dst)`, then `rename(written,
+  dst)`, and on a failed rename `remove_file(written)` too. Rename
+  first; unlink dst and retry only if that fails; never delete
+  `written` once dst is gone.
+- **D1.4 "stat failed" is taken for "nothing there"** [read].
+  fsops/mod.rs:563 `may_overwrite_fs` treats any stat error as absent,
+  sftp.rs:1027 `ioerr` throws away ssh2's kind (`io::Error::other`),
+  and fish.rs:746 calls every listing failure NotFound - so a
+  transient error overwrites without the question. Only NotFound means
+  free; map ssh2 errors with `io::Error::from`.
+- **D1.5 the terminal title carries raw names** [read].
+  app/mod.rs:1297 builds the title from `display_path()` and
+  app/mod.rs:1331 writes it with `SetTitle`, which escapes nothing;
+  `terminal_title` is on by default. A directory named with BEL and an
+  OSC in it (a tarball's, a server's, a local one) ends the title early
+  and the rest is the terminal's to obey - OSC 52 sets the clipboard.
+  Drop `is_control()` characters (and the bidi overrides, D3.6) before
+  any `SetTitle`, as `notice_escape` does elsewhere.
+- **D1.6 a typed command lands in whatever runs in the shell** [run].
+  subshell.rs:307: for bash/zsh/fish `ready()` is `prompt_seen`, which
+  only `feed_line` clears. Enter typed on the Ctrl+O screen goes
+  through `feed()` and leaves it set, so after `ssh host`, `sudo -s`,
+  `vim` or `cat` started there, the next command line - with its
+  injected `cd` - is typed into that program: on the remote host, as
+  root, as editor keys. Clear readiness on any raw Enter fed, and
+  check the pty's foreground process group for every kind of shell,
+  not only Plain.
+- **D1.7 commands on a remote or archive panel run locally** [read].
+  app/panel.rs `submit_command` with `local_cwd` (panel.rs:555) and
+  exec.rs:192: subshell off, the command runs in `$HOME`; on, wherever
+  the shell last was - while `%f` expands to the remote or in-archive
+  name, so `rm %f` on `foo.zip://README` deletes a local README if
+  there is one. Refuse as mc does ("cannot run commands on a non-local
+  panel"), or run them in a local temp copy where a macro asks for one.
+- **D1.8 quit from a focused pane skips the question** [read].
+  app/panel.rs:2496 (quick view) and :2564 (info) set `self.quit =
+  true` on F10: no "Quit rcmd?", no unsaved-editor warning, no temp
+  cleanup. Route through `Action::Quit`.
+- **D1.9 a remote edit is not uploaded at quit** [read].
+  `quit_now` (app/mod.rs:1569) drains the screens and drops their
+  `EditFollowUp`s; the upload only happens in `close_editor`. F4 on an
+  sftp file, F2, F10, Yes: nothing uploaded, and the local copy sits in
+  the scratch directory `scratch::cleanup()` deletes on exit. Run the
+  follow-ups in `quit_now`, count saved-not-uploaded edits as unsaved,
+  and move a rescued copy out of scratch.
+- **D1.10 hotlist `m` then Esc deletes the entry** [read].
+  app/dialog.rs:1394: `m` removes the entry and saves at once; Esc (or
+  any key that closes or replaces the dialog) drops `d.moving`. A whole
+  group goes, unconfirmed. Remove it only when it is put down.
+- **D1.11 staging names overflow NAME_MAX** [read].
+  fsops/copy.rs:513, transfer.rs:510, pack.rs:28: `.{name}.rcmd-{pid}-{n}`
+  is ~16 bytes longer than the name, and a fresh copy is always staged:
+  any name over ~239 bytes fails with ENAMETOOLONG (80 CJK characters).
+  Fall back to a short `.rcmd-{pid}-{n}`.
+- **D1.12 known_hosts is rewritten whole** [read, plausible for the
+  truncation]. sftp.rs:611 writes libssh2's parsed copy over
+  `~/.ssh/known_hosts`: comments go for sure; past a line libssh2
+  cannot parse (`@cert-authority`, sk keys) the rest may go too, and a
+  changed key there then reads as a new host. Append the one line.
+- **D1.13 find reads a line whole before cutting it** [read].
+  find.rs:619 `read_until(b'\n')` then `truncate(MAX_LINE)`: a
+  content search over a multi-GB file with no newline allocates it all.
+  Read through `take(MAX_LINE)` and skip to the newline.
+- **D1.14 a plain copy drops the execute bit** [read].
+  fsops/copy.rs:472: with Preserve off a new file is 0666 & umask, so
+  a script loses +x (cp keeps the source's mode minus umask). A staged
+  overwrite also loses the old target's group. Apply `src_mode &
+  !umask`.
+- **D1.15 archive rewrites widen permissions** [read].
+  pack.rs:33/271/481 create the temp with default mode: a 0600 zip is
+  0644 after a file is added. Members `enclosed_name()` rejects are
+  dropped from the rewrite silently. Copy mode and owner; carry odd
+  members across raw.
+- **D1.16 a cross-device move splits hard links** [read].
+  moves.rs:137 with copy.rs:207: the first name is copied and unlinked,
+  so the second's `nlink()` is 1 and it is copied again. Look up
+  `(dev, ino)` whatever nlink says.
+- **D1.17 extract writes in place** [read]. fsops/transfer.rs:666
+  `File::create(dst)` follows a symlink standing at dst and leaves a
+  torso on an I/O error. Stage it as `copy_fresh` does.
+- **D1.18 a restore can write outside the trash's tree** [plausible:
+  needs the user to restore the crafted item]. trashcan.rs:208: a
+  removable drive's `.trashinfo` `Path=` with `..` or an absolute path
+  is not checked. Reject both.
+- **D1.19 FTP trusts a loopback PASV address** [read]. ftp.rs:291: a
+  hostile server can point the data connection at the user's own
+  127.0.0.1 ports. Always use the control connection's peer address.
+- **D1.20 editor backups follow a planted link** [read].
+  rcmd-edit/lib.rs:338 `fs::copy(target, "name~")` writes through a
+  symlink already at `name~`. Off by default; create it `create_new`
+  and rename, like `temp_beside`.
+
+### D2 - the shell integration
+
+The design is mc's and sound; these are the places it assumes the
+shell is where rcmd left it. Each with an e2e test in `test_subshell`
+(bash and fish run there; zsh where installed). docs/MANUAL-TESTING.md
+§4 is the walk-through of all of them.
+
+- **D2.1 zsh with ZDOTDIR** [read]. subshell.rs:528: an inherited
+  `ZDOTDIR` is overwritten and never restored; the stubs hard-code
+  `$HOME`. XDG setups (`ZDOTDIR=~/.config/zsh` in `~/.zshenv`) get a
+  shell with none of their config; one set in `/etc/zsh/zshenv` never
+  reads the stubs, so no hook and every command waits 30 s. Save the
+  inherited value and source from it.
+- **D2.2 fish on macOS has no hook** [read]. subshell.rs:553 writes to
+  `/proc/self/fd/27`; macOS has no `/proc`. `builtin pwd >&27` works in
+  fish (checked with 4.2.1) - the comment saying it cannot is wrong.
+- **D2.3 bash prompts lose `$?`** [run]. subshell.rs:521 puts the hook
+  in front of the user's `PROMPT_COMMAND`, so starship, bash-preexec,
+  vte.sh and liquidprompt always see 0. `__rcmd_cwd() { local s=$?;
+  builtin pwd >&27; return $s; }`.
+- **D2.4 multi-line commands are typeahead** [read].
+  subshell.rs:367, the C-g apply (app/panel.rs:1515), imported mc menus
+  (mcimport.rs:112): the session ends at the first line's prompt, the
+  panels reload while the rest runs unseen, and a line after `vim %f`
+  is typed into vim. Write the script to a temp file and feed `.
+  /path` (`source` in fish), as mc does.
+- **D2.5 `^U` keeps what is right of the cursor** [run].
+  subshell.rs:371: in bash and fish ^U only deletes before the
+  cursor; a half-typed word after it is appended to the fed command
+  (`rm -f old.txt important-file`). In vi mode the bytes are vi
+  commands. Send `^E^U` (emacs) and document vi mode, or save and
+  restore the line as mc 4.8 does.
+- **D2.6 no giving up on a silent shell** [read]. exec.rs:197/251,
+  subshell.rs:297: `exec tmux` or `exec fish` in `.bashrc`, or a typed
+  `exec zsh`, and the hook never reports; every command waits 30 s and
+  fails, forever. After the first timeout, mark the subshell failed and
+  fall back to one-shot execution with a status line saying so (mc
+  does). Document `RCMD_SUBSHELL` as the guard for such lines.
+- **D2.7 quit kills a busy shell unasked** [read]. app/panel.rs:484,
+  subshell.rs:485: SIGHUP takes `make` left behind Ctrl+O and `cmd &`
+  jobs with it. Ask, as mc does ("The shell is still active. Quit
+  anyway?").
+- **D2.8 a slow cd ends the command early** [read]. exec.rs:260,
+  `CD_WAIT` 2 s: with direnv, nvm or starship in a big repo the
+  injected cd's prompt arrives late and is taken for the command's.
+  Count prompts: the command is done at the prompt *after* the one the
+  cd produced, however late that is.
+- **D2.9 the window's pane has no TERM of its own** [read].
+  subshell.rs:143: from a desktop, TERM is unset (less and vim
+  complain); from a terminal, `xterm-kitty` and `TERM_PROGRAM` leak in
+  and vt100 emulates neither. Set `TERM=xterm-256color` and drop the
+  outer identity variables when headless.
+- **D2.10 the window's "press Enter" wrapper** [run].
+  rcmd-egui/src/exec.rs:80: `read _` fails in fish (read-only
+  variable), `cmd &;` is a bash syntax error, a trailing `# comment`
+  swallows the pause. Join with a newline, and use `read` with a
+  variable every shell accepts.
+- **D2.11 POSIX quoting fed to fish** [run]. rcmd-core/src/shell.rs:13:
+  fish treats `\\` and `\'` as escapes inside single quotes; a name
+  ending in `\` leaves fish waiting for more input and the session
+  hangs. Quote per shell kind.
+- **D2.12 subshell off: the terminal's modes are not restored** [read].
+  exec.rs:17/89/488: a program that dies in raw mode leaves "Press
+  Enter" unanswerable by Enter (only Ctrl+J), and crossterm records the
+  broken mode as the one to restore at exit. Save termios before the
+  command, restore it after.
+- **D2.13 contrib/rc.sh in zsh** [read]. `status=$?` fails where
+  `status` is read-only (zsh), so the cd never happens; in bash it
+  leaks a global; the pwd file is `/tmp/rc-pwd.$$`, guessable (rc.fish
+  uses mktemp). `local rc_status`, and mktemp.
+- **D2.14 a shell that cannot start is respawned forever** [read].
+  subshell.rs:228/420: `SHELL=/usr/sbin/nologin` (`sudo -u www-data
+  rcmd`) or an rc that exits: a new shell on every busy tick. Give up
+  after a few quick deaths.
+- **D2.15 terminal queries answered twice or late** [read].
+  subshell.rs:249, exec.rs:357: replayed output carries queries the
+  shim already answered, so the real terminal answers again into the
+  shell's input; OSC 11 and `CSI ? u` are answered only at the next
+  Ctrl+O; the window answers the cursor position as 1;1. Strip the
+  answered queries from the replay.
+- **D2.16 bytes in paths** [read]. exec.rs:212/245 sync the directory
+  with `to_string_lossy` (a non-UTF-8 directory cannot be synced), `%f`
+  decodes lossily, and a newline in the cwd splits the hook message
+  (subshell.rs:281). Hook writes `printf '%s\0'`; keep bytes.
+- **D2.17 screen state after Ctrl+O** [read]. Back from a full-screen
+  program the primary screen shows until Ctrl+L; modes a dead program
+  left (mouse reporting, kitty flags) are not reset; a Plain shell with
+  a chatty background job is never ready.
+- **D2.18 history and the leading space** [read]. subshell.rs:372: the
+  leading space keeps typed commands out of the history with
+  `HISTCONTROL=ignoreboth` (Debian/Ubuntu's default) and always in
+  fish - against the README's "history survives". Where it is not
+  ignored (zsh's default) the injected `cd '...'` lines fill it. Decide
+  which is wanted, and say so in the README.
+
+### D3 - text on the screen
+
+- **D3.1 pick lists panic below 24 columns** [run]. ui/dialogs.rs:94,
+  ui/mod.rs:397: `usize::clamp(20, width - 4)` panics when max < min -
+  every pick list under 24 columns, the screen list under 28; an egui
+  window can be dragged that narrow. `.max(20).min(avail)`.
+- **D3.2 `draw_history` underflows at 0-2 columns** [run].
+  ui/dialogs.rs:1768 `inner.width as usize - 1`. `saturating_sub`.
+- **D3.3 the editor splits lines on form feed and friends** [run].
+  ropey's default `unicode_lines` breaks on FF, VT, a lone CR, NEL,
+  U+2028/9: `ab\fdef\n` opens as two lines, typing at End puts the
+  text on the next line, line numbers disagree with compilers.
+  `ropey = { version = "1", default-features = false, features =
+  ["simd"] }`.
+- **D3.4 newline in a name hides the rest of it** [run].
+  ui/panel.rs:962 `Cell::from(String)` splits on `\n`: in Full and
+  Long a file `a\nb.txt` shows as `a`; two names can look the same.
+  Draw controls as `?`, as mc does.
+- **D3.5 DEL and C1 shift the editor's cursor** [run]. ui/editor.rs:153,
+  rcmd-edit/lib.rs:140 count them as one cell, ratatui drops them,
+  everything after shifts left. `c.is_control()`, not `< 0x20`. The
+  same tab/control rule is written four times (viewer.rs:477 and :554,
+  diff.rs:136, `rcmd_edit::cell_width`), all missing DEL and C1: one
+  helper.
+- **D3.6 bidi overrides reorder names** [plausible: the terminal's
+  bidi]. `invoice\u{202E}fdp.exe` reaches the terminal as is and can
+  show as `invoiceexe.pdf`. Show U+202A-202E and U+2066-2069 as a
+  visible marker in names and titles.
+- **D3.7 wide characters counted as one** [run]. The viewer's wrap
+  (ui/viewer.rs:139) cuts by characters, dropping half a CJK line; the
+  editor's wrap (ui/editor.rs:166) blanks a wide character on a
+  boundary; Brief mode (ui/panel.rs:700) pads by characters and pushes
+  the next column; the diff (ui/diff.rs:150) pushes the separator.
+  Dialog fields, the editor title and menu widths count `chars()`.
+  Use the cell-aware `fit`/`tail` everywhere.
+- **D3.8 the window keeps its old palette** [read].
+  rcmd-egui/gui.rs:113 computes the palette once: a theme change in
+  Appearance or a config reload leaves the window's base colours. And
+  the window has no CJK fallback face (font.rs:18): CJK names are boxes
+  there and fine in a terminal.
+- **D3.9 smaller ones** [read]. Key-bar labels keep their end
+  (`6…nMov`) where mc keeps the start (ui/menus.rs:62); the editor
+  margin paints `header_fg` as a background, invisible in bw
+  (ui/editor.rs:367); `screen_col`'s doc says 8-wide tabs, the size is
+  configurable.
+
+### D4 - state, config and stale indexes
+
+- **D4.1 two instances overwrite each other's history** [read].
+  state.rs:482, app/panel.rs:1365, app/hotlist.rs:229: command
+  history, file history and the hotlist are written whole from this
+  instance's memory, against `update`'s own doc. Merge them as visits
+  are merged; the hotlist loads before an edit.
+- **D4.2 the panel look in config.toml stops working** [read].
+  state.rs:478 with app/mod.rs:921: `show_hidden`, `sort_key`,
+  `listing`, `panels` are saved to state on every exit, so after the
+  first run the config's values never apply and reload-config says
+  "nothing changed". Save only what differs from the config, or
+  document that state wins.
+- **D4.3 config mistakes pass silently** [read]. config.rs: no
+  unknown-key check (`show_hiden = true`), misspelt enum values fall
+  back to defaults (`sort_key = "sizee"`), an unreadable config.toml
+  loads as defaults with no word. Warn on each.
+- **D4.4 errors from state writes dropped** [read]. app/connect.rs:143,
+  :155, :198, app/panel.rs:1365, app/editor.rs:512/:1224,
+  app/fuzzy.rs:98 ignore `update_state`'s refusal over a broken
+  state.toml, while the status says "saved". One `note_state` helper.
+- **D4.5 a saved connection keeps its password** [read].
+  app/connect.rs:182 stores `ftp://me:secret@host` as typed, against
+  the field's own doc; `redact_urls` is not applied. Redact, offer the
+  keyring. Deleting a connection asks nothing; saving under a taken
+  name replaces it and orphans its keyring entry.
+- **D4.6 the jobs dialog points at the wrong job** [read].
+  app/dialog.rs:1197 keeps an index into `self.jobs`; `drain_job`
+  removes finished ones without shifting it: `c` cancels the job after
+  the one under the cursor. Keep a job id.
+- **D4.7 a finished job clears the wrong marks** [read].
+  app/jobs.rs:389 clears `job.src_panel`'s marks wherever that panel
+  is now. Only if it still shows the job's directory.
+- **D4.8 the hotlist cursor after a move or rename** [read].
+  app/hotlist.rs:149 moves the cursor ±1 even when the neighbour is
+  filtered out; :221 puts it on the last entry after a rename.
+- **D4.9 a change_dir that loads late cannot roll back** [read].
+  rcmd-core/panel.rs:951: the new cwd and empty entries are committed
+  before a load that may finish (and fail) after the grace. Commit in
+  `finish_load`.
+- **D4.10 reload after a broken state.toml reverts options** [read].
+  app/reload.rs:24 decides by a `"config:"` prefix in a joined string;
+  with only state.toml broken every option looks changed. Structured
+  warnings.
+- **D4.11 keys the panel reserves accept bindings** [read].
+  app/panel.rs:2447, keymap.rs:110: C-x, Tab, Enter, Home/End, PgUp/Dn,
+  Backspace are handled before the keymap; a binding on them is taken
+  without a word and never fires. Warn.
+
+### D5 - blocking and memory
+
+- **D5.1 archive open on the UI thread** [read]. rcmd-core/panel.rs:680
+  and :895 (from app/panel.rs:871): indexing a multi-GB .tar.xz or
+  running 7z to list freezes the UI, no cancel. Through the
+  pending-load worker.
+- **D5.2 whole-member reads** [read]. archive.rs:300/978: zip members
+  neither stored nor deflated, and everything through 7z/unrar
+  `.output()`, are read whole: F3 on a 4 GB member loads 4 GB. Stream.
+  Patches and mboxes (archive.rs:656) are `read_to_string`: one
+  Latin-1 message and the mbox does not open.
+- **D5.3 F4 has no size guard** [read]. app/editor.rs:454: a multi-GB
+  log is read, copied and loaded on the UI thread. Ask above a cap, as
+  the diff does.
+- **D5.4 remote upload on the UI thread** [plausible]. app/connect.rs:477
+  `io::copy` for an edited sftp file; the writer closes by drop, so a
+  close error is lost and the status says uploaded (D1.1's `finish`).
+- **D5.5 quadratic remote stats** [read]. ftp.rs:620, fish.rs:760:
+  `stat` lists the whole parent; a transfer of N files costs ~2N
+  listings. Hand the `Entry` from `read_dir` down.
+- **D5.6 the window walks for `.git` every frame** [read].
+  rcmd-egui/menu.rs:59 calls `app.menus()` each frame, which stats
+  every ancestor's `.git` on both panels; a hung NFS mount stalls the
+  window. Cache per directory.
+- **D5.7 find cannot stop inside a file** [read]. find.rs:582: cancel
+  is checked between files, and each needle reads the file again.
+
+### D6 - smaller and documentation
+
+- **D6.1** fsops/delete.rs:100: wipe reports transient errors through
+  `ctx.error`, so Retry asks again without retrying; `with_retry`.
+- **D6.2** fsops/copy.rs:52: Skip on "not enough space" reports the
+  destination as skipped twice.
+- **D6.3** fsops/transfer.rs:337: a remote move that skipped a child
+  still tries `remove_dir` and shows "not empty".
+- **D6.4** moves.rs:82 vs copy.rs:200: an EXDEV fallback asks the
+  overwrite question twice; a directory moved onto a non-empty one
+  errors on one device and merges across two. One rule.
+- **D6.5** copy.rs:114: follow-links has no visited set; `link -> ..`
+  copies ~40 levels deep until ELOOP.
+- **D6.6** du_cache keyed by path alone (app/du.rs:151), shared by a
+  local and an sftp `/srv/x`; cleared inside `git_refresh`.
+- **D6.7** field histories and editor positions go through the global
+  `state::load/update` (field.rs:332, :390), around `App.files`.
+- **D6.8** the Connections dialog parses state.toml every frame
+  (ui/mod.rs:294).
+- **D6.9** mcimport.rs:720 `toml_str` uses `{:?}`, which is not TOML
+  for odd characters; `toml::Value::String(..).to_string()`.
+- **D6.10** dead code at app/mod.rs:1538/1519 (help handled earlier);
+  `self.panels[0]`/`[1]` left at app/panel.rs:1596-1721 after C5.1;
+  Confirm takes `y`/`n`, RenamePreview `y`/`Y`/`n`/`N`.
+- **D6.11** docs on the wrong item, missed by C2.5: app/hotlist.rs:64,
+  app/du.rs:10, app/jobs.rs:150 (says half a second, is 0.25),
+  ui/panel.rs:438 and :849, ui/editor.rs:51, ui/dialogs.rs:148.
+- **D6.12 the README on the shell**: `RCMD_SUBSHELL` as the guard for
+  `exec` lines in rc files; that typed commands go in with a leading
+  space and what that does to history; that Ctrl+O shadows nano's
+  write-out; that `cd` on the command line is rcmd's (so `cd x && make`
+  is not); that `exit` respawns the shell where mc quits.
+
+## Not in this plan
+
+- Features from issue #1 beyond OSC 52 (kitty graphics, win32 input
+  mode, far2l extensions, a Far keymap): a plan of their own.
+- notify 9 (MSRV 1.91) and a jwalk port: held as PLAN10 left them.
+
+## Sequencing
+
+D1 first, worst first, each its own patch release. D2 next, as one
+minor release once its e2e tests stand - the shell is where users feel
+rcmd most and where the review found the most. D3 and D4 can be
+interleaved; D5 and D6 last. The manual test plan runs once before D1
+starts (to find what this review missed) and again before the release
+that closes D2.
