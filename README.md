@@ -1107,9 +1107,14 @@ them, as saving does. `Ctrl+U` undoes, as it does in mc, beside rcmd's
 
 **The desktop clipboard**: Ctrl+C and Ctrl+X also put the text on the
 system clipboard and Ctrl+V reads it, through `wl-copy`, `xclip`,
-`xsel` or `pbcopy` - whichever is installed. With none of them there,
-or with nothing in the clipboard, the editor's own clipboard stands, so
-copy and paste inside rcmd work either way. `edit_clipboard = false`
+`xsel` or `pbcopy` - whichever is installed. With no desktop at all -
+over ssh, say - a copy goes to the terminal as an OSC 52, which puts
+it on the clipboard of the machine you are sitting at, if the terminal
+takes OSC 52 (kitty, foot, WezTerm, Alacritty, iTerm2, Windows
+Terminal, and xterm with `allowWindowOps`; in tmux, `set-clipboard
+on`). Paste then reads what rcmd last copied. With nothing in the
+clipboard, the editor's own clipboard stands, so copy and paste inside
+rcmd work either way. `edit_clipboard = false`
 keeps it to the editor.
 
 **Backups**: with `edit_backups` on, every save first copies what is on

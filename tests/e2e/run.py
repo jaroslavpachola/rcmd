@@ -15,6 +15,7 @@ another in this process, as the suite always did.
 Each test runs in a fresh tempdir with an isolated $HOME, so the user's
 real config is never touched. Exits non-zero if any check fails.
 """
+import base64
 import fcntl
 import hashlib
 import gzip
@@ -884,8 +885,8 @@ def test_patch():
 
     s = Session(play, home, args=(play, os.path.join(play, "out")))
     s.send(b"\x13change\r", wait=STEP * 2)   # quick search: Enter goes in
+    check("patch: entered", wait_for(s, "change.patch://"))
     scr = s.screen()
-    check("patch: entered", "change.patch://" in scr)
     check("patch: paths became directories", "docs" in scr and "src" in scr)
 
     s.send(DOWN + DOWN + DOWN)          # .., docs, src -> src
@@ -893,9 +894,9 @@ def test_patch():
     check("patch: the file is inside its directory", wait_for(s, "main.rs"))
     s.send(DOWN)
     s.send(F3, wait=STEP * 2)
-    scr = s.screen()
+    shown = wait_for(s, "the new line")
     check("patch: F3 shows only this file's hunks",
-          "the new line" in scr and "old title" not in scr)
+          shown and "old title" not in s.screen(), s.screen())
     s.send(b"q")
     s.send(F5)
     s.send(b"\r", wait=STEP * 3)
@@ -1360,6 +1361,10 @@ def test_panelconveniences():
     check("conveniences: and landed in the clipboard file",
           os.path.exists(clip) and open(clip).read().split() == ["a.txt", "b.txt"],
           open(clip).read() if os.path.exists(clip) else "no file")
+    # and, with no desktop to hand them to, the terminal gets them in
+    # an OSC 52 - which is how they reach the local clipboard over ssh
+    osc52 = b"\x1b]52;c;" + base64.b64encode(b"a.txt\nb.txt") + b"\x07"
+    check("conveniences: the terminal was handed them (OSC 52)", osc52 in s.buf)
 
     # and one panel takes the screen
     s.send(b"\x1b[1;5Q", wait=STEP)          # C-F2 hides the right panel

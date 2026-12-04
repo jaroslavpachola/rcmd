@@ -1,5 +1,6 @@
 //! The clipboard: the desktop's where there is one, the window's when
-//! rcmd runs in one, and a file of rcmd's own otherwise.
+//! rcmd runs in one, the terminal's (OSC 52) when there is neither -
+//! over ssh, say - and a file of rcmd's own always.
 
 use super::*;
 
@@ -55,7 +56,7 @@ pub(super) fn clipboard_set(text: &str) -> bool {
         return true;
     }
     if !desktop_clipboard() {
-        return false;
+        return terminal_clipboard_set(text);
     }
     const TOOLS: &[(&str, &[&str])] = &[
         ("wl-copy", &[]),
@@ -80,6 +81,50 @@ pub(super) fn clipboard_set(text: &str) -> bool {
         return true;
     }
     false
+}
+
+/// The most an OSC 52 carries. Terminals cap what they take (xterm and
+/// kitty well past this, some far below), and one that refuses says
+/// nothing: past this the clipboard file has it and that is all.
+const OSC52_MAX: usize = 1 << 20;
+
+/// Over ssh, or on a console with no desktop, hand the text to the
+/// terminal itself: OSC 52 asks it to put the text on its clipboard,
+/// which is the user's local one however many hops away rcmd runs. A
+/// terminal without it ignores the sequence. True = it was sent; no
+/// answer comes back to say it was taken.
+fn terminal_clipboard_set(text: &str) -> bool {
+    if text.len() > OSC52_MAX {
+        return false;
+    }
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    out.write_all(osc52(text).as_bytes()).is_ok() && out.flush().is_ok()
+}
+
+/// `ESC ] 52 ; c ; <base64> BEL`: c is the clipboard (not the primary
+/// selection), and BEL ends it where ST would trip up older terminals.
+fn osc52(text: &str) -> String {
+    format!("\x1b]52;c;{}\x07", base64(text.as_bytes()))
+}
+
+/// Standard base64, padded - all OSC 52 needs, and not a crate's worth.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(match i <= chunk.len() {
+                true => char::from(ABC[(n >> (18 - 6 * i) & 63) as usize]),
+                false => '=',
+            });
+        }
+    }
+    out
 }
 
 /// ...and back. None = no tool and no file, or neither had anything to
@@ -121,5 +166,32 @@ impl App {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_matches_the_standard_vectors() {
+        // RFC 4648's own test vectors
+        for (plain, coded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(plain.as_bytes()), coded, "{plain:?}");
+        }
+        assert_eq!(base64("ž\n".as_bytes()), "xb4K");
+    }
+
+    #[test]
+    fn osc52_asks_for_the_clipboard_and_ends_with_bel() {
+        assert_eq!(osc52("a.txt\nb.txt"), "\x1b]52;c;YS50eHQKYi50eHQ=\x07");
     }
 }

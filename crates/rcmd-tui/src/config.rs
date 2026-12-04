@@ -168,7 +168,8 @@ pub struct Config {
     pub edit_margin: u16,
     /// Copy and cut also reach the desktop clipboard, and paste reads
     /// it - through wl-copy / xclip / xsel / pbcopy, whichever is
-    /// there. Off = the editor's own clipboard only.
+    /// there, or with no desktop the terminal's, by OSC 52. Off = the
+    /// editor's own clipboard only.
     pub edit_clipboard: bool,
     /// Custom bindings on top of the presets. Bare entries under
     /// `[keys]` bind in the panel, and `[keys.panel|viewer|editor]`

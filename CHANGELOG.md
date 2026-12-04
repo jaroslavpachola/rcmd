@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.72.0 - 2026-12-04
+
+- **Copying over ssh reaches your own clipboard.** With no desktop to
+  hand a copy to - rcmd running on a server you reached by ssh, or on
+  a console - Ctrl+Ins's names and paths and the editor's copy and
+  cut only went to rcmd's clipboard file. They now also go to the
+  terminal as an OSC 52, so a terminal that takes it (kitty, foot,
+  WezTerm, Alacritty, iTerm2, Windows Terminal, xterm with
+  allowWindowOps, tmux with set-clipboard on) puts the text on the
+  clipboard of the machine you are sitting at. A terminal without it
+  ignores the sequence.
+
 ## 4.71.0 - 2026-12-03
 
 - **The window logs a remote panel's dialogue too.** `rcmd-egui -l
