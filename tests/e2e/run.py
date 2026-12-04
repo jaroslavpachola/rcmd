@@ -402,7 +402,7 @@ def test_viewer():
     check("viewer: match span highlighted",
           re.search(rb"FINDME(?:\x1b\[[0-9;]*m)+ here", s.buf))
     s.send(b"\x1b[14~")                 # F4 hex
-    check("viewer: hex", re.search(r"00000000  .*\|line", s.screen()))
+    check("viewer: hex", wait_until(s, lambda: re.search(r"00000000  .*\|line", s.screen())))
     s.keys(
         b"\x1b[14~",                 # back to text
         b"f",             # follow mode (R3): tail -f
@@ -425,7 +425,7 @@ def test_viewer():
     mark = len(s.buf)
     s.send(F3, wait=STEP * 2)
     check("viewer: syntax colors on .rs",
-          b"[38;2;" in s.buf[mark:] and "greeting" in s.screen())
+          wait_until(s, lambda: b"[38;2;" in s.buf[mark:] and "greeting" in s.screen()))
     s.send(b"q")
     s.quit()
     shutil.rmtree(root)
@@ -1364,10 +1364,10 @@ def test_panelconveniences():
     # and one panel takes the screen
     s.send(b"\x1b[1;5Q", wait=STEP)          # C-F2 hides the right panel
     check("conveniences: the other panel is hidden",
-          s.screen().count("Modify time") == 1, s.screen())
+          wait_until(s, lambda: s.screen().count("Modify time") == 1), s.screen())
     s.send(b"\x1b[1;5Q", wait=STEP)
     check("conveniences: and comes back",
-          s.screen().count("Modify time") == 2, s.screen())
+          wait_until(s, lambda: s.screen().count("Modify time") == 2), s.screen())
     s.quit()
     shutil.rmtree(root)
 
@@ -1577,7 +1577,7 @@ def test_selectsize():
     # the marked total names the file that was marked: the big one that
     # is not forty days old
     check("selectsize: and it is the big recent one",
-          "200000" in s.screen().replace(",", ""), s.screen())
+          wait_until(s, lambda: "200000" in s.screen().replace(",", "")), s.screen())
     s.quit()
     shutil.rmtree(root)
 
@@ -1674,7 +1674,7 @@ def test_sync():
     s.send(b"\x1b[20~", wait=STEP)  # F9
     s.send(b"c", wait=STEP)                   # Command menu
     s.send(b"z", wait=STEP)                   # Synchroni&ze
-    check("sync: it asks how to compare", "compare how" in s.screen().lower(), s.screen())
+    check("sync: it asks how to compare", wait_until(s, lambda: "compare how" in s.screen().lower()), s.screen())
     s.send(b"q", wait=STEP * 2)               # Quick
     screen = s.screen()
     check("sync: the plan lists the differences", "Synchronize directories" in screen, screen)
@@ -1751,7 +1751,7 @@ def test_syncdeep():
     # m: the right becomes a mirror of the left
     s.send(b"m", wait=STEP)
     check("syncdeep: mirror says what goes",
-          "mirror -->" in s.screen() and "only on the right - goes" in s.screen(),
+          wait_until(s, lambda: "mirror -->" in s.screen() and "only on the right - goes" in s.screen()),
           s.screen())
     s.send(b"\r", wait=STEP * 4)
     check("syncdeep: it ran", wait_for(s, "done -"))
@@ -1866,7 +1866,7 @@ def test_trash():
     check("trash: F8 threw it away", not os.path.exists(doomed))
     s.send(b"\x18u", wait=STEP)
     check("trash: C-x u lists what it can undo",
-          "out of the trash" in s.screen() and name in s.screen(), s.screen())
+          wait_until(s, lambda: "out of the trash" in s.screen() and name in s.screen()), s.screen())
     s.send(b"\r", wait=STEP * 3)
     check("trash: and Enter took it back out",
           wait_for(s, "done -") and os.path.exists(doomed))
@@ -1880,7 +1880,7 @@ def test_trash():
     s.send(b"\t", wait=STEP)                # the other panel
     s.send(b"cd trash://\r", wait=STEP * 2)
     check("trash: the panel opens on it", wait_for(s, "trash:///"), s.screen())
-    check("trash: it lists what was thrown away", name in s.screen(), s.screen())
+    check("trash: it lists what was thrown away", wait_until(s, lambda: name in s.screen()), s.screen())
     s.send(b"\x13" + name[:6].encode() + b"\r", wait=STEP)
     check("trash: the line under it says where it came from",
           wait_for(s, "from /tmp/"), s.screen()[-600:])
@@ -2352,7 +2352,7 @@ def test_briefcolumns():
           scr.split("\n")[0] == title and mini and "d00" not in mini[0], scr)
     s.send(LEFT, wait=STEP)
     check("briefcolumns: Left comes back, not up a directory",
-          s.screen().split("\n")[0] == title and "UP--DIR" in s.screen(), s.screen())
+          wait_until(s, lambda: s.screen().split("\n")[0] == title and "UP--DIR" in s.screen()), s.screen())
     s.quit()
     shutil.rmtree(root)
 
@@ -2504,7 +2504,7 @@ def test_reloadconfig():
     s.send(F2, wait=STEP * 2)
     # where, and then why - in the parser's words, which change with it
     check("reloadconfig: a file that does not parse says where",
-          re.search(r"config: line \d+, column \d+: \w", s.screen()) is not None, s.screen())
+          wait_until(s, lambda: re.search(r"config: line \d+, column \d+: \w", s.screen()) is not None), s.screen())
     s.send(F10, wait=STEP * 2)
     check("reloadconfig: ...and the groups it had stand",
           order(s) == ["z.rs", "a.o", "b.txt"], order(s))
@@ -2561,12 +2561,12 @@ def test_disks():
     s.send(HOME_K, wait=STEP)
     s.send(F3, wait=STEP * 2)
     check("disks: F3 describes the volume",
-          "mount point: /" in s.screen() and "inodes:" in s.screen(), s.screen())
+          wait_until(s, lambda: "mount point: /" in s.screen() and "inodes:" in s.screen()), s.screen())
     s.send(b"q", wait=STEP)
     s.send(b"\r", wait=STEP * 2)
     right = [line[COLS // 2:] for line in s.screen().split("\n")]
     check("disks: Enter opens it in the other panel",
-          right[0].startswith("┌ / ") and "in the other panel" in s.screen(), s.screen())
+          wait_until(s, lambda: right[0].startswith("┌ / ") and "in the other panel" in s.screen()), s.screen())
     s.send(F8, wait=STEP)
     check("disks: nothing is deleted from the list",
           wait_for(s, "only looked at"), s.screen())
@@ -3501,7 +3501,7 @@ def test_preservesetuid():
         b" ",
     )
     check("preservesetuid: follow links on, preserve on",
-          "[x] Follow links" in s.screen() and "[x] Preserve attributes" in s.screen(),
+          wait_until(s, lambda: "[x] Follow links" in s.screen() and "[x] Preserve attributes" in s.screen()),
           s.screen()[:600])
     s.send(b"\r", wait=STEP * 3)
     copied = os.path.join(other, "prog")
@@ -3576,9 +3576,9 @@ def test_history():
     os.makedirs(os.path.join(play, "two"))
     s = Session(play, home)
     s.keys(b"cd one\r", b"cd ../two\r")
-    check("history: cd landed", play + "/two" in s.screen())
+    check("history: cd landed", wait_until(s, lambda: play + "/two" in s.screen()))
     s.send(ALT_LEFT)
-    check("history: back", play + "/one" in s.screen())
+    check("history: back", wait_until(s, lambda: play + "/one" in s.screen()))
     s.send(ALT_LEFT)
     scr = s.screen()
     check(
@@ -3586,7 +3586,7 @@ def test_history():
         play + "/one" not in scr and play + "/two" not in scr,
     )
     s.send(ALT_RIGHT)
-    check("history: forward", play + "/one" in s.screen())
+    check("history: forward", wait_until(s, lambda: play + "/one" in s.screen()))
     # M-H lists the history newest first, * on the current stop
     s.send(b"\x1bH", wait=STEP)
     scr = s.screen()
@@ -3597,12 +3597,12 @@ def test_history():
     check("history: M-H Enter goes there", play + "/two" in s.screen()
           and "Directory history" not in s.screen())
     s.send(ALT_LEFT)                     # the cursor moved: back is one again
-    check("history: M-H moved the cursor, back lands on one", play + "/one" in s.screen())
+    check("history: M-H moved the cursor, back lands on one", wait_until(s, lambda: play + "/one" in s.screen()))
     s.send(ALT_UP)
     check("history: alt+up opens hotlist", wait_for(s, "Directory hotlist"))
     # recent directories (R3): visited dirs listed below the pinned ones
-    check("history: hotlist lists recent dirs", "Recent:" in s.screen()
-          and play + "/two" in s.screen())
+    check("history: hotlist lists recent dirs", wait_until(s, lambda: "Recent:" in s.screen()
+          and play + "/two" in s.screen()))
     # the recent half is ranked by frecency now, not by arrival, so the
     # way to a particular one is C-s and its name
     s.send(b"\x13two", wait=STEP)
@@ -3636,7 +3636,7 @@ def test_quickview():
         wait=STEP,
     )
     check("quickview: hex dump",           # "se" of "second" in hex
-          "00000000  73 65" in s.screen())
+          wait_until(s, lambda: "00000000  73 65" in s.screen()))
     s.send(F4, wait=STEP)               # back to text
     check("quickview: hex off", "00000000" not in s.screen())
     s.keys(
@@ -3679,7 +3679,7 @@ def test_mouse():
     s.send(F10, wait=STEP * 2)
     # double-click enters a directory
     s.send(click(10, 4) + click(10, 4))
-    check("mouse: double-click enters", play + "/subdir" in s.screen())
+    check("mouse: double-click enters", wait_until(s, lambda: play + "/subdir" in s.screen()))
     s.quit()
     shutil.rmtree(root)
 
@@ -3764,7 +3764,7 @@ def test_mcdepth():
     s.send(b"\x1b[20~")                # F9
     s.send(DOWN + DOWN + b"\r")        # Brief, Full, *Long*
     check("mcdepth: long listing headers", "Owner" in header_line(s)[:60])
-    check("mcdepth: long listing owner", getpass.getuser() in s.screen())
+    check("mcdepth: long listing owner", wait_until(s, lambda: getpass.getuser() in s.screen()))
 
     # active long panel = MC's one-panel view: full width, other hidden
     check("mcdepth: long is one-panel", "Modify time" not in header_line(s))
@@ -3787,10 +3787,10 @@ def test_mcdepth():
     # Alt+o opens the dir under the cursor in the other panel; Alt+i syncs
     s.send(HOME_K + DOWN)              # cursor -> docs/
     s.send(b"\x1bo")
-    check("mcdepth: alt+o", play + "/docs" in s.screen())
+    check("mcdepth: alt+o", wait_until(s, lambda: play + "/docs" in s.screen()))
     # Ctrl+U swaps the panels (MC), and again swaps back
     s.send(b"\x15")
-    check("mcdepth: ctrl+u swaps", "/docs" in s.screen().split("\n")[0][:60])
+    check("mcdepth: ctrl+u swaps", wait_until(s, lambda: "/docs" in s.screen().split("\n")[0][:60]))
     s.send(b"\x15")
     s.send(b"\x1bi")
     check("mcdepth: alt+i", play + "/docs" not in s.screen())
@@ -3813,7 +3813,7 @@ def test_mcdepth():
     s2 = Session(play, home)           # second instance, soon-stale memory
     s.send(HOME_K + DOWN)              # cursor -> docs/
     s.send(b"\x1b[C")                  # lynx Right enters it
-    check("mcdepth: lynx right enters", "/docs" in s.screen().split("\n")[0][:60])
+    check("mcdepth: lynx right enters", wait_until(s, lambda: "/docs" in s.screen().split("\n")[0][:60]))
     s.send(b"\x1b[D")                  # lynx Left goes to the parent
     check("mcdepth: lynx left up", "/docs" not in s.screen().split("\n")[0][:60])
     s.send(b"\x1b[20~")
@@ -3886,7 +3886,7 @@ def test_aliases():
     s.send(b"\x1bc", wait=STEP)             # M-c
     check("aliases: M-c opens quick cd", wait_for(s, "Quick cd"))
     s.send(b"sub\r", wait=STEP)
-    check("aliases: quick cd lands", play + "/sub" in s.screen())
+    check("aliases: quick cd lands", wait_until(s, lambda: play + "/sub" in s.screen()))
     s.send(b"\x1by", wait=STEP)             # M-y = history back
     check("aliases: M-y goes back", play + "/sub" not in s.screen())
 
@@ -3921,7 +3921,7 @@ def test_aliases():
     check("aliases: C-x t pastes the name", wait_for(s, "echo fresh.txt"))
     s.send(b"\x18p", wait=STEP)             # C-x p: panel path
     check("aliases: C-x p pastes the path",
-          "echo fresh.txt " + play in s.screen())
+          wait_until(s, lambda: "echo fresh.txt " + play in s.screen()))
     s.send(b"\x0c", wait=STEP)              # C-l repaint
     check("aliases: C-l keeps the screen", wait_for(s, "echo fresh.txt"))
     s.quit()
@@ -4021,7 +4021,7 @@ def test_bulk_rename():
         wait=STEP,
     )
     check("bulk: editor opens with numbered names",
-          "bulk rename" in s.screen() and "aaa.txt" in s.screen())
+          wait_until(s, lambda: "bulk rename" in s.screen() and "aaa.txt" in s.screen()))
     s.send(END)                             # end of line 1: "0<TAB>aaa.txt"
     s.send(b"\x7f" * 7)                     # backspace away "aaa.txt"
     s.send(b"zzz.txt")
@@ -4139,7 +4139,7 @@ def test_extensibility():
     # M-! asks for a command with the file name already in the field
     s.send(b"\x1b!", wait=STEP)
     check("extensibility: M-! asks for a command",
-          "Filtered view" in s.screen() and "message.dat" in s.screen())
+          wait_until(s, lambda: "Filtered view" in s.screen() and "message.dat" in s.screen()))
     s.send(b"rev ", wait=STEP)
     s.send(b"\r", wait=STEP * 2)
     check("extensibility: M-! shows the command's output",
@@ -4199,7 +4199,7 @@ def test_runexecutable():
         # the harness's screen does not scroll: the pause line is drawn
         # over the output, so the output is looked for in what came
         check("runexecutable: the output stays to be read",
-              b"script says hi" in s.buf and "Press Enter" in s.screen(), s.screen())
+              wait_until(s, lambda: b"script says hi" in s.buf and "Press Enter" in s.screen()), s.screen())
         s.send(b"\r", wait=STEP * 2)
     wait_file(ran, play)
     check("runexecutable: Enter runs an executable in its directory",
@@ -4210,7 +4210,7 @@ def test_runexecutable():
     # a space is skipped over rather than drawn, and the harness's
     # screen keeps what was under it
     check("runexecutable: the run is in the command history",
-          re.search(r"\./'a.script\.py'", s.screen()), s.screen())
+          wait_until(s, lambda: re.search(r"\./'a.script\.py'", s.screen())), s.screen())
     s.send(b"\x1b", wait=STEP)            # clear the command line
     s.send(b"\x1b", wait=STEP)
 
@@ -4230,7 +4230,7 @@ def test_runexecutable():
     s = Session(play, home)
     s.send(b"\x13b.sh\r", wait=STEP * 2)
     check("runexecutable: confirm_execute asks",
-          "Execute" in s.screen() and "Run: ./b.sh" in s.screen(), s.screen())
+          wait_until(s, lambda: "Execute" in s.screen() and "Run: ./b.sh" in s.screen()), s.screen())
     s.send(b"n", wait=STEP)
     check("runexecutable: No runs nothing", not os.path.exists(ran))
     s.send(b"\r", wait=STEP * 2)
@@ -4564,7 +4564,7 @@ def test_panelmenus():
                           (b"o", "Panel options...")):
         s.send(letter)
         check("panelmenus: %s reachable by letter" % entry.split()[0].lower(),
-              entry in s.screen(), s.screen().split("\n")[2])
+              wait_until(s, lambda: entry in s.screen()), s.screen().split("\n")[2])
         s.send(b"\x1b")
         s.send(b"\x1b[20~")
 
@@ -4576,7 +4576,7 @@ def test_panelmenus():
           "Modify time" not in hdr[60:], hdr[60:])
     check("panelmenus: the left panel is untouched", "Modify time" in hdr[:60], hdr[:60])
     check("panelmenus: focus follows the menu you used",
-          "/other$" in s.screen().split("\n")[-2], s.screen().split("\n")[-2])
+          wait_until(s, lambda: "/other$" in s.screen().split("\n")[-2]), s.screen().split("\n")[-2])
 
     # Left menu, Quick view: the *left* panel becomes the preview, so
     # the focus lands on the right one, which is doing the browsing
@@ -4849,7 +4849,7 @@ def test_queue():
           not os.path.exists(os.path.join(other, "small.txt")))
     s.send(b"\x18j", wait=STEP)
     check("queue: the jobs list shows both states",
-          "paused" in s.screen() and "queued" in s.screen(), s.screen())
+          wait_until(s, lambda: "paused" in s.screen() and "queued" in s.screen()), s.screen())
 
     # going on with the first lets the second through after it
     s.send(HOME_K + b"p", wait=STEP)
@@ -5054,7 +5054,7 @@ def test_confirmations():
     check("confirm: dropping asks first", "Hotlist" in scr and "Drop" in scr, scr[:400])
     s.send(b"n", wait=STEP)                 # No puts the hotlist back
     check("confirm: no keeps the entry",
-          "Directory hotlist" in s.screen() and "play" in s.screen(), s.screen()[:400])
+          wait_until(s, lambda: "Directory hotlist" in s.screen() and "play" in s.screen()), s.screen()[:400])
     s.keys(b"d", b"y", wait=STEP)
     scr = s.screen()
     check("confirm: yes dropped it and came back",
@@ -5063,7 +5063,7 @@ def test_confirmations():
 
     # Enter on a file with an opener asks before running it
     s.keys(DOWN, b"\r", wait=STEP)
-    check("confirm: execute asks", "Execute" in s.screen() and "touch" in s.screen(),
+    check("confirm: execute asks", wait_until(s, lambda: "Execute" in s.screen() and "touch" in s.screen()),
           s.screen()[:400])
     s.send(b"n", wait=STEP)
     check("confirm: no did not run it",
@@ -5413,13 +5413,13 @@ def test_keysbatch():
 
     # cd - returns to the previous directory
     s.send(b"cd one\r")
-    check("keys: cd landed", play + "/one" in s.screen())
+    check("keys: cd landed", wait_until(s, lambda: play + "/one" in s.screen()))
     s.send(b"cd -\r")
     check("keys: cd - goes back", play + "/one" not in s.screen() and play in s.screen())
 
     # M-a pastes the panel path onto the command line
     s.send(b"\x1ba", wait=STEP)
-    check("keys: M-a pastes the path", play in s.screen().split("\n")[-2])
+    check("keys: M-a pastes the path", wait_until(s, lambda: play in s.screen().split("\n")[-2]))
 
     # a lone Esc clears the line within the 250 ms timeout (was 1 s).
     # assert on text rcmd itself painted: the harness ignores the
@@ -5432,14 +5432,14 @@ def test_keysbatch():
 
     # M-p walks history backwards (same as C-p)
     s.send(b"\x1bp", wait=STEP)
-    check("keys: M-p recalls history", "cd -" in s.screen().split("\n")[-2])
+    check("keys: M-p recalls history", wait_until(s, lambda: "cd -" in s.screen().split("\n")[-2]))
     s.send(b"\x1b", wait=STEP)
 
     # M-h lists the history and Enter puts an entry back on the line
     s.send(b"\x1bh", wait=STEP)
     check("keys: M-h opens the history", wait_for(s, "Command history"))
     s.send(b"\r", wait=STEP)
-    check("keys: M-h picks an entry", "cd -" in s.screen().split("\n")[-2])
+    check("keys: M-h picks an entry", wait_until(s, lambda: "cd -" in s.screen().split("\n")[-2]))
     s.send(b"\x1b", wait=STEP)
 
     # C-x ! panelizes a command's output
@@ -5530,7 +5530,7 @@ def test_configstate():
     # the pinned entry points at $HOME, so it renders abbreviated as ~
     check(
         "config/state: hotlist read from config",
-        "Directory hotlist" in s.screen() and "home" in s.screen(),
+        wait_until(s, lambda: "Directory hotlist" in s.screen() and "home" in s.screen()),
         s.screen()[-400:],
     )
     s.send(b"a", wait=STEP)                # add the current directory
@@ -5548,7 +5548,7 @@ def test_configstate():
     # second run: state wins, and the added hotlist entry is still there
     s = Session(play, home)
     s.send(ALT_UP, wait=STEP)
-    check("config/state: state survives a restart", play in s.screen())
+    check("config/state: state survives a restart", wait_until(s, lambda: play in s.screen()))
     s.send(b"\r", wait=STEP)
     s.quit()
     shutil.rmtree(root)
@@ -5606,8 +5606,8 @@ def test_editor():
         F4,           # internal editor
         wait=STEP * 2,
     )
-    scr = s.screen()
-    check("editor: opens with content", "alpha" in scr and "notes.txt" in scr)
+    check("editor: opens with content",
+          wait_until(s, lambda: "alpha" in s.screen() and "notes.txt" in s.screen()))
     s.send(b"\x1b[1;5F")                # Ctrl+End -> end of buffer
     s.send(b"gamma")
     check("editor: modified flag", wait_for(s, "[+]"))
@@ -5771,7 +5771,7 @@ def test_sftp():
         check("sftp: password prompt", wait_for(s, "SSH authentication"))
         s.send(b"secret\r", wait=STEP * 2)
         connected = wait_for(s, "server.txt", timeout=15)
-        check("sftp: connected and listed", connected and "sftp://tester@" in s.screen())
+        check("sftp: connected and listed", wait_until(s, lambda: connected and "sftp://tester@" in s.screen()))
 
         s.keys(
             END,                         # -> server.txt
@@ -5865,7 +5865,7 @@ def test_sftp():
               "from-the-zip.txt" in scr and "server.txt" not in scr.split("\n")[2][:60], scr)
         s.send(HOME_K + b"\r", wait=STEP * 2)
         check("sftp: and .. is the server again",
-              "sftp://tester@" in s.screen().split("\n")[0], s.screen())
+              wait_until(s, lambda: "sftp://tester@" in s.screen().split("\n")[0]), s.screen())
 
         # a listing leaves where a link points unasked, and the line
         # under the panel asks for the cursor's; a copy still gets it
@@ -6273,7 +6273,7 @@ def test_editmenu():
 
     # tab size 8 -> 4, then tick the two switches that need it
     s.send(b"\x1b[D" * 4, wait=STEP)        # Left: 8 -> 4
-    check("editmenu: tab size nudged", "Tab size" in s.screen() and " 4 " in s.screen())
+    check("editmenu: tab size nudged", wait_until(s, lambda: "Tab size" in s.screen() and " 4 " in s.screen()))
     s.send(b"\x1b[B", wait=STEP)            # -> Fill tabs with spaces
     s.send(b" ", wait=STEP)
     s.send(b"\x1b[B\x1b[B", wait=STEP)      # -> Backspace through tabs
@@ -6388,7 +6388,7 @@ def test_editkeys():
 
     # Alt+N draws the line numbers, Alt+K bookmarks this line
     s.send(b"\x1bn", wait=STEP)
-    check("editkeys: the gutter", " 30 " in s.screen() or " 30*" in s.screen(), s.screen())
+    check("editkeys: the gutter", wait_until(s, lambda: " 30 " in s.screen() or " 30*" in s.screen()), s.screen())
     s.send(b"\x1bk", wait=STEP)
     check("editkeys: bookmark set", wait_for(s, "bookmark on line 30"))
     check("editkeys: and marked in the gutter", wait_for(s, "30*"), s.screen())
@@ -6809,7 +6809,7 @@ def test_fields():
     # M-h lists a field's history; Enter puts the pick in the field
     s.send(F7, wait=STEP)
     s.send(b"\x1bh", wait=STEP)
-    check("fields: M-h lists the history", "History" in s.screen() and "made" in s.screen(),
+    check("fields: M-h lists the history", wait_until(s, lambda: "History" in s.screen() and "made" in s.screen()),
           s.screen())
     s.send(b"\r", wait=STEP)
     check("fields: the pick is in the field", field() == "made", s.screen())
@@ -6831,7 +6831,7 @@ def test_fields():
           wait_file(os.path.join(dest, "notes.txt"), "x"))
     s.send(F5, wait=STEP)
     s.send(b"\x15\x1bp", wait=STEP)
-    check("fields: M-p offers F5's last destination", dest in s.screen(), s.screen())
+    check("fields: M-p offers F5's last destination", wait_until(s, lambda: dest in s.screen()), s.screen())
     s.send(b"\x1b\x1b", wait=STEP)
 
     # a paste is text: its line break runs nothing, its + selects nothing
@@ -6931,7 +6931,7 @@ def test_findhits():
           "needle far again" in scr and other in scr, scr)
     s.send(step, wait=STEP)
     check("findhits: and knows when there are no more",
-          f"that was the {end} result" in s.screen(), s.screen())
+          wait_until(s, lambda: f"that was the {end} result" in s.screen()), s.screen())
     # and the other key walks back to c.log's hit, so both are held
     back, here = ((b"\x1b.", "result 2 of 2") if d_first
                   else (b"\x1b,", "result 1 of 2"))
@@ -6950,7 +6950,7 @@ def test_findhits():
     s.send(b"\x15" + dest.encode() + b"/b2.txt\r", wait=STEP * 3)
     wait_file(os.path.join(dest, "b2.txt"))
     check("findhits: the panelized list outlived the job",
-          "find:" in s.screen() and "sub/deep/frobnicate.txt" in s.screen(), s.screen())
+          wait_until(s, lambda: "find:" in s.screen() and "sub/deep/frobnicate.txt" in s.screen()), s.screen())
     s.send(b"\x12", wait=STEP)               # Ctrl+R: back to the directory
     check("findhits: Ctrl+R still leaves it", "find:" not in s.screen(), s.screen())
 
@@ -6961,7 +6961,7 @@ def test_findhits():
     s.send(b"q", wait=STEP)
     find(b"\x15*.txt" + DOWN * 3 + b">1k")
     check("findhits: a size keeps the big file",
-          "1 match(es)" in s.screen() and "frobnicate" in s.screen(), s.screen())
+          wait_until(s, lambda: "1 match(es)" in s.screen() and "frobnicate" in s.screen()), s.screen())
     s.send(b"q", wait=STEP)
 
     # the fuzzy finder: a few letters, and Enter goes there
@@ -7068,7 +7068,7 @@ def test_firstrun():
     s.send(F10, wait=STEP * 2)
     s.send(F4, wait=STEP * 2)
     check("firstrun: the editor reopens where it was left",
-          " 4:1 " in s.screen().split("\n")[0], s.screen().split("\n")[0])
+          wait_until(s, lambda: " 4:1 " in s.screen().split("\n")[0]), s.screen().split("\n")[0])
     s.send(F10, wait=STEP * 2)
     s.quit()
 
@@ -7114,10 +7114,10 @@ def test_leftovers():
     s.send(F3, wait=STEP * 2)
     s.send(b"\x1bOP", wait=STEP * 2)           # F1
     check("leftovers: F1 in the viewer opens its part of the help",
-          "Viewer (F3)" in "\n".join(s.screen().split("\n")[:4]), s.screen())
+          wait_until(s, lambda: "Viewer (F3)" in "\n".join(s.screen().split("\n")[:4])), s.screen())
     s.send(b"/", wait=STEP)
     s.send(b"hotlist\r", wait=STEP * 2)
-    check("leftovers: / searched the help", "hotlist" in s.screen().lower(), s.screen())
+    check("leftovers: / searched the help", wait_until(s, lambda: "hotlist" in s.screen().lower()), s.screen())
     s.send(b"q", wait=STEP)
     check("leftovers: closing it lands back in the viewer",
           "a.txt" in s.screen() and "Help - rcmd" not in s.screen(), s.screen())
@@ -7127,7 +7127,7 @@ def test_leftovers():
     s.send(b"\x1b[<2;10;4M\x1b[<2;10;4m", wait=STEP)
     s.send(b"\x1b[<2;10;5M\x1b[<2;10;5m", wait=STEP)
     s.send(F8, wait=STEP)
-    check("leftovers: right-click marked two", "2 " in s.screen() and "Delete" in s.screen(),
+    check("leftovers: right-click marked two", wait_until(s, lambda: "2 " in s.screen() and "Delete" in s.screen()),
           s.screen())
     s.send(b"\x1b\x1b", wait=STEP)
 
@@ -7145,7 +7145,7 @@ def test_leftovers():
     s.keys(b"\x1b[20~", DOWN * 4 + b"\r")
     s.send(F7, wait=STEP)
     check("leftovers: F7 in the tree prefills the selection",
-          "Create directory" in s.screen() and play in s.screen(), s.screen())
+          wait_until(s, lambda: "Create directory" in s.screen() and play in s.screen()), s.screen())
     s.send(b"made-in-tree\r", wait=STEP * 2)
     check("leftovers: and made it there", os.path.isdir(os.path.join(play, "made-in-tree")))
     s.quit()
@@ -7165,26 +7165,26 @@ def test_helppages():
           "Help - rcmd" in top and "Contents" in top, s.screen())
     s.send(b"\t\t\r", wait=STEP * 2)                     # Using, Panels, Listing
     check("help pages: Tab picks a link and Enter follows it",
-          "- Listing" in s.screen().split("\n")[0], s.screen())
+          wait_until(s, lambda: "- Listing" in s.screen().split("\n")[0]), s.screen())
     s.send(b"\x7f", wait=STEP)
     check("help pages: Backspace goes back",
-          "- Contents" in s.screen().split("\n")[0], s.screen())
+          wait_until(s, lambda: "- Contents" in s.screen().split("\n")[0]), s.screen())
     s.send(b"\t\x1b[Z\r", wait=STEP * 2)   # from Listing (kept): on, and back
     check("help pages: Shift+Tab picks the link before",
-          "- Listing" in s.screen().split("\n")[0], s.screen())
+          wait_until(s, lambda: "- Listing" in s.screen().split("\n")[0]), s.screen())
     s.send(b"\x7f", wait=STEP)
     rows = s.screen().split("\n")
     y = next(i for i, l in enumerate(rows) if l.strip().startswith("About ")) + 1
     s.send(b"\x1b[<0;5;%dM\x1b[<0;5;%dm" % (y, y), wait=STEP * 2)
     check("help pages: a click follows a link, About says where config lives",
-          "- About" in s.screen().split("\n")[0]
-          and os.path.join(home, ".config/rcmd/config.toml") in s.screen(), s.screen())
+          wait_until(s, lambda: "- About" in s.screen().split("\n")[0]
+          and os.path.join(home, ".config/rcmd/config.toml") in s.screen()), s.screen())
     s.send(b"/hex edit\r", wait=STEP * 2)
     check("help pages: / searches every page",
-          "- Viewer" in s.screen().split("\n")[0] and "hex edit" in s.screen(), s.screen())
+          wait_until(s, lambda: "- Viewer" in s.screen().split("\n")[0] and "hex edit" in s.screen()), s.screen())
     s.send(b"\x1bOP", wait=STEP)
     check("help pages: F1 in the help is the page about it",
-          "- Using the help" in s.screen().split("\n")[0], s.screen())
+          wait_until(s, lambda: "- Using the help" in s.screen().split("\n")[0]), s.screen())
     s.send(b"\x1b", wait=STEP * 3)
     check("help pages: Esc closes it", "Help - rcmd" not in s.screen(), s.screen())
     s.quit()
@@ -7944,7 +7944,7 @@ def test_hotlist():
         hotlist()
         s.send(b"a", wait=STEP)
         check(f"hotlist: the label prompt offers a name ({name})",
-              name in s.screen(), s.screen())
+              wait_until(s, lambda: name in s.screen()), s.screen())
         s.send(BACKSPACE * 20 + b"dir-" + name.encode() + b"\r", wait=STEP)
         s.send(b"\x1b", wait=STEP)           # close the hotlist
         s.send(b"\x1b[A", wait=STEP)         # up a directory... via Alt+Up? no:
@@ -7964,7 +7964,7 @@ def test_hotlist():
     s.send(HOME_K, wait=STEP)                # -> dir-one
     s.send(b"m", wait=STEP)                  # pick it up
     check("hotlist: picking one up says so",
-          'moving "dir-one"' in s.screen(), s.screen())
+          wait_until(s, lambda: 'moving "dir-one"' in s.screen()), s.screen())
     # the rows are now dir-two, then the group, then rcmd's own recent
     # directories - so one Down, not End
     s.send(DOWN, wait=STEP)
