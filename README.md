@@ -1365,6 +1365,8 @@ font_size = 14
 
 [keys]              # custom bindings on top of the preset
 "ctrl+y" = "swap-panels"     # bare entries bind in the panel
+"f10" = ""                   # an empty action unbinds the key, in any
+                             # [keys] table - the preset's binding is gone
 [keys.viewer]                # ...and these inside the F3 viewer
 "ctrl+w" = "wrap"            # quit wrap hex search search-next follow
                              # goto set-mark go-mark ruler nroff raw
