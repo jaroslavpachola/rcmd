@@ -171,6 +171,8 @@ pub struct Config {
     /// there, or with no desktop the terminal's, by OSC 52. Off = the
     /// editor's own clipboard only.
     pub edit_clipboard: bool,
+    /// With empty command line, Backspace goes to parent directory.
+    pub backspace_up_dir: bool,
     /// Custom bindings on top of the presets. Bare entries under
     /// `[keys]` bind in the panel, and `[keys.panel|viewer|editor]`
     /// sub-tables bind in that context:
@@ -706,6 +708,7 @@ impl Default for Config {
             edit_show_whitespace: false,
             edit_margin: 0,
             edit_clipboard: true,
+            backspace_up_dir: true,
             keys: BTreeMap::new(),
             hotlist: Vec::new(),
             open: Vec::new(),
