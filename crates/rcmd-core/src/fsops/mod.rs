@@ -1003,6 +1003,39 @@ mod tests {
     /// A FIFO is recreated, not read: opening one for its "contents"
     /// blocks until a writer turns up, and nothing ever did, with the
     /// cancel flag unchecked all the while.
+    /// A rewrite that did not finish - a zip whose central directory
+    /// would not go on, a full disk - leaves the archive as it was and
+    /// takes its temp away; one that did replaces it (PLAN11 D1.2).
+    #[test]
+    fn an_unfinished_archive_rewrite_keeps_the_original() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("box.zip");
+        let temp = tmp.path().join(".box.zip.rcmd-1");
+        fs::write(&archive, b"the original").unwrap();
+        fs::write(&temp, b"no central directory").unwrap();
+        let (a, t) = (archive.clone(), temp.clone());
+        let out = run(
+            spawn(move |ctx| {
+                let failed = Err(io::Error::new(io::ErrorKind::StorageFull, "no room"));
+                pack::put_in_place(ctx, Ok(failed), &t, &a).map(drop)
+            }),
+            vec![Reply::Skip],
+        );
+        assert_eq!(out.asks.len(), 1, "{:?}", out.asks);
+        assert_eq!(fs::read(&archive).unwrap(), b"the original");
+        assert!(!temp.exists());
+
+        fs::write(&temp, b"finished").unwrap();
+        let (a, t) = (archive.clone(), temp.clone());
+        let out = run(
+            spawn(move |ctx| pack::put_in_place(ctx, Ok(Ok(())), &t, &a).map(drop)),
+            vec![],
+        );
+        assert!(out.asks.is_empty() && !out.aborted);
+        assert_eq!(fs::read(&archive).unwrap(), b"finished");
+        assert!(!temp.exists());
+    }
+
     #[test]
     fn dropping_the_handle_stops_the_job() {
         let tmp = tempfile::tempdir().unwrap();

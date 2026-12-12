@@ -71,37 +71,56 @@ pub fn spawn_pack_zip(
             return Ok(());
         }
 
-        let mut outcome = Ok(());
         for src in &sources {
             if ctx.cancelled() {
-                outcome = Err(Aborted);
-                break;
+                let _ = fs::remove_file(&temp);
+                return Err(Aborted);
             }
             let name = src.file_name().unwrap_or_default();
             if let Err(abort) = pack_tree(ctx, &mut zip, src, &inside.join(name), level) {
-                outcome = Err(abort);
-                break;
-            }
-        }
-        // always finalize: without the central directory the zip is broken
-        if let Err(err) = zip.finish() {
-            let _ = ctx.error(&archive, &format!("finalizing archive: {err}"));
-        }
-        match outcome {
-            Ok(()) => {
-                if let Err(err) = fs::rename(&temp, &archive) {
-                    let _ = fs::remove_file(&temp);
-                    return ctx.error(&archive, &format!("replacing archive: {err}"));
-                }
-                Ok(())
-            }
-            Err(abort) => {
-                // the original is untouched: only the temp is discarded
                 let _ = fs::remove_file(&temp);
-                Err(abort)
+                return Err(abort);
             }
         }
+        // the central directory goes on last, and without it the zip is
+        // no zip: a finish that fails is a pack that failed
+        let finished = zip.finish().map(drop).map_err(|err| {
+            let err = io::Error::from(err);
+            io::Error::new(err.kind(), format!("finalizing archive: {err}"))
+        });
+        put_in_place(ctx, Ok(finished), &temp, &archive).map(drop)
     })
+}
+
+/// The end of a job that rewrote an archive into `temp`: a finished
+/// temp renames over the archive, and anything else - an error, a
+/// cancel - removes it and leaves the archive as it was. Says whether
+/// the archive was replaced.
+pub(super) fn put_in_place(
+    ctx: &mut Ctx,
+    result: Result<io::Result<()>, Aborted>,
+    temp: &Path,
+    archive: &Path,
+) -> Result<bool, Aborted> {
+    match result {
+        Ok(Ok(())) => {
+            if let Err(err) = fs::rename(temp, archive) {
+                let _ = fs::remove_file(temp);
+                ctx.error(archive, &format!("replacing archive: {err}"))?;
+                return Ok(false);
+            }
+            Ok(true)
+        }
+        Ok(Err(err)) => {
+            let _ = fs::remove_file(temp);
+            ctx.error(archive, &err.to_string())?;
+            Ok(false)
+        }
+        Err(Aborted) => {
+            let _ = fs::remove_file(temp);
+            Err(Aborted)
+        }
+    }
 }
 
 /// One change to make inside an archive. A path is relative to the
@@ -184,28 +203,13 @@ pub fn spawn_archive_edit(archive: PathBuf, ops: Vec<ArchiveOp>) -> JobHandle {
                 "only .zip and .tar[.gz/xz/bz2] archives can be changed",
             )))
         };
-        match result {
-            Ok(Ok(())) => {
-                if let Err(err) = fs::rename(&temp, &archive) {
-                    let _ = fs::remove_file(&temp);
-                    return ctx.error(&archive, &format!("replacing archive: {err}"));
-                }
-                // the container was rewritten once, so the count that
-                // means anything is how many changes it carried
-                ctx.files_done = ops.len() as u64;
-                ctx.progress(&archive);
-                Ok(())
-            }
-            Ok(Err(err)) => {
-                let _ = fs::remove_file(&temp);
-                ctx.error(&archive, &err.to_string())?;
-                Ok(())
-            }
-            Err(Aborted) => {
-                let _ = fs::remove_file(&temp);
-                Err(Aborted)
-            }
+        if put_in_place(ctx, result, &temp, &archive)? {
+            // the container was rewritten once, so the count that
+            // means anything is how many changes it carried
+            ctx.files_done = ops.len() as u64;
+            ctx.progress(&archive);
         }
+        Ok(())
     })
 }
 
@@ -388,24 +392,8 @@ pub fn spawn_pack_tar(
             let name = archive.file_name().unwrap_or_default().to_string_lossy();
             dir.join(format!(".{name}.rcmd-{}", std::process::id()))
         };
-        match rewrite_tar(ctx, &sources, &archive, &inside, &temp, level) {
-            Ok(Ok(())) => {
-                if let Err(err) = fs::rename(&temp, &archive) {
-                    let _ = fs::remove_file(&temp);
-                    return ctx.error(&archive, &format!("replacing archive: {err}"));
-                }
-                Ok(())
-            }
-            Ok(Err(err)) => {
-                let _ = fs::remove_file(&temp);
-                ctx.error(&archive, &err.to_string())?;
-                Ok(())
-            }
-            Err(Aborted) => {
-                let _ = fs::remove_file(&temp);
-                Err(Aborted)
-            }
-        }
+        let result = rewrite_tar(ctx, &sources, &archive, &inside, &temp, level);
+        put_in_place(ctx, result, &temp, &archive).map(drop)
     })
 }
 

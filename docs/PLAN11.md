@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1).
+Built: D1.1 (4.72.1), D1.2 (4.72.2).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -54,7 +54,17 @@ Each a patch release with its failing-first test.
   sftp.rs:1247 drops the `ssh2::File`'s close status alike. Give
   `FsWrite`/`FsRead` handles an explicit `finish() -> io::Result<()>`
   (fish's `SshWrite` already checks on flush) and fail the file on it.
-- **D1.2 a failed zip finish replaces the archive** [read].
+- **D1.2 a failed zip finish replaces the archive** [read] - DONE
+  (2026-12-12, 4.72.2). `spawn_pack_zip` turns the finish into the
+  job's result, kind kept (`io::Error::from` the ZipError), and the
+  three archive rewrites - pack zip, pack tar, edit - end in one
+  `put_in_place` that renames only a finished temp and removes it
+  otherwise. Tests: the e2e suite gains a file-size limit for rcmd
+  (`Session(fsize=)`, RLIMIT_FSIZE with SIGXFSZ ignored), measures the
+  finished archive, and packs again with the limit 8 bytes short, so
+  only the central directory fails: the zip is byte for byte what it
+  was and no temp is left (it failed on the old code); a unit test
+  holds `put_in_place` to both outcomes.
   fsops/pack.rs:86: `zip.finish()`'s error is reported and then the
   temp is renamed over the original anyway. A failed finish is a
   failed pack: remove the temp, keep the original.

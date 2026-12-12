@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.72.2 - 2026-12-12
+
+- **Adding to a zip on a full disk leaves the zip as it was.** Packing
+  into an existing zip (Alt+F5, or a copy into one) writes a new copy
+  beside it and puts it in place at the end. When the zip's closing
+  directory did not fit - a full disk, a quota - rcmd said so, and
+  then put the broken copy in place anyway: the archive was gone, and
+  what was left was a zip no program could list. A pack that cannot
+  finish now removes its copy and keeps the original.
+
 ## 4.72.1 - 2026-12-12
 
 - **A move to or from an FTP or SFTP server keeps its source when the

@@ -23,6 +23,7 @@ import io
 import os
 import pty
 import re
+import resource
 import select
 import shutil
 import signal
@@ -102,7 +103,7 @@ TEST_TIMEOUT = 300
 
 class Session:
     def __init__(self, cwd, home, args=(), shell="/bin/sh", subshell=None, argv0=None,
-                 exec_argv=None, env=None, kitty=False):
+                 exec_argv=None, env=None, kitty=False, fsize=None):
         self.buf = b""
         self.eof = False      # the pty's other end has closed
         # answer the kitty keyboard query as kitty does, or not at all
@@ -124,6 +125,12 @@ class Session:
             # and dies here, rather than carry on as a second copy of the
             # suite that forks more of itself for every test after
             try:
+                if fsize is not None:
+                    # a disk that fills at `fsize` bytes into any file:
+                    # past it a write fails (EFBIG) instead of the
+                    # signal that would kill rcmd
+                    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
                 self.become(cwd, home, shell, env, exec_argv, argv0, args)
             except BaseException as err:
                 os.write(2, f"e2e: cannot start {BIN}: {err}\n".encode())
@@ -2863,6 +2870,54 @@ def test_pack():
         names = sorted(m.name for m in t.getmembers() if m.isfile())
     check("pack: both entries went in",
           names == ["loose.txt", "src/one.txt", "src/two.txt"], names)
+    shutil.rmtree(root)
+
+
+def test_pack_failed_finish_keeps_the_archive():
+    """Adding to a zip whose last bytes - the central directory - do not
+    fit on the disk is a failed pack: the error is asked about and the
+    archive is what it was, not a zip with no directory (PLAN11 D1.2).
+    The disk is a file-size limit just under the finished archive's
+    size, measured by packing the same thing once without one."""
+    root, play, home = sandbox()
+    out = os.path.join(play, "out")
+    os.makedirs(out)
+    open(os.path.join(play, "new.bin"), "wb").write(os.urandom(64 * 1024))
+
+    def original(path):
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("keep.txt", "kept\n" * 1000)
+        return open(path, "rb").read()
+
+    def pack_into(name, fsize=None):
+        s = Session(play, home, args=(play, out), fsize=fsize)
+        s.send(b"\x13new.b", wait=STEP)
+        s.send(ALT_F5, wait=STEP)
+        check(f"pack fail: the dialog for {name}", wait_for(s, "Pack"), s.screen())
+        s.send(b"\x15" + os.path.join(out, name).encode() + b"\r", wait=STEP * 3)
+        return s
+
+    measured = os.path.join(out, "measure.zip")
+    original(measured)
+    s = pack_into("measure.zip")
+    check("pack fail: the measuring pack ran", wait_for(s, "done -"))
+    s.quit()
+    size = os.path.getsize(measured)
+    with zipfile.ZipFile(measured) as z:
+        check("pack fail: the measuring pack added to the zip",
+              sorted(z.namelist()) == ["keep.txt", "new.bin"], z.namelist())
+
+    box = os.path.join(out, "box.zip")
+    before = original(box)
+    s = pack_into("box.zip", fsize=size - 8)
+    check("pack fail: the failed finish is asked about",
+          wait_for(s, "Skip all") and "archive" in s.screen(), s.screen())
+    s.send(b"\x1b", wait=STEP * 2)
+    check("pack fail: the archive is as it was",
+          wait_until(s, lambda: open(box, "rb").read() == before))
+    check("pack fail: no temp file is left beside it",
+          sorted(os.listdir(out)) == ["box.zip", "measure.zip"], os.listdir(out))
+    s.quit()
     shutil.rmtree(root)
 
 
@@ -8369,6 +8424,7 @@ TESTS = [
         test_vfslist,
         test_archive_write,
         test_pack,
+        test_pack_failed_finish_keeps_the_archive,
         test_extract,
         test_undo,
         test_palette,
