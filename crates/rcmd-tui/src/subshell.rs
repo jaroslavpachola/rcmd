@@ -314,7 +314,10 @@ impl Subshell {
                     && self.last_output.elapsed() >= QUIET
                     && self.fed_at.is_none_or(|t| t.elapsed() >= FED_GUARD)
             }
-            _ => self.prompt_seen,
+            // the hook says a prompt was drawn; the terminal says whether
+            // the shell still has it, or a program started since does -
+            // a nested shell, ssh, sudo -s, an editor
+            _ => self.prompt_seen && self.fg_is_shell(),
         }
     }
 
@@ -376,8 +379,14 @@ impl Subshell {
         self.debug(&format!("feed_line: {line}"));
     }
 
-    /// Raw keyboard passthrough into the shell's pty.
+    /// Raw keyboard passthrough into the shell's pty. An Enter in it
+    /// ends whatever line the shell had - perhaps starting a program
+    /// that is not the shell, `ssh host` or `vim` typed on the Ctrl+O
+    /// screen - so the prompt seen before it no longer counts.
     pub fn feed(&mut self, bytes: &[u8]) {
+        if bytes.iter().any(|&b| b == b'\r' || b == b'\n') {
+            self.prompt_seen = false;
+        }
         let deadline = Instant::now() + FEED_DEADLINE;
         let mut off = 0;
         while off < bytes.len() && Instant::now() < deadline {
@@ -832,6 +841,36 @@ mod tests {
         assert!(
             wait_until(&mut sub, false, 10, |s| s.ready()),
             "prompt never came back after sleep"
+        );
+    }
+
+    /// A program started with Enter typed on the Ctrl+O screen has the
+    /// shell's terminal, not the shell: nothing may be typed into it as
+    /// a command line until the shell is back at a prompt (PLAN11 D1.6).
+    #[test]
+    fn bash_running_a_program_typed_raw_is_busy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(mut sub) = spawn_with("bash", tmp.path()) else {
+            return;
+        };
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+        sub.feed(b"cat\r");
+        assert!(!sub.ready(), "a raw Enter must clear readiness");
+        // cat stays in the foreground: never ready while it runs
+        assert!(
+            !wait_until(&mut sub, false, 1, |s| s.ready()),
+            "ready with cat in the foreground"
+        );
+        // and a stale prompt message does not make it so either
+        sub.prompt_seen = true;
+        assert!(
+            !sub.ready(),
+            "a prompt message outranked the foreground group"
+        );
+        sub.feed(b"\x04");
+        assert!(
+            wait_until(&mut sub, false, 10, |s| s.ready()),
+            "the prompt never came back after cat"
         );
     }
 

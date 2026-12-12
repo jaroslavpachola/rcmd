@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -100,7 +100,17 @@ Each a patch release with its failing-first test.
   and the rest is the terminal's to obey - OSC 52 sets the clipboard.
   Drop `is_control()` characters (and the bidi overrides, D3.6) before
   any `SetTitle`, as `notice_escape` does elsewhere.
-- **D1.6 a typed command lands in whatever runs in the shell** [run].
+- **D1.6 a typed command lands in whatever runs in the shell** [run]
+  - DONE (2026-12-12, 4.72.4). `Subshell::feed` clears `prompt_seen`
+  on any CR or LF it passes through (both front ends feed through it),
+  and `ready()` for bash, zsh and fish also wants the pty's foreground
+  process group to be the shell's, as Plain always did. Tests: a unit
+  test starts `cat` with a raw Enter in bash and finds the shell not
+  ready while it runs, even with a prompt message forced in, and ready
+  after ^D (failed on the old code); test_subshell, in every shell
+  installed, starts `cat` on the Ctrl+O screen, types a command at the
+  panels and finds it refused and not in cat, then run once cat ends
+  (bash and fish failed on the old code; zsh not installed here).
   subshell.rs:307: for bash/zsh/fish `ready()` is `prompt_seen`, which
   only `feed_line` clears. Enter typed on the Ctrl+O screen goes
   through `feed()` and leaves it set, so after `ssh host`, `sudo -s`,

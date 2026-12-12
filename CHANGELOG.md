@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.72.4 - 2026-12-12
+
+- **A command typed at the panels no longer lands in a program you
+  started in the shell.** With bash, zsh or fish as the subshell, a
+  program started from the Ctrl+O screen - `ssh host`, `sudo -s`,
+  `vim`, a plain `cat` - left rcmd thinking the shell was still at its
+  prompt. The next command typed at the panels, with the `cd` rcmd
+  puts in front of it, was typed into that program instead: run on
+  the remote host, run as root, or taken as editor keys. rcmd now
+  sees that the shell is busy, says "the shell is already running a
+  command - Ctrl+O shows it", and types nothing; once the program
+  ends, commands go to the shell again. A plain sh already worked
+  this way.
+
 ## 4.72.3 - 2026-12-12
 
 - **Overwriting a file on a server can no longer lose both copies.** A

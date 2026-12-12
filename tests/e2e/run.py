@@ -8410,6 +8410,30 @@ def test_subshell():
             wait_buf(s, b"PWD=" + play.encode(), start=mark),
         )
 
+        # a program started at the shell's own prompt is not the shell:
+        # a command typed at the panels is not typed into it (PLAN11
+        # D1.6), and goes in once the program is gone
+        caught = os.path.join(play, "caught")
+        s.send(b"\x0f", wait=STEP * 2, settle=0)
+        s.send(f"cat > {caught}\r".encode(), wait=STEP * 2, settle=0)
+        mark = len(s.buf)
+        s.send(b"\x0f", wait=STEP, settle=0)
+        check(f"subshell {name}: back at the panels over cat", at_panels(s, mark))
+        s.send(b"touch t''yped\r", wait=STEP * 2)
+        check(f"subshell {name}: a busy shell says so",
+              wait_for(s, "already running a command"), s.screen())
+        typed = os.path.join(play, "typed")
+        check(f"subshell {name}: the command did not go into cat",
+              not os.path.exists(typed)
+              and not (os.path.exists(caught) and "typed" in open(caught).read()),
+              open(caught).read() if os.path.exists(caught) else "")
+        s.send(b"\x0f", wait=STEP * 2, settle=0)
+        s.send(b"\x04", wait=STEP * 2, settle=0)   # ^D: cat ends
+        check(f"subshell {name}: back at the panels after cat", ensure_panels(s))
+        s.send(b"\x15touch t''yped\r", wait=STEP * 2)
+        check(f"subshell {name}: the command runs once cat is gone",
+              wait_until(s, lambda: os.path.exists(typed)), s.screen())
+
         # exit respawns the shell (with a note on the output screen)
         s.send(b"\x0f", wait=STEP * 2, settle=0)
         mark = len(s.buf)
