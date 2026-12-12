@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.74.1 - 2026-12-12
+
+- **A copy without Preserve keeps the file's mode.** With Preserve
+  attributes off, F5 made every new file readable and writable by its
+  default (0666 less the umask): a script lost its execute bit and
+  would not run, and a private file - a key, a 0600 config - came out
+  readable by everyone. A new file now gets the source's mode less
+  the umask, as `cp` gives it. Overwriting a file keeps that file's
+  own mode, as before, and now its group too.
+
 ## 4.74.0 - 2026-12-12
 
 - **The window's menu text has a size of its own.** The menu bar and

@@ -1345,6 +1345,71 @@ mod tests {
         assert!(copied.contains("Name:"), "{copied:?}");
     }
 
+    /// Without Preserve a new file has the source's mode less the
+    /// umask, as cp gives it: a script stays runnable and a private
+    /// file stays private. An overwrite keeps the old file's mode and
+    /// its group (PLAN11 D1.14).
+    #[test]
+    fn a_plain_copy_keeps_the_mode_less_the_umask() {
+        use std::os::unix::fs::MetadataExt;
+        let umask = fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| {
+                let line = s.lines().find(|l| l.starts_with("Umask:"))?.to_string();
+                u32::from_str_radix(line.trim_start_matches("Umask:").trim(), 8).ok()
+            })
+            .unwrap_or(0o022);
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out) = (tmp.path().join("src"), tmp.path().join("out"));
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&out).unwrap();
+        for (name, mode) in [("run.sh", 0o755), ("secret", 0o600)] {
+            fs::write(src.join(name), b"x").unwrap();
+            fs::set_permissions(src.join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let plain = TransferOpts {
+            preserve: false,
+            ..TransferOpts::default()
+        };
+        let res = run(
+            spawn_copy(
+                vec![src.join("run.sh"), src.join("secret")],
+                out.clone(),
+                plain,
+                None,
+            ),
+            vec![],
+        );
+        assert!(!res.aborted);
+        let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
+        assert_eq!(mode(&out.join("run.sh")), 0o755 & !umask, "the script runs");
+        assert_eq!(mode(&out.join("secret")), 0o600, "the secret stays private");
+
+        // over a file already there: its mode and its group stay
+        let target = out.join("run.sh");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        let mine = fs::metadata(&target).unwrap().gid();
+        let other = {
+            let mut groups = vec![0 as libc::gid_t; 64];
+            // SAFETY: the buffer holds the 64 entries getgroups is told of
+            let n = unsafe { libc::getgroups(64, groups.as_mut_ptr()) };
+            groups.truncate(n.max(0) as usize);
+            groups.into_iter().find(|g| *g != mine)
+        };
+        if let Some(group) = other {
+            std::os::unix::fs::chown(&target, None, Some(group)).unwrap();
+        }
+        let res = run(
+            spawn_copy(vec![src.join("run.sh")], out.clone(), plain, None),
+            vec![Reply::Overwrite],
+        );
+        assert!(!res.aborted);
+        assert_eq!(mode(&target), 0o640, "the target's mode stays");
+        if let Some(group) = other {
+            assert_eq!(fs::metadata(&target).unwrap().gid(), group, "and its group");
+        }
+    }
+
     /// Preserve keeps what mc keeps: a directory's own mode, the access
     /// time beside the modification time, and two names for one file
     /// staying one file in the copy.

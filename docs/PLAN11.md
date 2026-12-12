@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -155,11 +155,21 @@ Each a patch release with its failing-first test.
   find.rs:619 `read_until(b'\n')` then `truncate(MAX_LINE)`: a
   content search over a multi-GB file with no newline allocates it all.
   Read through `take(MAX_LINE)` and skip to the newline.
-- **D1.14 a plain copy drops the execute bit** [read].
-  fsops/copy.rs:472: with Preserve off a new file is 0666 & umask, so
-  a script loses +x (cp keeps the source's mode minus umask). A staged
-  overwrite also loses the old target's group. Apply `src_mode &
-  !umask`.
+- **D1.14 a plain copy drops the execute bit** [run] - DONE
+  (2026-12-12, 4.74.1). fsops/copy.rs:472: with Preserve off a new
+  file is 0666 & umask, so a script loses +x (cp keeps the source's
+  mode minus umask) and a 0600 file comes out 0664 - wider, not just
+  plainer. A staged overwrite also loses the old target's group.
+  `staging_file` now creates with the source's permission bits, the
+  kernel taking the umask off (no umask() call, which is
+  process-wide and racy across threads); setuid, setgid and sticky
+  still wait for Preserve. An overwrite fchowns the staged file to
+  the old target's group before putting its mode back. Tests: a unit
+  test copies a 0755 script and a 0600 file with Preserve off and
+  finds 0755 less the umask and 0600 (0664 for both on the old code),
+  then overwrites a 0640 target in another of the user's groups and
+  finds both kept (the group lost with the fchown taken out); the
+  e2e suite F5s both with Preserve off (failed on the old code).
 - **D1.15 archive rewrites widen permissions** [read].
   pack.rs:33/271/481 create the temp with default mode: a 0600 zip is
   0644 after a file is added. Members `enclosed_name()` rejects are

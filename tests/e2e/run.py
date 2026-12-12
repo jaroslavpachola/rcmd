@@ -4856,6 +4856,38 @@ def test_brief_columns_have_a_line():
     s.quit()
     shutil.rmtree(root)
 
+def test_plain_copy_keeps_the_mode():
+    """F5 with Preserve off gives a new file the source's mode less the
+    umask, as cp does: a script copied stays runnable and a private
+    file stays private, where both came out 0666 less the umask."""
+    root, play, home = sandbox()
+    other = os.path.join(root, "other")
+    os.makedirs(other)
+    for name, mode in (("run.sh", 0o755), ("secret", 0o600)):
+        path = os.path.join(play, name)
+        open(path, "w").write("x\n")
+        os.chmod(path, mode)
+    umask = os.umask(0)
+    os.umask(umask)
+    s = Session(play, home, args=(play, other))
+    wait_for(s, "secret")
+    # both marked: Insert on each
+    s.keys(DOWN, INSERT, INSERT, wait=STEP)
+    s.send(F5, wait=STEP)
+    s.keys(DOWN, b" ")                     # Preserve attributes off
+    check("plain copy: preserve off", wait_for(s, "[ ] Preserve attributes"), s.screen())
+    s.send(b"\r", wait=STEP * 3)
+    mode = lambda name: os.stat(os.path.join(other, name)).st_mode & 0o777
+    wait_until(s, lambda: os.path.exists(os.path.join(other, "secret")))
+    check("plain copy: the script stays runnable",
+          os.path.exists(os.path.join(other, "run.sh")) and mode("run.sh") == 0o755 & ~umask,
+          oct(mode("run.sh")) if os.path.exists(os.path.join(other, "run.sh")) else "missing")
+    check("plain copy: the private file stays private",
+          os.path.exists(os.path.join(other, "secret")) and mode("secret") == 0o600,
+          oct(mode("secret")) if os.path.exists(os.path.join(other, "secret")) else "missing")
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8664,6 +8696,7 @@ TESTS = [
         test_f9_opens_the_active_panels_menu,
         test_sort_order_dialog,
         test_brief_columns_have_a_line,
+        test_plain_copy_keeps_the_mode,
         test_overwrite,
         test_copyform,
         test_copysafety,

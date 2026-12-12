@@ -468,8 +468,14 @@ fn copy_fresh(
             old.is_file() && old.nlink() == 1 && old.uid() == euid
         }
     };
+    // a new file has the source's mode less the umask, which the kernel
+    // takes off at create, as cp gives it: a script stays runnable and a
+    // private file private, where 0666 made the one plain and the other
+    // anyone's. setuid, setgid and sticky wait for Preserve, which knows
+    // whose the file is
+    use std::os::unix::fs::MetadataExt;
     let (mut output, written) = match staged {
-        true => staging_file(dst).map_err(CopyErr::Io)?,
+        true => staging_file(dst, meta.mode() & 0o777).map_err(CopyErr::Io)?,
         false => (
             fs::File::create(dst).map_err(CopyErr::Io)?,
             dst.to_path_buf(),
@@ -480,10 +486,12 @@ fn copy_fresh(
         copied = output.sync_all().map_err(CopyErr::Io);
     }
     if copied.is_ok() && staged {
-        // the target's own mode stays unless the copy brings the source's
+        // the target's own group and mode stay unless the copy brings
+        // the source's; the group first, as a chown may clear mode bits
         if !ctx.opts.preserve
             && let Some(old) = &old
         {
+            let _ = std::os::unix::fs::fchown(&output, None, Some(old.gid()));
             let _ = output.set_permissions(old.permissions());
         }
         drop(output);
@@ -509,8 +517,10 @@ fn copy_fresh(
 }
 
 /// A new, empty file beside `dst` to stage a copy in: hidden, named for
-/// the target and this process, never an existing file.
-fn staging_file(dst: &Path) -> io::Result<(fs::File, PathBuf)> {
+/// the target and this process, never an existing file, created with
+/// `mode` less the umask.
+fn staging_file(dst: &Path, mode: u32) -> io::Result<(fs::File, PathBuf)> {
+    use std::os::unix::fs::OpenOptionsExt;
     let dir = dst.parent().unwrap_or(Path::new("."));
     let name = dst.file_name().unwrap_or_default().to_string_lossy();
     for n in 0..1000 {
@@ -518,6 +528,7 @@ fn staging_file(dst: &Path) -> io::Result<(fs::File, PathBuf)> {
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(mode)
             .open(&path)
         {
             Ok(file) => return Ok((file, path)),
