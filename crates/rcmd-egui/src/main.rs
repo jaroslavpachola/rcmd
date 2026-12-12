@@ -78,6 +78,7 @@ fn main() -> Result<()> {
             .ok()
             .filter(|s| !s.is_empty()),
         font_size: args.font_size,
+        menu_font_size: None,
     };
     let window = win_config.overlaid(&win_state).overlaid(&session);
     let config_size = win_config.size();

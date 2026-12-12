@@ -169,18 +169,19 @@ driving the window from a script.
 
 **The font is yours to choose** - the one setting a terminal cannot
 have. **Options > Font...** in the window's menu bar lists the
-monospaced families the system has, with a size slider beside them,
-and the grid behind the dialog changes as you pick; OK keeps the
-choice, Cancel puts back what you had. **Ctrl+= / Ctrl+- / Ctrl+0**
-step the size and put it back, as in any windowed terminal. Both are
-written to `window.toml` beside rcmd's `state.toml`. By hand, the same
-two go under a `[window]` table in `config.toml`, which the terminal
-build ignores:
+monospaced families the system has, with a size slider beside them
+and one for the menu bar's text, and the window behind the dialog
+changes as you pick; OK keeps the choice, Cancel puts back what you
+had. **Ctrl+= / Ctrl+- / Ctrl+0** step the grid's size and put it
+back, as in any windowed terminal. All of it is written to
+`window.toml` beside rcmd's `state.toml`. By hand, the same go under a
+`[window]` table in `config.toml`, which the terminal build ignores:
 
 ```toml
 [window]
 font = "DejaVu Sans Mono"   # a family name, or a path to a .ttf/.otf
 font_size = 14
+menu_font_size = 16         # the menu bar and its dropdowns; unset = egui's size
 ```
 
 Without any of that the grid is drawn in a system monospace face -
@@ -1363,6 +1364,7 @@ listing_format = "half type name | size | mtime"
 [window]            # the window build only; see "In a window"
 font = "DejaVu Sans Mono"   # family name or a .ttf/.otf path
 font_size = 14
+menu_font_size = 16         # the menu bar's text; unset = egui's size
 
 [keys]              # custom bindings on top of the preset
 "ctrl+y" = "swap-panels"     # bare entries bind in the panel

@@ -195,6 +195,25 @@ fn bar<A: Copy>(
     chosen
 }
 
+/// The menus' text size: the bar's titles and the dropdowns' entries
+/// are egui's Button and Body text, set here for both themes; `None`
+/// puts back egui's own. The grid's font is not touched - it has its
+/// own size, and the Font dialog sets both.
+pub fn set_menu_size(ctx: &egui::Context, size: Option<f32>) {
+    let defaults = egui::Style::default().text_styles;
+    ctx.all_styles_mut(|style| {
+        for text in [TextStyle::Button, TextStyle::Body] {
+            let font = defaults.get(&text).cloned();
+            if let (Some(mut font), Some(slot)) = (font, style.text_styles.get_mut(&text)) {
+                if let Some(size) = size {
+                    font.size = size;
+                }
+                *slot = font;
+            }
+        }
+    });
+}
+
 /// A menu label with its `&` hotkey letter underlined, mc's way of
 /// showing which key runs the entry. The colour is left to the widget,
 /// so a greyed bar greys its letters too.
@@ -234,6 +253,26 @@ fn typed_letter(ctx: &egui::Context) -> Option<char> {
 mod tests {
     use super::*;
     use rcmd_tui::app::MENUS;
+
+    /// The menus take the size they are given, and unset is egui's own
+    /// again; the grid's font is not theirs to change.
+    #[test]
+    fn the_menus_take_their_own_size() {
+        let ctx = egui::Context::default();
+        let size = |ctx: &egui::Context, text: TextStyle| text.resolve(&ctx.global_style()).size;
+        let (button, body) = (size(&ctx, TextStyle::Button), size(&ctx, TextStyle::Body));
+        set_menu_size(&ctx, Some(22.0));
+        assert_eq!(size(&ctx, TextStyle::Button), 22.0);
+        assert_eq!(size(&ctx, TextStyle::Body), 22.0);
+        assert_ne!(
+            size(&ctx, TextStyle::Monospace),
+            22.0,
+            "the rest is left alone"
+        );
+        set_menu_size(&ctx, None);
+        assert_eq!(size(&ctx, TextStyle::Button), button);
+        assert_eq!(size(&ctx, TextStyle::Body), body);
+    }
 
     /// Every letter the terminal build underlines is one this bar can
     /// act on: `typed_letter` lowercases, and so does `menu_hotkey`,

@@ -1,4 +1,4 @@
-//! The window's own settings: the font and its size.
+//! The window's own settings: the font and its size, and the menus'.
 //!
 //! `config.toml` is the user's and read-only, as it is for the terminal
 //! build; the window reads a `[window]` table of it that `rcmd_tui`'s
@@ -29,6 +29,10 @@ pub struct Window {
     /// Point size of the grid font.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
+    /// Point size of the menu bar and its dropdowns, which are egui's
+    /// own text and not the grid's; unset is egui's size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menu_font_size: Option<f32>,
 }
 
 impl Window {
@@ -37,6 +41,7 @@ impl Window {
         Window {
             font: over.font.clone().or_else(|| self.font.clone()),
             font_size: over.font_size.or(self.font_size),
+            menu_font_size: over.menu_font_size.or(self.menu_font_size),
         }
     }
 
@@ -125,10 +130,11 @@ mod tests {
 
     #[test]
     fn the_window_table_is_read_and_the_rest_of_the_file_is_not_its_business() {
-        let text = "theme = \"dark\"\nshow_hidden = true\n\n[window]\nfont = \"DejaVu Sans Mono\"\nfont_size = 16\n\n[[hotlist]]\nname = \"x\"\npath = \"/\"\n";
+        let text = "theme = \"dark\"\nshow_hidden = true\n\n[window]\nfont = \"DejaVu Sans Mono\"\nfont_size = 16\nmenu_font_size = 20\n\n[[hotlist]]\nname = \"x\"\npath = \"/\"\n";
         let window = parse_config(text).unwrap();
         assert_eq!(window.font.as_deref(), Some("DejaVu Sans Mono"));
         assert_eq!(window.size(), 16.0);
+        assert_eq!(window.menu_font_size, Some(20.0));
         // no table at all is the default, not an error
         assert_eq!(parse_config("theme = \"mc\"\n").unwrap(), Window::default());
         assert!(parse_config("[window]\nfont_size = \"big\"\n").is_err());
@@ -139,14 +145,17 @@ mod tests {
         let config = Window {
             font: Some("Liberation Mono".into()),
             font_size: Some(12.0),
+            menu_font_size: Some(16.0),
         };
         let state = Window {
             font: None,
             font_size: Some(18.0),
+            menu_font_size: None,
         };
         let effective = config.overlaid(&state);
         assert_eq!(effective.font.as_deref(), Some("Liberation Mono"));
         assert_eq!(effective.size(), 18.0);
+        assert_eq!(effective.menu_font_size, Some(16.0));
         assert_eq!(Window::default().size(), DEFAULT_FONT_SIZE);
     }
 
@@ -172,9 +181,11 @@ mod tests {
         let state = Window {
             font: None,
             font_size: Some(15.0),
+            menu_font_size: None,
         };
         let text = toml::to_string_pretty(&state).unwrap();
         assert!(!text.contains("font ="), "{text}");
+        assert!(!text.contains("menu_font_size"), "{text}");
         assert!(text.contains("font_size = 15"), "{text}");
     }
 }

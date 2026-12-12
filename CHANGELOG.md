@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.74.0 - 2026-12-12
+
+- **The window's menu text has a size of its own.** The menu bar and
+  its dropdowns were drawn at egui's fixed size whatever size the
+  panels' font was, so they could look tiny next to a large grid.
+  Options > Font... now has a Menu size slider beside the grid's size,
+  shown as you drag and kept with OK, and `menu_font_size` under
+  `[window]` in `config.toml` sets it by hand. Left unset, the menus
+  look as they did.
+
 ## 4.73.2 - 2026-12-12
 
 - **The brief listing has a line between its columns.** With two or

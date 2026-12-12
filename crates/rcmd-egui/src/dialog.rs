@@ -1,8 +1,8 @@
 //! The Font dialog: Options > Font... in the window's menu bar.
 //!
 //! The one setting the terminal build cannot have. A family from the
-//! system's monospaced ones, or the built-in search, and a size; both
-//! applied as they are changed, so the grid behind the dialog is the
+//! system's monospaced ones, or the built-in search, and a size, and
+//! the size of the menus' text; all applied as they are changed, so the grid behind the dialog is the
 //! preview. OK writes them to the window's state file, Cancel (or Esc)
 //! puts back what the window opened with.
 
@@ -71,6 +71,18 @@ impl FontDialog {
                         .changed()
                     {
                         self.choice.font_size = Some(size);
+                    }
+                    ui.end_row();
+                    ui.label("Menu size");
+                    let mut menu = self
+                        .choice
+                        .menu_font_size
+                        .unwrap_or_else(|| egui::TextStyle::Button.resolve(ui.style()).size);
+                    if ui
+                        .add(egui::Slider::new(&mut menu, 6.0..=48.0).suffix(" pt"))
+                        .changed()
+                    {
+                        self.choice.menu_font_size = Some(menu);
                     }
                     ui.end_row();
                 });

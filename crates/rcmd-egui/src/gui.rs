@@ -117,6 +117,7 @@ impl Gui {
         // dark-grey menu bar over `-S bw`'s white would be a bar from
         // some other program.
         cc.egui_ctx.set_visuals(visuals_for(palette));
+        menu::set_menu_size(&cc.egui_ctx, window.menu_font_size);
         // a placeholder size: the first frame measures the window and
         // resizes before anything is drawn into it
         let terminal = Terminal::new(EguiBackend::new(80, 25, palette))?;
@@ -256,6 +257,10 @@ impl Gui {
                     if choice.font_size != self.window.font_size {
                         self.set_font_size(choice.size(), false);
                     }
+                    if choice.menu_font_size != self.window.menu_font_size {
+                        self.window.menu_font_size = choice.menu_font_size;
+                        menu::set_menu_size(ctx, choice.menu_font_size);
+                    }
                 }
             }
             Verdict::Keep => {
@@ -264,6 +269,7 @@ impl Gui {
                 if let Err(err) = settings::save(|state| {
                     state.font = choice.font.clone();
                     state.font_size = choice.font_size;
+                    state.menu_font_size = choice.menu_font_size;
                 }) {
                     self.app.status = Some(format!(" could not save the font: {err} "));
                 }
@@ -276,6 +282,8 @@ impl Gui {
                     self.set_font(ctx, before.font.clone());
                 }
                 self.set_font_size(before.size(), false);
+                self.window.menu_font_size = before.menu_font_size;
+                menu::set_menu_size(ctx, before.menu_font_size);
             }
         }
     }

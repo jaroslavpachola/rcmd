@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -492,6 +492,19 @@ comes up in use.
   brief at 80x24 and finds the line inside the left panel on every
   row, and the e2e suite on rows and header (both failed on the old
   code).
+
+- **D7.5 the window's menu text cannot be sized** [run] - DONE
+  (2026-12-12, 4.74.0). A feature, asked for at the keys: the menu bar
+  and dropdowns are egui's Button and Body text at egui's size, which
+  the grid's font size never reached. `Window.menu_font_size` (config
+  `[window]`, then window.toml) and `menu::set_menu_size`, which sets
+  both styles in both themes and puts egui's back for unset; the Font
+  dialog has a Menu size slider, applied live, saved on OK and put back
+  on Cancel. Tests: a unit test sets the size and finds the menus'
+  text at it, the grid's monospace untouched, and egui's sizes back
+  when unset; the settings tests read it from `[window]`, overlay it
+  and leave it out of a sparse window.toml. The window has no e2e
+  suite.
 
 ## Not in this plan
 
