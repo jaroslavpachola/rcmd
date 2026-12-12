@@ -91,13 +91,20 @@ pub trait FsWrite: Send + Sync {
     fn remove_file(&self, path: &Path) -> io::Result<()>;
     fn remove_dir(&self, dir: &Path) -> io::Result<()>;
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+    /// The file opened to be written whole. The `flush` after the last
+    /// write ends it and is its verdict - a remote side says only then
+    /// whether it kept everything (FTP's 226 or 452, SFTP's close,
+    /// the exit of `cat` or `rclone rcat`) - so a writer that does not
+    /// flush and check has not written the file. A handle dropped
+    /// unflushed still ends the file, with nowhere to report a failure.
     fn open_write(&self, path: &Path) -> io::Result<Box<dyn Write + Send>>;
     /// Whether [`FsWrite::open_append`] works here - what decides if the
     /// overwrite question offers Append and Reget.
     fn can_append(&self) -> bool {
         false
     }
-    /// The file opened to add to its end, for Append and Reget.
+    /// The file opened to add to its end, for Append and Reget; ended
+    /// by a flush as [`FsWrite::open_write`]'s is.
     fn open_append(&self, _path: &Path) -> io::Result<Box<dyn Write + Send>> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,

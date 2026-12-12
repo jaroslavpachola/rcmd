@@ -6,6 +6,10 @@ It speaks the subset rcmd uses: USER/PASS, PWD, CWD, CDUP, TYPE, PASV,
 EPSV, LIST, MLSD, NLST, RETR, STOR, DELE, MKD, RMD, RNFR/RNTO, SIZE, MDTM,
 MFMT, SITE CHMOD, QUIT. One thread per control connection.
 
+Two names fail on purpose, as a real server does now and then: a RETR of
+a file named abort-* sends half of it and ends 426 (aborted), and a STOR
+to a name starting full- keeps half of what came and ends 452 (no room).
+
 Usage: ftp_server.py ROOT [PORT]   - prints "READY <port>" on stdout.
 """
 import os
@@ -159,9 +163,16 @@ class Session(threading.Thread):
                 return True
             self.send("150 Here it comes")
             with open(full, "rb") as f:
-                data.sendall(f.read())
+                body = f.read()
+            aborted = os.path.basename(full).startswith("abort-")
+            if aborted:
+                body = body[:len(body) // 2]
+            data.sendall(body)
             data.close()
-            self.send("226 Transfer complete")
+            if aborted:
+                self.send("426 Connection closed; transfer aborted")
+            else:
+                self.send("226 Transfer complete")
         elif verb == "STOR":
             full = self.local(arg)
             if full is None:
@@ -171,14 +182,20 @@ class Session(threading.Thread):
             if data is None:
                 return True
             self.send("150 Send it")
-            with open(full, "wb") as f:
-                while True:
-                    chunk = data.recv(65536)
-                    if not chunk:
-                        break
-                    f.write(chunk)
+            got = b""
+            while True:
+                chunk = data.recv(65536)
+                if not chunk:
+                    break
+                got += chunk
             data.close()
-            self.send("226 Stored")
+            full_disk = os.path.basename(full).startswith("full-")
+            with open(full, "wb") as f:
+                f.write(got[:len(got) // 2] if full_disk else got)
+            if full_disk:
+                self.send("452 Insufficient storage space")
+            else:
+                self.send("226 Stored")
         elif verb == "DELE":
             full = self.local(arg)
             try:

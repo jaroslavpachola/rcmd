@@ -1098,14 +1098,14 @@ impl FsProvider for SftpFs {
 
     fn open_read(&self, path: &Path) -> io::Result<Box<dyn Read + Send>> {
         let file = self.with(|raw| raw.sftp.open(path))?;
-        Ok(Box::new(SftpFile { file }))
+        Ok(Box::new(SftpFile::new(file)))
     }
 
     fn open_read_at(&self, path: &Path, offset: u64) -> io::Result<Box<dyn Read + Send>> {
         use std::io::Seek;
         let mut file = self.with(|raw| raw.sftp.open(path))?;
         file.seek(io::SeekFrom::Start(offset))?;
-        Ok(Box::new(SftpFile { file }))
+        Ok(Box::new(SftpFile::new(file)))
     }
 
     fn writer(&self) -> Option<&dyn FsWrite> {
@@ -1150,7 +1150,7 @@ impl FsWrite for SftpFs {
                 OpenType::File,
             )
         })?;
-        Ok(Box::new(SftpFile { file }))
+        Ok(Box::new(SftpFile::new(file)))
     }
 
     fn can_append(&self) -> bool {
@@ -1170,7 +1170,7 @@ impl FsWrite for SftpFs {
         // not every server honours APPEND; writing from the end does
         // the same on any of them
         file.seek(io::SeekFrom::End(0))?;
-        Ok(Box::new(SftpFile { file }))
+        Ok(Box::new(SftpFile::new(file)))
     }
 
     fn set_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
@@ -1234,23 +1234,43 @@ fn stat_with(f: impl FnOnce(&mut FileStat)) -> FileStat {
 /// An open remote file. `ssh2` serializes session access internally, so
 /// reads/writes here run concurrently with other ops on the same
 /// connection without extra ceremony.
+/// An open remote file. Writes are pipelined, so a write the server
+/// refuses (a full disk, a quota) can come back only when the handle is
+/// closed: the flush that ends an upload closes it and says how that
+/// went, where a drop would have thrown the status away.
 struct SftpFile {
-    file: ssh2::File,
+    file: Option<ssh2::File>,
+}
+
+impl SftpFile {
+    fn new(file: ssh2::File) -> SftpFile {
+        SftpFile { file: Some(file) }
+    }
+
+    fn open(&mut self) -> io::Result<&mut ssh2::File> {
+        self.file
+            .as_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "the file is already closed"))
+    }
 }
 
 impl Read for SftpFile {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.file.read(buf)
+        self.open()?.read(buf)
     }
 }
 
 impl Write for SftpFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.file.write(buf)
+        self.open()?.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        let Some(mut file) = self.file.take() else {
+            return Ok(());
+        };
+        file.flush()?;
+        file.close().map_err(io::Error::from)
     }
 }
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.72.1 - 2026-12-12
+
+- **A move to or from an FTP or SFTP server keeps its source when the
+  server fails the transfer.** An FTP server says how a transfer went
+  only after the data has gone: 426 when it cut a download short, 452
+  when its disk filled during an upload. rcmd never looked at that
+  answer, so a cut-off download counted as copied, and F6 then deleted
+  the original; SFTP threw away the same news when it closed the file.
+  Such a transfer is now an error, asked about with Retry, Skip and
+  Abort like any other, the half-written copy is removed, and the
+  source stays where it was. A remote file edited with F4 that fails
+  to upload now says so too, and keeps the local copy.
+
 ## 4.72.0 - 2026-12-04
 
 - **Copying over ssh reaches your own clipboard.** With no desktop to

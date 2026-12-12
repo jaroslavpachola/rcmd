@@ -3,8 +3,8 @@
 **Status:** drafted 2026-12-04, from a review of the whole workspace at
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
-integration), the worst of each checked again by hand. Nothing built
-yet.
+integration), the worst of each checked again by hand.
+Built: D1.1 (4.72.1).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -32,7 +32,21 @@ something not checked - says what).
 
 Each a patch release with its failing-first test.
 
-- **D1.1 a remote transfer never hears the verdict** [read].
+- **D1.1 a remote transfer never hears the verdict** [read] - DONE
+  (2026-12-12, 4.72.1). Kept the handles as they are and made the
+  convention fish's and rclone's already followed the rule, written on
+  `FsWrite::open_write`: the flush after the last write ends the file
+  and is its verdict, and a read fails at its end if the far side says
+  so. FTP's `Transfer` reads the reply to RETR when the data runs out
+  and to STOR on the flush, failing on anything but 226/250 (452 and
+  552 are `StorageFull`); `SftpFile` closes the handle on the flush and
+  returns its status. The F4 upload of a remote edit never flushed;
+  it does now. Tests: ftp_server.py fails RETR of `abort-*` with 426
+  after half the bytes and STOR to `full-*` with 452; a unit test sees
+  both fail and a good transfer after them pass on the same pool, and
+  the e2e suite moves each way and finds the source kept and no half
+  copy left. No SFTP failure test: the paramiko server has no way to
+  refuse a close yet.
   ftp.rs:739 reads the 226/426/452 after a transfer only in
   `Transfer::drop`, to decide whether to pool the connection; an
   aborted RETR (426) is a short file counted as copied, a STOR that

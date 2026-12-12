@@ -2866,6 +2866,62 @@ def test_pack():
     shutil.rmtree(root)
 
 
+def test_ftp_failed_transfer_keeps_the_source():
+    """A move whose transfer the server fails is not a move: a STOR that
+    ends 452 (no room) and a RETR that ends 426 (aborted) ask about the
+    error, and the file they were moving is still there (PLAN11 D1.1)."""
+    root, play, home = sandbox()
+    remote = os.path.join(root, "remote")
+    os.makedirs(remote)
+    open(os.path.join(remote, "abort-data.bin"), "wb").write(b"r" * 4096)
+    open(os.path.join(play, "full-report.txt"), "wb").write(b"u" * 4096)
+
+    server = subprocess.Popen(
+        ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "ftp_server.py"), remote],
+        stdout=subprocess.PIPE,
+    )
+    try:
+        line = server.stdout.readline().decode().split()
+        assert line and line[0] == "READY", "ftp server failed to start"
+        port = line[1]
+
+        s = Session(play, home)
+        s.send(f"cd ftp://tester@127.0.0.1:{port}/\r".encode(), wait=STEP * 2)
+        check("ftp fail: password prompt", wait_for(s, "password"))
+        s.send(b"secret\r", wait=STEP)
+        check("ftp fail: connected", wait_for(s, "abort-data.bin"))
+
+        # F6 up to a server whose disk is full
+        s.send(b"\t", wait=STEP)             # -> the local panel
+        s.send(b"\x13full-rep\r", wait=STEP)
+        s.keys(F6, f"\x15ftp://tester@127.0.0.1:{port}/\r".encode(), wait=STEP * 2)
+        check("ftp fail: a refused upload is asked about",
+              wait_for(s, "Skip all") and "452" in s.screen(), s.screen())
+        s.send(b"\x1b", wait=STEP * 2)       # abort
+        check("ftp fail: the refused upload's source is kept",
+              os.path.isfile(os.path.join(play, "full-report.txt")))
+        check("ftp fail: no half file is left on the server",
+              not os.path.exists(os.path.join(remote, "full-report.txt")),
+              os.listdir(remote))
+
+        # F6 down from a server that aborts the download
+        s.send(b"\t", wait=STEP)             # -> the remote panel
+        s.send(b"\x13abort-d\r", wait=STEP)
+        s.keys(F6, b"\x15" + play.encode() + b"\r", wait=STEP * 2)
+        check("ftp fail: an aborted download is asked about",
+              wait_for(s, "Skip all") and "426" in s.screen(), s.screen())
+        s.send(b"\x1b", wait=STEP * 2)
+        check("ftp fail: the aborted download's source is kept",
+              os.path.isfile(os.path.join(remote, "abort-data.bin")))
+        check("ftp fail: no half file is left here",
+              not os.path.exists(os.path.join(play, "abort-data.bin")),
+              os.listdir(play))
+        s.quit()
+    finally:
+        server.kill()
+
+
 def test_ftp():
     """ftp:// browsing, download, upload, and the writes FTP can do."""
     root, play, home = sandbox()
@@ -8353,6 +8409,7 @@ TESTS = [
         test_visits,
         test_restore_other_dir,
         test_ftp,
+        test_ftp_failed_transfer_keeps_the_source,
         test_connections,
         test_find,
         test_compare,

@@ -307,6 +307,7 @@ impl Reply {
         // timed out, most often - which is the link going, not a no
         let kind = match self.code {
             421 => io::ErrorKind::NotConnected,
+            452 | 552 => io::ErrorKind::StorageFull,
             _ => io::ErrorKind::Other,
         };
         Err(io::Error::new(kind, format!("{} {}", self.code, self.text)))
@@ -698,8 +699,12 @@ impl RemoteFs for FtpFs {
 
 /// A transfer in flight. The data connection is read (or written) to
 /// completion, then closed, and only then does the server send the
-/// reply that ends the transfer - so that happens on drop, and the
-/// control connection is not usable before it.
+/// reply that ends the transfer: 226 for done, 426 for aborted, 452 for
+/// no room. That reply is the transfer's verdict, so a read hears it at
+/// the end of the data and fails there, and a write hears it on the
+/// flush that ends the upload - the way fish's and rclone's handles end
+/// theirs. A handle dropped before either still reads it, to decide
+/// whether the connection is fit to pool.
 struct Transfer {
     data: Option<TcpStream>,
     control: Option<Control>,
@@ -708,12 +713,41 @@ struct Transfer {
     returns: Option<std::sync::mpsc::Sender<Control>>,
 }
 
+impl Transfer {
+    /// Close the data connection and read the server's reply to it,
+    /// handing the connection back to the pool if the transfer went
+    /// through. Only the first call does anything.
+    fn end(&mut self) -> io::Result<()> {
+        // closing the data connection is what tells the server an
+        // upload is done; the reply comes after it
+        self.data.take();
+        let Some(mut control) = self.control.take() else {
+            return Ok(());
+        };
+        let verdict = control
+            .read_reply()
+            .and_then(|reply| reply.expect_ok(&[226, 250]));
+        if verdict.is_ok()
+            && let Some(returns) = self.returns.take()
+        {
+            let _ = returns.send(control);
+        }
+        verdict
+    }
+}
+
 impl Read for Transfer {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self.data.as_mut() {
-            Some(data) => data.read(buf),
-            None => Ok(0),
+        let Some(data) = self.data.as_mut() else {
+            return Ok(0);
+        };
+        let n = data.read(buf)?;
+        if n == 0 && !buf.is_empty() {
+            // the end of the data is not the end of the file until the
+            // server says so: a 426 here means it stopped short
+            self.end()?;
         }
+        Ok(n)
     }
 }
 
@@ -728,31 +762,16 @@ impl Write for Transfer {
         }
     }
 
+    /// Ends the upload and says how it went: a STOR is over only when
+    /// its data connection closes, so there is no flushing part of one.
     fn flush(&mut self) -> io::Result<()> {
-        match self.data.as_mut() {
-            Some(data) => data.flush(),
-            None => Ok(()),
-        }
+        self.end()
     }
 }
 
 impl Drop for Transfer {
     fn drop(&mut self) {
-        // closing the data connection is what tells the server the
-        // transfer is done; the reply comes after it
-        self.data.take();
-        let Some(mut control) = self.control.take() else {
-            return;
-        };
-        let completed = control
-            .read_reply()
-            .map(|reply| reply.expect_ok(&[226, 250]).is_ok())
-            .unwrap_or(false);
-        if let Some(returns) = self.returns.take()
-            && completed
-        {
-            let _ = returns.send(control);
-        }
+        let _ = self.end();
     }
 }
 
@@ -1380,6 +1399,60 @@ mod tests {
         assert!(writer.symlink(Path::new("a"), Path::new("b")).is_err());
         assert!(writer.set_owner(Path::new("/x"), Some(0), None).is_err());
 
+        let _ = child.kill();
+    }
+
+    /// What the server says once the data connection closes is the
+    /// transfer's verdict: an aborted download is a short file and a
+    /// full disk a short upload, and neither may pass for a copy - a
+    /// move deletes its source on the strength of it (PLAN11 D1.1).
+    #[test]
+    fn a_transfer_the_server_fails_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("abort-me.bin"), vec![b'x'; 4096]).unwrap();
+        std::fs::write(tmp.path().join("whole.txt"), b"all of it\n").unwrap();
+        let Some((mut child, port)) = server(tmp.path()) else {
+            return;
+        };
+        let fs = connect(port, "/");
+
+        // 426 after half the bytes: the read fails at its end
+        let mut got = Vec::new();
+        let read = fs
+            .open_read(Path::new("/abort-me.bin"))
+            .unwrap()
+            .read_to_end(&mut got);
+        assert!(read.is_err(), "an aborted RETR read as {} bytes", got.len());
+
+        // 452 after the upload: the flush that ends it fails
+        let mut out = fs
+            .writer()
+            .unwrap()
+            .open_write(Path::new("/full-disk.bin"))
+            .unwrap();
+        out.write_all(&[b'y'; 4096]).unwrap();
+        assert!(out.flush().is_err(), "a STOR the server refused was taken");
+        drop(out);
+
+        // and a good transfer still is one, on a connection still usable
+        let mut out = fs
+            .writer()
+            .unwrap()
+            .open_write(Path::new("/fine.txt"))
+            .unwrap();
+        out.write_all(b"fine\n").unwrap();
+        out.flush().unwrap();
+        drop(out);
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("fine.txt")).unwrap(),
+            "fine\n"
+        );
+        let mut text = String::new();
+        fs.open_read(Path::new("/whole.txt"))
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "all of it\n");
         let _ = child.kill();
     }
 

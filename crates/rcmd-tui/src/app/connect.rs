@@ -482,7 +482,8 @@ impl App {
                 let mut input = std::fs::File::open(&edit.temp)?;
                 let mut output = writer.open_write(&edit.remote_path)?;
                 std::io::copy(&mut input, &mut output)?;
-                Ok(())
+                // the flush is the upload's verdict (FsWrite::open_write)
+                std::io::Write::flush(&mut output)
             })();
             self.status = Some(match &uploaded {
                 Ok(()) => format!(" uploaded {} ", edit.remote_path.display()),
