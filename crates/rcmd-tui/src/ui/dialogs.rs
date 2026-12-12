@@ -1472,7 +1472,10 @@ pub(super) fn draw_hotlist(
         false => format!(" Hotlist: {} ", app.hotlist_group_path(d)),
     };
     let hint = match (&d.moving, &d.filter) {
-        (Some(entry), _) => format!(" moving \"{}\" - m puts it here ", entry.label),
+        (Some(entry), _) => format!(
+            " moving \"{}\" - m puts it here, Esc leaves it ",
+            entry.label
+        ),
         // while the filter is open it is what the bottom edge is for:
         // the letters are going into it, not into the commands
         (None, Some(needle)) => format!(" search: {needle}_  (Esc clears) "),

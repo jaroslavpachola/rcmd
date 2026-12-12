@@ -1274,6 +1274,15 @@ pub enum HotRow {
     Recent(String),
 }
 
+/// Where a hotlist entry being moved is: its group's way down, its
+/// place in that group, and its label for the hint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HotMove {
+    pub group: Vec<usize>,
+    pub index: usize,
+    pub label: String,
+}
+
 /// The directory hotlist, which is a tree: `group` is the way down to
 /// the one being looked at, `row` the selected row inside it.
 pub struct HotlistDialog {
@@ -1281,8 +1290,10 @@ pub struct HotlistDialog {
     pub row: usize,
     /// An entry picked up with `m`, waiting for a group to be put in.
     /// mc calls this cut-and-insert; it is the only way to move an
-    /// entry that is already somewhere else.
-    pub moving: Option<HotEntry>,
+    /// entry that is already somewhere else. The entry stays where it
+    /// is until `m` puts it down, so a dialog closed half way loses
+    /// nothing.
+    pub moving: Option<HotMove>,
     /// `C-s`: what has been typed to narrow the list. `None` is not
     /// filtering at all, which is what leaves the letter commands
     /// (a, g, e, m, d) meaning what they mean.

@@ -228,6 +228,34 @@ impl App {
         self.dialog = Some(Dialog::Hotlist(HotlistDialog::at(group, row)));
     }
 
+    /// `m` the second time: the entry picked up goes from its place to
+    /// the end of the group being looked at, and is saved there. A
+    /// group is not put inside itself. Taking it out of a group the
+    /// way down passes through shifts that step of the way, which the
+    /// dialog follows so it stays in the group it is showing.
+    pub(super) fn hotlist_put_down(&mut self, d: &mut HotlistDialog, from: HotMove) {
+        let mut inside = from.group.clone();
+        inside.push(from.index);
+        if d.group.starts_with(&inside) {
+            self.status = Some(format!(" \"{}\" cannot go inside itself ", from.label));
+            return;
+        }
+        let source = self.hot_group_mut(&from.group);
+        if from.index >= source.len() || source[from.index].label != from.label {
+            // the list changed under the move: nothing is taken
+            self.status = Some(format!(" \"{}\" is not where it was ", from.label));
+            return;
+        }
+        let entry = source.remove(from.index);
+        let depth = from.group.len();
+        if d.group.len() > depth && d.group.starts_with(&from.group) && d.group[depth] > from.index
+        {
+            d.group[depth] -= 1;
+        }
+        self.hot_group_mut(&d.group).push(entry);
+        self.save_hotlist();
+    }
+
     pub(super) fn save_hotlist(&mut self) {
         let hotlist = self.config.hotlist.clone();
         if let Err(err) = self.update_state(move |s| s.hotlist = Some(hotlist)) {

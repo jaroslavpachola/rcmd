@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -137,10 +137,24 @@ Each a patch release with its failing-first test.
   the scratch directory `scratch::cleanup()` deletes on exit. Run the
   follow-ups in `quit_now`, count saved-not-uploaded edits as unsaved,
   and move a rescued copy out of scratch.
-- **D1.10 hotlist `m` then Esc deletes the entry** [read].
-  app/dialog.rs:1394: `m` removes the entry and saves at once; Esc (or
-  any key that closes or replaces the dialog) drops `d.moving`. A whole
-  group goes, unconfirmed. Remove it only when it is put down.
+- **D1.10 hotlist `m` then Esc deletes the entry** [run] - DONE
+  (2026-12-12, 4.74.2). app/dialog.rs:1394: `m` removed the entry and
+  saved at once; Esc (or any key that closes or replaces the dialog)
+  dropped `d.moving`. A whole group went, unconfirmed. `moving` is now
+  a `HotMove` - the group's way down, the index, the label - and the
+  entry stays in the tree until `hotlist_put_down` takes it out and
+  puts it at the end of the group being shown, following a shifted
+  step of the dialog's own way down; a group is not put inside
+  itself, and a move whose entry is no longer where it was takes
+  nothing. While one is picked up, Esc drops the move and keeps the
+  dialog, and a/g/e/d and Alt+Up/Down wait until it is put down.
+  Tests: a unit test picks one up and presses Esc and finds it in the
+  list (gone on the old code), moves one into a group and finds the
+  dialog still in that group at its new index, and fails to put a
+  group into itself; the e2e suite picks one up, Escs, then closes
+  the hotlist with it in hand, and finds it on screen and in
+  state.toml (all three failed on the old code); test_hotlist walks
+  two rows to the group now the entry keeps its row.
 - **D1.11 staging names overflow NAME_MAX** [read].
   fsops/copy.rs:513, transfer.rs:510, pack.rs:28: `.{name}.rcmd-{pid}-{n}`
   is ~16 bytes longer than the name, and a fresh copy is always staged:

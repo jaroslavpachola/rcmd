@@ -297,7 +297,7 @@ window was left in is where the next terminal session starts.
 | Ctrl+S, Alt+S | Quick search: matches anywhere in the name, `*`/`?` glob, smartcase; Ctrl+S/Alt+S or ↓/↑ walks the matches; Enter closes it and opens the match, Esc just closes it |
 | Ctrl+F | Filter shown files by glob (`*` or empty clears) |
 | Alt+letter | In a dialog: press the button whose underlined letter it is |
-| Ctrl+\ | Directory hotlist: Enter goes (or walks into a group), `Ctrl+S` narrows the list by what you type, `a` adds this directory, `g` makes a group, `e` renames, `m` moves an entry into another group, `d` drops, Alt+↑/↓ reorders |
+| Ctrl+\ | Directory hotlist: Enter goes (or walks into a group), `Ctrl+S` narrows the list by what you type, `a` adds this directory, `g` makes a group, `e` renames, `m` picks an entry up and `m` again puts it down in the group you are in (Esc leaves it where it was), `d` drops, Alt+↑/↓ reorders |
 | Alt+F7 | Find file (glob + optional content); results panelized |
 | Alt+/ | Fuzzy find: a few letters of a path under the panel |
 | Alt+← / Alt+→ | Directory history back / forward (per panel) |

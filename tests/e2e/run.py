@@ -5361,7 +5361,8 @@ def test_confirmations():
           not os.path.exists(os.path.join(play, "ran.marker")))
     s.send(b"\r", wait=STEP)
     s.send(b"y", wait=STEP * 4)
-    check("confirm: yes ran it", os.path.exists(os.path.join(play, "ran.marker")),
+    check("confirm: yes ran it",
+          wait_until(s, lambda: os.path.exists(os.path.join(play, "ran.marker"))),
           str(sorted(os.listdir(play))))
 
     # and both are in the options form
@@ -8256,9 +8257,9 @@ def test_hotlist():
     s.send(b"m", wait=STEP)                  # pick it up
     check("hotlist: picking one up says so",
           wait_until(s, lambda: 'moving "dir-one"' in s.screen()), s.screen())
-    # the rows are now dir-two, then the group, then rcmd's own recent
-    # directories - so one Down, not End
-    s.send(DOWN, wait=STEP)
+    # it stays in its row until it is put down: dir-one, dir-two, then
+    # the group, then rcmd's own recent directories - so two Downs
+    s.send(DOWN * 2, wait=STEP)
     s.send(b"\r", wait=STEP)                 # walk into the group
     check("hotlist: the title says where we are", wait_for(s, "Places"), s.screen())
     s.send(b"m", wait=STEP)                  # put it down here
@@ -8283,6 +8284,41 @@ def test_hotlist():
           "Places" in st and "renamed" in st and "dir-two" in st, st)
     shutil.rmtree(root)
 
+
+def test_hotlist_move_then_esc_keeps_the_entry():
+    """m picks a hotlist entry up and only m puts it down: Esc leaves
+    it where it was, and so does closing the hotlist - which used to
+    lose it, already saved without it (PLAN11 D1.10)."""
+    root, play, home = sandbox()
+    statedir = os.path.join(home, ".local", "state", "rcmd")
+    os.makedirs(statedir)
+    open(os.path.join(statedir, "state.toml"), "w").write(
+        '[[hotlist]]\nlabel = "keep-me"\npath = "/tmp"\n\n'
+        '[[hotlist]]\nlabel = "Places"\n')
+    s = Session(play, home)
+    s.send(b"\x1c", wait=STEP)                # Ctrl+\\
+    check("hotlist move: the hotlist is open", wait_for(s, "keep-me"), s.screen())
+    s.keys(HOME_K, b"m", wait=STEP)
+    check("hotlist move: m picks it up",
+          wait_for(s, 'moving "keep-me"') and "keep-me" in s.screen(), s.screen())
+    s.send(b"\x1b", wait=STEP)
+    check("hotlist move: Esc leaves it, the hotlist still open",
+          wait_until(s, lambda: "moving" not in s.screen()) and "keep-me" in s.screen(),
+          s.screen())
+    # picked up again, and the hotlist closed with it in hand: Enter
+    # on a row goes there and closes it
+    s.keys(HOME_K, b"m", wait=STEP)
+    wait_for(s, 'moving "keep-me"')
+    s.send(b"\r", wait=STEP)
+    wait_until(s, lambda: "Places" not in s.screen())
+    s.send(b"\x1c", wait=STEP)
+    check("hotlist move: closed half way, it is still there",
+          wait_for(s, "keep-me"), s.screen())
+    s.send(b"\x1b", wait=STEP)
+    s.quit()
+    st = open(os.path.join(statedir, "state.toml")).read()
+    check("hotlist move: and in the state file", "keep-me" in st, st)
+    shutil.rmtree(root)
 
 def test_macros():
     """PLAN4 S8: mc's full macro set - %s/%S, %u/%U spending the marks,
@@ -8741,6 +8777,7 @@ TESTS = [
         test_learnkeys,
         test_usermenu,
         test_hotlist,
+        test_hotlist_move_then_esc_keeps_the_entry,
         test_macros,
         test_quicksearch,
         test_skins,

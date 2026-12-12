@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.74.2 - 2026-12-12
+
+- **Moving a hotlist entry can no longer lose it.** `m` in the hotlist
+  took the entry out of the list - and saved the list without it - the
+  moment it was picked up, so Esc, or leaving the hotlist any other
+  way before pressing `m` again, threw the entry away, a whole group
+  of them if it was a group. Now the entry stays where it is until
+  `m` puts it down; Esc leaves it there and keeps the hotlist open,
+  and a group cannot be put down inside itself.
+
 ## 4.74.1 - 2026-12-12
 
 - **A copy without Preserve keeps the file's mode.** With Preserve

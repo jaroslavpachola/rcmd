@@ -1862,6 +1862,69 @@ mod tests {
         }
     }
 
+    /// An entry picked up with `m` in the hotlist stays where it is
+    /// until `m` puts it down: Esc, or the dialog closing any other
+    /// way, used to lose it and the whole group it might be, already
+    /// saved without it (PLAN11 D1.10).
+    #[test]
+    fn a_hotlist_entry_is_moved_only_when_put_down() {
+        use crate::config::HotEntry;
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let entry = |label: &str, path: &str| HotEntry {
+            label: label.into(),
+            path: path.into(),
+            entries: Vec::new(),
+        };
+        let labels = |entries: &[HotEntry]| -> Vec<String> {
+            entries.iter().map(|e| e.label.clone()).collect()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        let mut places = entry("Places", "");
+        places.entries.push(entry("deep", "/srv"));
+        app.config.hotlist = vec![entry("one", "/tmp"), entry("two", "/usr"), places];
+        let open = |app: &mut App, row| {
+            app.dialog = Some(Dialog::Hotlist(HotlistDialog::at(Vec::new(), row)));
+        };
+
+        // picked up, then Esc: it stays, on screen and in the state file
+        open(&mut app, 0);
+        app.on_key(key(KeyCode::Char('m')));
+        assert_eq!(labels(&app.config.hotlist), ["one", "two", "Places"]);
+        app.on_key(key(KeyCode::Esc));
+        app.on_key(key(KeyCode::Esc));
+        app.dialog = None;
+        assert_eq!(labels(&app.config.hotlist), ["one", "two", "Places"]);
+        let state = std::fs::read_to_string(dir.path().join("state.toml")).unwrap_or_default();
+        assert!(
+            state.is_empty() || state.contains("\"one\""),
+            "the state file lost it: {state}"
+        );
+
+        // picked up, walked into the group, put down: it moves
+        open(&mut app, 0);
+        app.on_key(key(KeyCode::Char('m')));
+        app.on_key(key(KeyCode::Down));
+        app.on_key(key(KeyCode::Down));
+        app.on_key(key(KeyCode::Enter));
+        app.on_key(key(KeyCode::Char('m')));
+        assert_eq!(labels(&app.config.hotlist), ["two", "Places"]);
+        assert_eq!(labels(&app.config.hotlist[1].entries), ["deep", "one"]);
+        let Some(Dialog::Hotlist(d)) = &app.dialog else {
+            panic!("the hotlist closed");
+        };
+        assert_eq!(d.group, [1], "still in the group, now at its new place");
+
+        // a group cannot go into itself
+        app.dialog = None;
+        open(&mut app, 1);
+        app.on_key(key(KeyCode::Char('m')));
+        app.on_key(key(KeyCode::Enter));
+        app.on_key(key(KeyCode::Char('m')));
+        assert_eq!(labels(&app.config.hotlist), ["two", "Places"]);
+        assert_eq!(labels(&app.config.hotlist[1].entries), ["deep", "one"]);
+    }
+
     /// A frame is owed when something changed or moves, or when the
     /// idle one is due - and not otherwise.
     #[test]

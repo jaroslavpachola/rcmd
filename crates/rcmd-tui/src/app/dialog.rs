@@ -1367,6 +1367,21 @@ impl App {
                 _ => {}
             }
         }
+        // while an entry is picked up, Esc leaves it where it is, and
+        // what would change the list waits until it is put down: the
+        // move remembers a place, which an edit would shift
+        if d.moving.is_some() {
+            let edits = matches!(key.code, KeyCode::Char('a' | 'g' | 'e' | 'd'))
+                || (alt && matches!(key.code, KeyCode::Up | KeyCode::Down));
+            if key.code == KeyCode::Esc {
+                d.moving = None;
+                return Next::Show(Dialog::Hotlist(d));
+            }
+            if edits && !ctrl {
+                self.status = Some(" m puts the entry down first, Esc leaves it ".into());
+                return Next::Show(Dialog::Hotlist(d));
+            }
+        }
         match key.code {
             KeyCode::Esc => Next::Close,
             // C-s: narrow the list by what you type, which on a
@@ -1457,17 +1472,22 @@ impl App {
                 }
                 _ => Next::Show(Dialog::Hotlist(d)),
             },
-            // pick an entry up, walk to a group, put it down
+            // pick an entry up, walk to a group, put it down: only then
+            // does it leave where it was
             KeyCode::Char('m') => {
                 match d.moving.take() {
-                    Some(entry) => self.hot_group_mut(&d.group).push(entry),
+                    Some(from) => self.hotlist_put_down(&mut d, from),
                     None => {
                         if let Some(HotRow::Entry(at) | HotRow::Group(at)) = rows.get(d.row) {
-                            d.moving = Some(self.hot_group_mut(&d.group).remove(*at));
+                            let label = self.hot_group(&d.group)[*at].label.clone();
+                            d.moving = Some(HotMove {
+                                group: d.group.clone(),
+                                index: *at,
+                                label,
+                            });
                         }
                     }
                 }
-                self.save_hotlist();
                 let last = self.hotlist_rows(&d).len().saturating_sub(1);
                 d.row = d.row.min(last);
                 Next::Show(Dialog::Hotlist(d))
