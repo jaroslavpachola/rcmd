@@ -1023,8 +1023,31 @@ fn rcmd_entry_stat(st: &FileStat) -> crate::entry::EntryStat {
     }
 }
 
+/// An ssh2 error as an `io::Error` whose kind says what happened, so a
+/// caller can branch on it: the SFTP status codes (draft-ietf-secsh-
+/// filexfer, libssh2's LIBSSH2_FX_*) and a session timeout. Everything
+/// else is Other. It used to be Other whatever it was, so "no such file"
+/// and a dropped link read the same - and a copy took both for a free
+/// name. ssh2's own `From` knows only two of these.
 fn ioerr(e: ssh2::Error) -> io::Error {
-    io::Error::other(e)
+    use io::ErrorKind as K;
+    let kind = match e.code() {
+        ssh2::ErrorCode::SFTP(code) => match code {
+            2 | 10 => K::NotFound,
+            3 | 12 => K::PermissionDenied,
+            6 => K::NotConnected,
+            7 => K::ConnectionAborted,
+            8 => K::Unsupported,
+            11 => K::AlreadyExists,
+            14 | 15 => K::StorageFull,
+            18 => K::DirectoryNotEmpty,
+            19 => K::NotADirectory,
+            _ => K::Other,
+        },
+        ssh2::ErrorCode::Session(-9) => K::TimedOut,
+        ssh2::ErrorCode::Session(_) => K::Other,
+    };
+    io::Error::new(kind, e.to_string())
 }
 
 impl FsProvider for SftpFs {
@@ -1277,6 +1300,24 @@ impl Write for SftpFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An SFTP status keeps its meaning as an io::Error kind: only "no
+    /// such file" is NotFound, so a refusal or a lost link is never
+    /// taken for a free name (PLAN11 D1.4).
+    #[test]
+    fn sftp_errors_keep_their_kind() {
+        use io::ErrorKind as K;
+        let kind = |code| ioerr(ssh2::Error::new(code, "x")).kind();
+        assert_eq!(kind(ssh2::ErrorCode::SFTP(2)), K::NotFound);
+        assert_eq!(kind(ssh2::ErrorCode::SFTP(10)), K::NotFound);
+        assert_eq!(kind(ssh2::ErrorCode::SFTP(3)), K::PermissionDenied);
+        assert_eq!(kind(ssh2::ErrorCode::SFTP(7)), K::ConnectionAborted);
+        assert_eq!(kind(ssh2::ErrorCode::SFTP(4)), K::Other);
+        assert_eq!(kind(ssh2::ErrorCode::Session(-9)), K::TimedOut);
+        assert_eq!(kind(ssh2::ErrorCode::Session(-7)), K::Other);
+        let err = ioerr(ssh2::Error::new(ssh2::ErrorCode::SFTP(3), "denied"));
+        assert!(err.to_string().contains("denied"), "{err}");
+    }
 
     #[test]
     fn a_proxy_that_fails_says_why_in_its_own_words() {

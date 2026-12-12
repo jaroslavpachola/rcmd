@@ -6293,6 +6293,27 @@ def test_fish():
         check("fish: remote delete",
               wait_for(s, "done -") and not os.path.exists(uploaded))
 
+        # PLAN11 D1.4: a directory that can be written and entered but
+        # not read lists as empty, and a file already in it was taken
+        # for absent and overwritten unasked
+        blind = os.path.join(remote, "blind")
+        os.makedirs(blind)
+        open(os.path.join(blind, "upload.txt"), "w").write("old\n")
+        os.chmod(blind, 0o333)
+        try:
+            s.send(b"\t", wait=STEP * 2)        # -> the local panel
+            s.send(b"\x13upload\r", wait=STEP)
+            s.keys(F5, f"\x15fish://tester@127.0.0.1:{port}{blind}\r".encode(), wait=STEP * 3)
+            check("fish: a target it cannot see is asked about",
+                  wait_for(s, "Skip all") and "cannot" in s.screen(), s.screen())
+            s.send(b"\x1b", wait=STEP * 2)    # abort
+            os.chmod(blind, 0o755)
+            check("fish: the file there is not overwritten unasked",
+                  open(os.path.join(blind, "upload.txt")).read() == "old\n")
+            s.send(b"\t", wait=STEP * 2)        # back to the server's panel
+        finally:
+            os.chmod(blind, 0o755)
+
         # PLAN6 T1: dropped, and back on the next command
         server.send_signal(signal.SIGUSR1)
         time.sleep(0.5)

@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -86,12 +86,29 @@ Each a patch release with its failing-first test.
   dst)`, and on a failed rename `remove_file(written)` too. Rename
   first; unlink dst and retry only if that fails; never delete
   `written` once dst is gone.
-- **D1.4 "stat failed" is taken for "nothing there"** [read].
-  fsops/mod.rs:563 `may_overwrite_fs` treats any stat error as absent,
-  sftp.rs:1027 `ioerr` throws away ssh2's kind (`io::Error::other`),
-  and fish.rs:746 calls every listing failure NotFound - so a
-  transient error overwrites without the question. Only NotFound means
-  free; map ssh2 errors with `io::Error::from`.
+- **D1.4 "stat failed" is taken for "nothing there"** [run] - DONE
+  (2026-12-12, 4.74.4). fsops/mod.rs:563 `may_overwrite_fs` (and the
+  local `may_overwrite`) treated any stat error as absent, sftp.rs:1027
+  `ioerr` threw away ssh2's kind (`io::Error::other`), and fish.rs:746
+  called every listing failure NotFound - so a transient error
+  overwrote without the question. Both overwrite checks now go
+  through `Ctx::unknown_target`: NotFound is free, anything else is an
+  error question whose Retry looks again and whose Skip leaves the
+  target. `ioerr` maps the SFTP status codes itself (ssh2's `From`
+  knows only NotFound and AlreadyExists): permission, connection,
+  space, not-a-directory and a session timeout keep their kinds. The
+  fish listing script exits 2 only when nothing is there and 1 for
+  what is there but cannot be listed - including a directory that
+  can be entered and not read, which listed as empty and hid every
+  file in it; read_dir maps only 2 to NotFound. Tests: a unit test
+  copies over a file whose stat fails ConnectionReset and finds the
+  question asked and the file kept (overwritten unasked on the old
+  code), and NotFound still copying; the SFTP mapping is held code by
+  code (all Other on the old code); the fish provider over a local
+  shell finds NotFound for a missing directory only, not for a plain
+  file or a file in a shut or unreadable directory (NotFound on the
+  old code); the e2e suite's fish test F5s over a file in a 0333
+  directory on the server and finds the question and the file kept.
 - **D1.5 the terminal title carries raw names** [read].
   app/mod.rs:1297 builds the title from `display_path()` and
   app/mod.rs:1331 writes it with `SetTitle`, which escapes nothing;

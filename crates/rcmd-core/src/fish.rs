@@ -41,7 +41,13 @@ use crate::vfs::{FsProvider, FsWrite, RemoteFs};
 /// target - each field NUL-terminated, so nothing in a filename can be
 /// mistaken for a separator.
 const LIST_SCRIPT: &str = r#"
-cd -- "$D" 2>/dev/null || exit 1
+# 2: nothing by that name; 1: there, but not a directory to list - one
+# that can be entered but not read lists as empty, which is not the same
+if ! cd -- "$D" 2>/dev/null; then
+  [ -e "$D" ] || [ -L "$D" ] || exit 2
+  exit 1
+fi
+[ -r . ] || exit 1
 for f in * .*; do
   [ "$f" = "." ] && continue
   [ "$f" = ".." ] && continue
@@ -744,15 +750,22 @@ impl FsProvider for ShellFs {
             &format!("D={} sh -c {}", quote(dir), shell_quote(LIST_SCRIPT)),
             &[],
         )?;
+        // only the script's 2 says nothing is there: a directory that
+        // will not be entered, or a link gone wrong, is another error,
+        // and a copy that took it for "not there" overwrote unasked
         if out.status != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                if out.stderr.trim().is_empty() {
-                    "no such directory on the server".to_string()
-                } else {
-                    first_line(&out.stderr)
-                },
-            ));
+            let (kind, said) = match out.status {
+                2 => (io::ErrorKind::NotFound, "no such directory on the server"),
+                _ => (
+                    io::ErrorKind::Other,
+                    "cannot list that directory on the server",
+                ),
+            };
+            let message = match out.stderr.trim().is_empty() {
+                true => said.to_string(),
+                false => first_line(&out.stderr),
+            };
+            return Err(io::Error::new(kind, message));
         }
         Ok(parse_listing(&out.stdout))
     }
@@ -931,6 +944,44 @@ fn os_string(bytes: Vec<u8>) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A listing says NotFound only when the directory is not there: one
+    /// that is there and cannot be read is another error, so a copy
+    /// asks instead of taking a file inside it for a free name
+    /// (PLAN11 D1.4).
+    #[test]
+    fn a_listing_that_fails_is_not_found_only_when_nothing_is_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let play = tempfile::tempdir().unwrap();
+        let fs = ShellFs::new(
+            Box::new(CommandTransport::new(vec!["env".into()], Wrap::ShellArgs)),
+            "test://".into(),
+        );
+        let missing = fs.read_dir(&play.path().join("nowhere")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound, "{missing}");
+        std::fs::write(play.path().join("plain"), b"x").unwrap();
+        let file = fs.read_dir(&play.path().join("plain")).unwrap_err();
+        assert_ne!(file.kind(), io::ErrorKind::NotFound, "{file}");
+        // a directory that will not be entered, or only entered and not
+        // read, and a file inside it
+        // SAFETY: geteuid has no preconditions
+        if unsafe { libc::geteuid() } != 0 {
+            let blind = play.path().join("blind");
+            std::fs::create_dir(&blind).unwrap();
+            std::fs::write(blind.join("target"), b"old").unwrap();
+            std::fs::set_permissions(&blind, std::fs::Permissions::from_mode(0o333)).unwrap();
+            let inside = fs.stat(&blind.join("target")).unwrap_err();
+            std::fs::set_permissions(&blind, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_ne!(inside.kind(), io::ErrorKind::NotFound, "{inside}");
+            let shut = play.path().join("shut");
+            std::fs::create_dir(&shut).unwrap();
+            std::fs::write(shut.join("target"), b"old").unwrap();
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let inside = fs.stat(&shut.join("target")).unwrap_err();
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_ne!(inside.kind(), io::ErrorKind::NotFound, "{inside}");
+        }
+    }
 
     /// A sudo that wants "hunter2", as a script.
     fn fake_sudo(dir: &Path) -> PathBuf {

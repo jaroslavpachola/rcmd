@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.74.4 - 2026-12-12
+
+- **A copy asks when it cannot tell whether the target is there.** Before
+  writing a file rcmd looks whether one is already there, to ask about
+  overwriting it. When that look failed for any reason - a dropped
+  connection, a refused SFTP request, a directory on a fish server
+  that can be entered but not read - rcmd took it for "nothing there"
+  and overwrote the file without asking. Now only a real "no such
+  file" counts as free; anything else is asked about with Retry, Skip
+  or Abort, and the file is left alone until you choose.
+
 ## 4.74.3 - 2026-12-12
 
 - **A long name keeps its end.** A file name too long for its column

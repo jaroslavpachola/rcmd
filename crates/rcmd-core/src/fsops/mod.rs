@@ -535,17 +535,40 @@ impl Ctx {
         dst: &Path,
         can_append: bool,
     ) -> Result<Overwrite, Aborted> {
-        match dst.symlink_metadata() {
-            Ok(meta) => self.decide_overwrite(
-                src,
-                FileFacts {
-                    size: meta.len(),
-                    mtime: meta.modified().ok(),
-                },
-                dst,
-                can_append,
-            ),
-            Err(_) => Ok(Overwrite::Replace), // nothing there
+        loop {
+            let err = match dst.symlink_metadata() {
+                Ok(meta) => {
+                    let facts = FileFacts {
+                        size: meta.len(),
+                        mtime: meta.modified().ok(),
+                    };
+                    return self.decide_overwrite(src, facts, dst, can_append);
+                }
+                Err(err) => err,
+            };
+            if let Some(decided) = self.unknown_target(dst, &err)? {
+                return Ok(decided);
+            }
+        }
+    }
+
+    /// A look at a target that failed. NotFound is a free name; anything
+    /// else - a refusal, a link that went quiet - says nothing about
+    /// whether a file is there, and taking it for free overwrote one
+    /// unasked. That is asked about as an error: `None` is Retry, to
+    /// look again; Skip leaves the target be.
+    fn unknown_target(
+        &mut self,
+        dst: &Path,
+        err: &io::Error,
+    ) -> Result<Option<Overwrite>, Aborted> {
+        if err.kind() == io::ErrorKind::NotFound {
+            return Ok(Some(Overwrite::Replace));
+        }
+        let message = format!("cannot tell whether it is there: {err}");
+        match self.ask_error(dst, message)? {
+            Decision::Retry => Ok(None),
+            Decision::Skip => Ok(Some(Overwrite::Skip)),
         }
     }
 
@@ -560,9 +583,17 @@ impl Ctx {
     ) -> Result<Overwrite, Aborted> {
         // Append and Reget where this provider can add to a file
         let can_append = fs.writer().is_some_and(super::vfs::FsWrite::can_append);
-        match fs.stat(dst) {
-            Ok(entry) => self.decide_overwrite(src, FileFacts::of_entry(&entry), dst, can_append),
-            Err(_) => Ok(Overwrite::Replace),
+        loop {
+            let err = match fs.stat(dst) {
+                Ok(entry) => {
+                    let facts = FileFacts::of_entry(&entry);
+                    return self.decide_overwrite(src, facts, dst, can_append);
+                }
+                Err(err) => err,
+            };
+            if let Some(decided) = self.unknown_target(dst, &err)? {
+                return Ok(decided);
+            }
         }
     }
 
@@ -1866,6 +1897,66 @@ mod tests {
             vec![Reply::Overwrite, Reply::Skip],
         );
         (tmp, res)
+    }
+
+    /// A destination whose stat fails for a reason other than "not
+    /// there" - a dropped link, a refusal - is asked about as an error,
+    /// not taken for a free name and overwritten unasked; one that says
+    /// NotFound is free (PLAN11 D1.4).
+    #[test]
+    fn a_failed_stat_is_not_a_free_name() {
+        struct StatFails(io::ErrorKind);
+        impl FsProvider for StatFails {
+            fn read_dir(&self, dir: &Path) -> io::Result<Vec<crate::entry::Entry>> {
+                crate::vfs::LocalFs.read_dir(dir)
+            }
+            fn stat(&self, path: &Path) -> io::Result<crate::entry::Entry> {
+                match path.file_name().is_some_and(|n| n == "target") {
+                    true => Err(io::Error::new(self.0, "the link went quiet")),
+                    false => crate::vfs::LocalFs.stat(path),
+                }
+            }
+            fn open_read(&self, path: &Path) -> io::Result<Box<dyn Read + Send>> {
+                crate::vfs::LocalFs.open_read(path)
+            }
+            fn writer(&self) -> Option<&dyn crate::vfs::FsWrite> {
+                crate::vfs::LocalFs.writer()
+            }
+        }
+        let copy = |kind: io::ErrorKind, replies: Vec<Reply>| {
+            let tmp = tempfile::tempdir().unwrap();
+            let (src, out) = (tmp.path().join("src"), tmp.path().join("out"));
+            fs::create_dir_all(&src).unwrap();
+            fs::create_dir_all(&out).unwrap();
+            fs::write(src.join("target"), b"new").unwrap();
+            fs::write(out.join("target"), b"old").unwrap();
+            let res = run(
+                spawn_transfer(
+                    Arc::new(crate::vfs::LocalFs),
+                    vec![src.join("target")],
+                    Arc::new(StatFails(kind)),
+                    out.clone(),
+                    Carry::Copy,
+                    TransferOpts::default(),
+                    None,
+                ),
+                replies,
+            );
+            (fs::read(out.join("target")).unwrap(), res)
+        };
+        let (left, res) = copy(io::ErrorKind::ConnectionReset, vec![Reply::Skip]);
+        assert_eq!(left, b"old", "overwritten unasked: {:?}", res.asks);
+        assert!(
+            res.asks
+                .iter()
+                .any(|a| a.starts_with("error:") && a.contains("quiet")),
+            "{:?}",
+            res.asks
+        );
+        assert_eq!(res.skipped, 1);
+        // NotFound is the one answer that means the name is free
+        let (left, res) = copy(io::ErrorKind::NotFound, vec![]);
+        assert_eq!(left, b"new", "{:?}", res.asks);
     }
 
     /// A staged overwrite puts the new file in place without ever
