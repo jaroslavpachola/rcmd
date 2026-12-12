@@ -24,9 +24,10 @@ use rcmd_tui::app::{App, EDIT_MENUS, MenuBar, MenuBarFor, menu_bar, menu_hotkey,
 /// What the bar is told each frame, beyond the app itself.
 #[derive(Clone, Copy, Default)]
 pub struct Request {
-    /// F9: open the leftmost menu, as F9 does in a terminal, and put
-    /// the keyboard on its first entry so that the arrow keys and
-    /// Enter walk it the way they walk mc's.
+    /// F9: open a menu, as F9 does in a terminal - on the panels' bar
+    /// the focused panel's own, on the editor's the first - and put the
+    /// keyboard on its first entry so that the arrow keys and Enter
+    /// walk it the way they walk mc's.
     pub open_first: bool,
     /// The shell has the window (Ctrl+O): the bar is drawn, so that
     /// the grid does not jump, but nothing in it acts.
@@ -57,11 +58,12 @@ pub fn show(
             // shaped to the panels as they are: no Sort by CPU where
             // there are no processes
             let menus = app.menus();
+            let open = request.open_first.then(|| app.f9_menu());
             if let Some((menu, action)) = bar(
                 ui,
                 &menu_bar(&menus),
                 enabled,
-                request.open_first,
+                open,
                 focus_first,
                 &mut extra,
             ) {
@@ -74,7 +76,7 @@ pub fn show(
                 ui,
                 EDIT_MENUS,
                 enabled,
-                request.open_first,
+                request.open_first.then_some(0),
                 focus_first,
                 &mut extra,
             ) {
@@ -106,7 +108,7 @@ fn bar<A: Copy>(
     ui: &mut Ui,
     menus: MenuBar<'_, A>,
     enabled: bool,
-    open_first: bool,
+    open: Option<usize>,
     focus_first: &mut bool,
     extra: &mut Option<WindowEntry>,
 ) -> Option<(usize, A)> {
@@ -153,8 +155,10 @@ fn bar<A: Copy>(
             }
         });
     });
-    if open_first && enabled {
-        if let Some(id) = popups.first() {
+    if let Some(open) = open
+        && enabled
+    {
+        if let Some(id) = popups.get(open) {
             Popup::open_id(&ctx, *id);
         }
         *focus_first = true;
@@ -361,6 +365,40 @@ mod tests {
         assert!(!app.exiting());
         frame(&ctx, &mut app, Vec::new(), &mut focus);
         assert!(!Popup::is_any_open(&ctx), "and the dropdown closed");
+    }
+
+    /// F9 drops the focused panel's menu: after a Tab that is Right,
+    /// and its entry letters act on the right panel - `z`, Sort by
+    /// size - as they do in a terminal.
+    #[test]
+    fn f9_opens_the_focused_panels_menu() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use rcmd_tui::config::sort_key_name;
+        let ctx = egui::Context::default();
+        let (mut app, _dir) = app();
+        let mut focus = false;
+        frame(&ctx, &mut app, Vec::new(), &mut focus);
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+        frame(&ctx, &mut app, Vec::new(), &mut focus);
+        frame(&ctx, &mut app, Vec::new(), &mut focus);
+        assert!(Popup::is_any_open(&ctx), "F9 opened a dropdown");
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Text("z".into())],
+            &mut focus,
+        );
+        assert_eq!(
+            sort_key_name(app.panels[1].sort_key),
+            "size",
+            "Right > Sort by size"
+        );
+        assert_eq!(
+            sort_key_name(app.panels[0].sort_key),
+            "name",
+            "and not Left's"
+        );
     }
 
     /// F9 opens the leftmost dropdown, as it does in a terminal; a

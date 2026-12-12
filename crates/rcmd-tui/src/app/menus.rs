@@ -324,6 +324,16 @@ fn contextual(entries: &[MenuEntry], panel: &Panel, repo: bool) -> Vec<MenuEntry
 }
 
 impl App {
+    /// The menu F9 drops on the panels' bar: the focused panel's own,
+    /// as mc's does - Right after a Tab, so `F9 z` sorts the panel you
+    /// are in, where it used to drop Left whichever had the focus.
+    pub fn f9_menu(&self) -> usize {
+        match self.active {
+            Side::Left => LEFT_MENU,
+            Side::Right => RIGHT_MENU,
+        }
+    }
+
     /// [`MENUS`] shaped to the panels: Left and Right to their own,
     /// the rest to the one with the focus.
     pub fn menus(&self) -> Menus {

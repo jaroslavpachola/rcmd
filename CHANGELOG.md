@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.72.5 - 2026-12-12
+
+- **F9 opens the menu of the panel you are in.** F9 always dropped the
+  Left menu, so to change the right panel's sort or listing you had to
+  press F9 and then r even while working in the right panel. Now F9
+  opens Right when the right panel has the focus, as mc does: Tab, F9,
+  z sorts the right panel by size. The window does the same.
+
 ## 4.72.4 - 2026-12-12
 
 - **A command typed at the panels no longer lands in a program you

@@ -357,9 +357,10 @@ impl App {
                 if self.external_menubar {
                     self.menu_requested = true;
                 } else {
+                    let menu = self.f9_menu();
                     self.menu = Some(MenuState {
-                        menu: 0,
-                        item: first_menu_item(&self.menus()[0].1),
+                        menu,
+                        item: first_menu_item(&self.menus()[menu].1),
                     });
                 }
             }

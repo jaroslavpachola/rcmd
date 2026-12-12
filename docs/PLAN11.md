@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -433,6 +433,24 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   space and what that does to history; that Ctrl+O shadows nano's
   write-out; that `cd` on the command line is rcmd's (so `cd x && make`
   is not); that `exit` respawns the shell where mc quits.
+
+### D7 - where mc does better
+
+What a person who knows mc runs into at the keys, item by item as it
+comes up in use.
+
+- **D7.1 F9 always opens Left** [run] - DONE (2026-12-12, 4.72.5).
+  app/panel.rs opened the bar on menu 0 whatever had the focus, and the
+  window opened its first popup; mc drops the focused panel's menu, so
+  changing the right panel's sort took F9 r z where mc takes F9 z.
+  `App::f9_menu` names the focused panel's menu, and both the terminal
+  bar and the window's open it; the editor's bar still opens on its
+  first. Tests: the e2e suite tabs right, presses F9 and finds the
+  dropdown under Right, z sorts the right panel by size and not the
+  left, and the sort is there after a restart (failed on the old
+  code); test_panelmenus reaches Left from Right with the arrow, as
+  mc's bar does; a unit test in the window does Tab F9 z and finds the
+  right panel sorted (failed with Left forced back).
 
 ## Not in this plan
 

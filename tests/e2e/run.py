@@ -4715,8 +4715,11 @@ def test_panelmenus():
           wait_until(s, lambda: "/other$" in s.screen().split("\n")[-2]), s.screen().split("\n")[-2])
 
     # Left menu, Quick view: the *left* panel becomes the preview, so
-    # the focus lands on the right one, which is doing the browsing
+    # the focus lands on the right one, which is doing the browsing.
+    # F9 drops the Right menu now that the right panel has the focus;
+    # Right wraps round to Left
     s.send(b"\x1b[20~")
+    s.send(RIGHT, wait=STEP)
     s.send(b"q", wait=STEP * 2)
     s.send(DOWN, wait=STEP * 2)             # off ".." and onto the file
     scr = s.screen()
@@ -4726,9 +4729,51 @@ def test_panelmenus():
           "/other$" in scr.split("\n")[-2], scr.split("\n")[-2])
 
     # ...and the same entry again puts the panel back
-    s.keys(b"\x1b[20~", b"q", wait=STEP)
+    s.send(b"\x1b[20~")
+    s.keys(RIGHT, b"q", wait=STEP)
     check("panelmenus: quick view toggles back off",
           "hello from the right" not in s.screen(), s.screen()[:200])
+    s.quit()
+    shutil.rmtree(root)
+
+
+def test_f9_opens_the_active_panels_menu():
+    """F9 drops the menu of the panel with the focus, as mc's does:
+    Left from the left panel, Right after a Tab - so F9 z sorts the
+    panel you are in by size, and the sort is there the next time."""
+    root, play, home = sandbox()
+    for name, size in (("a-big", 9000), ("b-small", 10), ("c-mid", 500)):
+        open(os.path.join(play, name), "w").write("x" * size)
+
+    def dropdown_column(s):
+        row = next((ln for ln in s.screen().split("\n") if "Brief listing" in ln), "")
+        return row.find("Brief listing")
+
+    def order(s, right):
+        rows = s.screen().split("\n")[3:6]
+        half = [ln[61:] if right else ln[:60] for ln in rows]
+        return [w for ln in half for w in ln.split() if w[0] in "abc" and "-" in w]
+
+    s = Session(play, home)
+    s.send(b"\x1b[20~", wait=STEP)
+    check("f9 panel: from the left panel F9 drops Left",
+          wait_until(s, lambda: 0 <= dropdown_column(s) < 10), s.screen())
+    s.send(b"\x1b", wait=STEP)
+    s.send(b"\t", wait=STEP)
+    s.send(b"\x1b[20~", wait=STEP)
+    check("f9 panel: from the right panel F9 drops Right",
+          wait_until(s, lambda: dropdown_column(s) > 30), s.screen())
+    s.send(b"z", wait=STEP * 2)
+    check("f9 panel: F9 z sorts the right panel by size",
+          wait_until(s, lambda: order(s, True) == ["b-small", "c-mid", "a-big"]),
+          s.screen())
+    check("f9 panel: the left panel keeps its order",
+          order(s, False) == ["a-big", "b-small", "c-mid"], s.screen())
+    s.quit()
+    s = Session(play, home)
+    check("f9 panel: the right panel's sort is there the next time",
+          wait_until(s, lambda: order(s, True) == ["b-small", "c-mid", "a-big"]),
+          s.screen())
     s.quit()
     shutil.rmtree(root)
 
@@ -8538,6 +8583,7 @@ TESTS = [
         test_userformat,
         test_highlight,
         test_panelmenus,
+        test_f9_opens_the_active_panels_menu,
         test_overwrite,
         test_copyform,
         test_copysafety,
