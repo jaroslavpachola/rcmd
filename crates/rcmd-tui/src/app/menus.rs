@@ -216,9 +216,10 @@ pub const LEFT_MENU: usize = 0;
 pub const RIGHT_MENU: usize = 4;
 
 /// The menus as they are now: an entry that means nothing on the panel
-/// it would act on is left out - Sort by CPU where there are no
-/// processes, the file sorts and Group by kind of file on the disks - and
-/// the separators it leaves doubled go with it. The palette keeps the
+/// it would act on is left out - the git entries outside a work tree,
+/// Tree on the disks, most of the File menu on rcmd's own lists - and
+/// the separators it leaves doubled go with it. The sort-order dialog
+/// asks the same [`applies`] which of its lines to keep. The palette keeps the
 /// whole list; the menus are what is worth choosing here.
 pub type Menus = Vec<(&'static str, Vec<MenuEntry>)>;
 
@@ -287,6 +288,16 @@ fn applies(action: &Action, panel: &Panel, repo: bool) -> bool {
         }
         _ => true,
     }
+}
+
+/// The sort-order dialog's lines on `panel`: CPU only on processes,
+/// the file times and kinds of file not on the disks.
+pub(super) fn sort_rows_for(panel: &Panel) -> Vec<(SortRow, char, &'static str)> {
+    SORT_ROWS
+        .iter()
+        .filter(|(row, ..)| applies(&row.action(), panel, false))
+        .copied()
+        .collect()
 }
 
 /// What an entry is called on `panel`: F8 on a process ends it, and
@@ -371,34 +382,11 @@ const PANEL_MENU: &[MenuEntry] = &[
     Some(("&Quick view", "C-x q", Action::QuickView)),
     Some(("&Info panel", "C-x i", Action::InfoView)),
     None,
-    Some(("Sort by &name", "M-n", Action::Sort(SortKey::Name))),
-    Some(("Sort by &extension", "", Action::Sort(SortKey::Ext))),
-    Some(("Sort by si&ze", "", Action::Sort(SortKey::Size))),
-    Some(("Sort by &modify time", "", Action::Sort(SortKey::Mtime))),
-    Some(("Sort by &access time", "", Action::Sort(SortKey::Atime))),
-    Some(("Sort by c&hange time", "", Action::Sort(SortKey::Ctime))),
-    Some(("Sort by o&wner", "", Action::Sort(SortKey::Owner))),
-    // no letter for group: the ones in the word are the menu titles' or
-    // already spoken for above, and shadowing Right to save an arrow
-    // key would be a bad trade
-    Some(("Sort by Unix group", "", Action::Sort(SortKey::Group))),
-    // no letter either: every one in "version" is spoken for
-    Some((
-        "Sort by version (2 < 10)",
-        "",
-        Action::Sort(SortKey::Version),
-    )),
-    // no letter: u is the full listing's, and every other letter in
-    // the label is spoken for by an entry above or a menu title
-    Some(("Unsorted (as listed)", "", Action::Sort(SortKey::Unsorted))),
-    // a process's share of a CPU: only proc:// has one
-    Some(("Sort by CPU", "", Action::Sort(SortKey::Cpu))),
-    Some(("Re&verse sort", "", Action::SortReverse)),
-    Some(("Mi&x directories and files", "", Action::SortMix)),
-    Some(("Case sensitive sort", "", Action::SortCase)),
-    // no letter: every one in the label is spoken for above
-    // the switch is in the dialog: one entry, not two that open it
-    Some(("Group by kind of file...", "", Action::EditSortGroups)),
+    // mc's one entry: the orders and switches are a dialog of their
+    // own, where each has a letter and the one in use is marked - as
+    // fifteen entries here they ran the menu off a 24-line screen and
+    // out of letters
+    Some(("&Sort order...", "", Action::SortOrder)),
     None,
     // "Filter" cannot take a letter of its own here: f, i, l, t, e and
     // r are all spoken for by an entry above or by a menu title, and a
@@ -407,7 +395,7 @@ const PANEL_MENU: &[MenuEntry] = &[
     Some(("&Glob filter...", "C-f", Action::Filter)),
     Some(("Filter sets...", "C-x f", Action::Filters)),
     Some(("&Panelize command...", "", Action::Panelize)),
-    Some(("Re&scan", "C-r", Action::Reload)),
+    Some(("Resca&n", "C-r", Action::Reload)),
     Some(("Remote lin&k...", "", Action::SftpLink)),
 ];
 
@@ -487,41 +475,34 @@ mod tests {
     use super::*;
 
     /// The Left and Right menus hold what means something on their own
-    /// panel, and no separator is left doubled or at an end.
+    /// panel, and no separator is left doubled or at an end; the sort
+    /// order's lines are shaped the same way.
     #[test]
     fn a_panel_menu_is_shaped_to_its_panel() {
         let mut panel = Panel::new(std::env::temp_dir()).unwrap();
-        let has = |entries: &[MenuEntry], key: SortKey| {
-            entries
-                .iter()
-                .flatten()
-                .any(|(_, _, a)| matches!(a, Action::Sort(k) if *k == key))
+        let has = |rows: &[(SortRow, char, &str)], key: SortKey| {
+            rows.iter().any(|(row, ..)| *row == SortRow::Key(key))
         };
         let tidy = |entries: &[MenuEntry]| {
             entries.first().is_some_and(Option::is_some)
                 && entries.last().is_some_and(Option::is_some)
                 && !entries.windows(2).any(|w| w[0].is_none() && w[1].is_none())
         };
-        let files = contextual(PANEL_MENU, &panel, false);
+        assert!(tidy(&contextual(PANEL_MENU, &panel, false)));
+        let files = sort_rows_for(&panel);
         assert!(!has(&files, SortKey::Cpu), "no processes, no CPU");
         assert!(has(&files, SortKey::Ext) && has(&files, SortKey::Group));
-        assert!(tidy(&files));
         panel.remote = Some(rcmd_core::procs::PREFIX.into());
-        let processes = contextual(PANEL_MENU, &panel, false);
+        let processes = sort_rows_for(&panel);
         assert!(has(&processes, SortKey::Cpu) && has(&processes, SortKey::Owner));
         assert!(!has(&processes, SortKey::Ext));
-        assert!(tidy(&processes));
+        assert!(tidy(&contextual(PANEL_MENU, &panel, false)));
         panel.remote = Some(rcmd_core::disks::PREFIX.into());
-        let disks = contextual(PANEL_MENU, &panel, false);
+        let disks = sort_rows_for(&panel);
         assert!(has(&disks, SortKey::Size) && has(&disks, SortKey::Name));
         assert!(!has(&disks, SortKey::Cpu) && !has(&disks, SortKey::Mtime));
-        assert!(
-            !disks
-                .iter()
-                .flatten()
-                .any(|(_, _, a)| matches!(a, Action::EditSortGroups))
-        );
-        assert!(tidy(&disks));
+        assert!(!disks.iter().any(|(row, ..)| *row == SortRow::Groups));
+        assert!(tidy(&contextual(PANEL_MENU, &panel, false)));
 
         // the File menu: a disk is only looked at, a process looked at
         // and ended, the trash looked at, copied out and emptied

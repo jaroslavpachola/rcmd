@@ -182,6 +182,7 @@ impl App {
             _ => None,
         };
         let undo_len = self.undo.len();
+        let sort_len = self.sort_rows().len();
         let saved_len = match self.dialog {
             Some(Dialog::Connections(_)) => self.saved_connections().len(),
             _ => 0,
@@ -225,6 +226,12 @@ impl App {
             }
             Some(Dialog::Charset(row)) => {
                 if let Some(at) = count(CHARSET_ROWS.len()) {
+                    *row = at;
+                }
+                true
+            }
+            Some(Dialog::SortOrder(row)) => {
+                if let Some(at) = count(sort_len) {
                     *row = at;
                 }
                 true
@@ -333,6 +340,7 @@ impl App {
             Dialog::Skin(row) => self.on_skin_dialog_key(row, key),
             Dialog::Branches(d) => self.on_branches_dialog_key(d, key),
             Dialog::Charset(row) => self.on_charset_dialog_key(row, key),
+            Dialog::SortOrder(row) => self.on_sort_order_dialog_key(row, key),
             Dialog::Jobs(selected) => self.on_jobs_dialog_key(selected, key),
             Dialog::Confirm(d) => self.on_confirm_dialog_key(d, key),
             Dialog::Hotlist(d) => self.on_hotlist_dialog_key(d, key),
@@ -1191,6 +1199,65 @@ impl App {
                 Next::Close
             }
             PickKey::Ignored => Next::Show(Dialog::Charset(row)),
+        }
+    }
+
+    /// A key in the sort-order dialog. A line's letter does what Enter
+    /// on it does: an order is put in place and the dialog is done, so
+    /// F9 s z sorts by size; a switch flips and the dialog stays, the
+    /// panel behind it already showing what it did.
+    fn on_sort_order_dialog_key(&mut self, row: usize, key: KeyEvent) -> Next {
+        let rows = self.sort_rows();
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let chose = match key.code {
+            KeyCode::Char(' ') => Some(row),
+            KeyCode::Char(c) if plain => {
+                let c = c.to_ascii_lowercase();
+                match rows.iter().position(|(_, letter, _)| *letter == c) {
+                    Some(at) => Some(at),
+                    None => return Next::Show(Dialog::SortOrder(row)),
+                }
+            }
+            _ => None,
+        };
+        let labels: Vec<&str> = rows.iter().map(|(_, _, label)| *label).collect();
+        let at = match chose {
+            Some(at) => at,
+            None => match pick_key(&labels, row, key) {
+                PickKey::Move(to) => return Next::Show(Dialog::SortOrder(to)),
+                PickKey::Close => return Next::Close,
+                PickKey::Chose(at) => at,
+                PickKey::Ignored => return Next::Show(Dialog::SortOrder(row)),
+            },
+        };
+        let Some(&(line, _, label)) = rows.get(at) else {
+            return Next::Close;
+        };
+        let panel = self.panel();
+        match line {
+            SortRow::Key(key) => {
+                // the Reverse switch stays as the dialog shows it: the
+                // order is picked here, the direction on its own line
+                panel.sort_key = key;
+                panel.resort();
+                self.status = Some(format!(" sorted by {} ", label.to_lowercase()));
+                Next::Close
+            }
+            SortRow::Groups => {
+                self.open_sort_groups();
+                Next::Close
+            }
+            SortRow::Reverse | SortRow::Mix | SortRow::Case => {
+                match line {
+                    SortRow::Reverse => panel.sort_reverse = !panel.sort_reverse,
+                    SortRow::Mix => panel.mix_dirs = !panel.mix_dirs,
+                    _ => panel.sort_case = !panel.sort_case,
+                }
+                panel.resort();
+                Next::Show(Dialog::SortOrder(at))
+            }
         }
     }
 

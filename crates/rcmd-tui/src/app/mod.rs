@@ -415,6 +415,9 @@ pub enum Action {
     SortGroups,
     /// The sort groups dialog: which groups, in what order.
     EditSortGroups,
+    /// mc's Sort order dialog: every order and switch, each with a
+    /// letter, the ones in use marked.
+    SortOrder,
     /// `config.toml` read again, what it changed applied.
     ReloadConfig,
     /// S-F4: open the editor on a file that need not exist yet.
@@ -1755,6 +1758,79 @@ mod tests {
             ..Config::default()
         };
         App::new_in(dirs, config, Vec::new(), &Startup::Panels, files).unwrap()
+    }
+
+    /// F9 s is the sort order, as in mc, and the menu it lives in fits
+    /// a 24-line screen: an order's letter puts it in place and closes
+    /// the list (F9 s z = by size), a switch's flips and stays, and
+    /// every line has a letter of its own.
+    #[test]
+    fn f9_s_is_the_sort_order() {
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let dir = tempfile::tempdir().unwrap();
+        for (name, size) in [("a-big", 900), ("b-small", 1), ("c-mid", 50)] {
+            std::fs::write(dir.path().join(name), vec![b'x'; size]).unwrap();
+        }
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        let names = |app: &App| -> Vec<String> {
+            app.panels[app.active]
+                .entries
+                .iter()
+                .filter(|e| !e.is_parent())
+                .map(|e| e.name.to_string_lossy().into_owned())
+                .collect()
+        };
+        // the bar, a border above and below: 24 lines is mc's screen
+        let menus = app.menus();
+        let panel_menu = &menus[app.f9_menu()].1;
+        assert!(
+            panel_menu.len() + 3 <= 24,
+            "the panel menu is {} lines and runs off a 24-line screen",
+            panel_menu.len() + 3
+        );
+        let letters: Vec<char> = SORT_ROWS.iter().map(|(_, c, _)| *c).collect();
+        let mut unique = letters.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            letters.len(),
+            "a letter per line: {letters:?}"
+        );
+
+        app.on_key(key(KeyCode::F(9)));
+        app.on_key(key(KeyCode::Char('s')));
+        assert!(
+            matches!(app.dialog, Some(Dialog::SortOrder(_))),
+            "F9 s opens the sort order"
+        );
+        app.on_key(key(KeyCode::Char('z')));
+        assert!(app.dialog.is_none(), "an order closes the list");
+        assert_eq!(names(&app), ["b-small", "c-mid", "a-big"]);
+
+        app.on_key(key(KeyCode::F(9)));
+        app.on_key(key(KeyCode::Char('s')));
+        app.on_key(key(KeyCode::Char('r')));
+        assert!(
+            matches!(app.dialog, Some(Dialog::SortOrder(_))),
+            "a switch keeps the list open"
+        );
+        assert_eq!(names(&app), ["a-big", "c-mid", "b-small"], "reversed");
+        assert!(
+            app.sort_row_labels()
+                .iter()
+                .any(|l| l.starts_with("[x] Reverse"))
+        );
+        assert!(
+            app.sort_row_labels()
+                .iter()
+                .any(|l| l.starts_with("(*) Size"))
+        );
+        // a lone Esc is mc's meta prefix: two are an Escape
+        app.on_key(key(KeyCode::Esc));
+        app.on_key(key(KeyCode::Esc));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.panels[app.active].sort_key, SortKey::Size);
     }
 
     /// A frame is owed when something changed or moves, or when the

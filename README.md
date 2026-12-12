@@ -288,7 +288,8 @@ window was left in is where the next terminal session starts.
 | Alt+Del | Wipe: overwrite every byte, then delete |
 | Ctrl+G | Apply a command to each marked file, one at a time |
 | Ctrl+X u | Undo: the session's moves, bulk renames, F8s and restores, newest first |
-| Alt+N | Sort by name (again = reverse; extension, size, the three times, owner, group and *unsorted* live in the panel's own F9 → Left/Right menu) |
+| Alt+N | Sort by name (again = reverse) |
+| F9 s | Sort order for the focused panel: every order and switch in one list, the ones in use marked, each with a letter (F9 s z = by size; Reverse, mix directories and case-sensitive flip in place) |
 | Alt+T | Cycle listing format: brief (names in columns) / full / long (active long panel = full-width one-panel view) |
 | Ctrl+U | Swap panels |
 | Alt+. | Toggle hidden files |
@@ -1266,8 +1267,8 @@ is not taken back by an edit to `config.toml`.
 
 **Sort groups** keep classes of file together - pictures, then ebooks,
 then the rest - whatever the listing is sorted by. They can be written
-as `[[sort_group]]` (below), or made in **F9 → Left/Right → Group by
-kind of file...** (`edit-sort-groups`): the groups there are come
+as `[[sort_group]]` (below), or made in **F9 → Left/Right → Sort order →
+Group by kind of file...** (`edit-sort-groups`): the groups there are come
 ticked and in their order, the categories no group is yet come after
 them unticked, Space ticks one, Alt+Up/Alt+Down move it, `l` puts it
 after the rest of the listing instead of ahead, and `+` makes a group
@@ -1279,7 +1280,7 @@ Cancel or Esc leaves everything as it was. A named group is named in
 the **Kind** column of the Full listing, where the panel is wide
 enough to keep sixteen cells for the name beside it, and on the line
 under the panel otherwise; `sgroup` puts it in a user format. (Sort by
-Unix group, in the same menu, is another thing: the group that owns
+Unix group, in the same list, is another thing: the group that owns
 the file.)
 
 The settings live in one sectioned checkbox form under **F9 → Options →
@@ -1406,7 +1407,7 @@ name = "Code"          # list as [[highlight]] takes, or type = "exe"),
 match = "@pictures"    # a category alone is named for it: Pictures
 [[sort_group]]
 match = "*.o,*.tmp"    # ...and these after it; directories stay first,
-place = "last"         # and F9 > Left/Right > Group by kind of file
+place = "last"         # and F9 > Left/Right > Sort order > Group by kind of file
                        # turns them off for a panel
 
 [[hotlist]]                 # Ctrl+\ - a tree, as in mc

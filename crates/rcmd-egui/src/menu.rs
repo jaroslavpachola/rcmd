@@ -368,8 +368,8 @@ mod tests {
     }
 
     /// F9 drops the focused panel's menu: after a Tab that is Right,
-    /// and its entry letters act on the right panel - `z`, Sort by
-    /// size - as they do in a terminal.
+    /// and its entry letters act on the right panel - `s`, the sort
+    /// order, then `z` for size - as they do in a terminal.
     #[test]
     fn f9_opens_the_focused_panels_menu() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -386,13 +386,14 @@ mod tests {
         frame(
             &ctx,
             &mut app,
-            vec![egui::Event::Text("z".into())],
+            vec![egui::Event::Text("s".into())],
             &mut focus,
         );
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
         assert_eq!(
             sort_key_name(app.panels[1].sort_key),
             "size",
-            "Right > Sort by size"
+            "Right > Sort order > Size"
         );
         assert_eq!(
             sort_key_name(app.panels[0].sort_key),

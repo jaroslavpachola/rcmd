@@ -2540,17 +2540,22 @@ def test_disks():
     root, play, home = sandbox()
     s = Session(play, home)
     # the menus are the panel's own: no CPU where there are no processes
-    s.send(b"\x1b[20~", wait=STEP)
-    check("disks: a directory's menu has no Sort by CPU",
-          "Sort by size" in s.screen() and "Sort by CPU" not in s.screen(), s.screen())
+    s.keys(b"\x1b[20~", b"s", wait=STEP)
+    check("disks: a directory's sort order has no CPU",
+          wait_for(s, " Sort order ") and "( ) Size" in s.screen()
+          and "( ) CPU" not in s.screen(),
+          s.screen())
+    s.send(b"\x1b", wait=STEP)
     s.send(b"\x1b", wait=STEP)
     s.send(b"\x1bx", wait=STEP)
     s.send(b"disks\r", wait=STEP * 3)
     wait_for(s, "Mount point")
-    s.send(b"\x1b[20~", wait=STEP)
-    check("disks: the disks' menu sorts by what a disk has",
-          "Sort by size" in s.screen() and "Sort by modify time" not in s.screen()
-          and "Group by kind" not in s.screen(), s.screen())
+    s.keys(b"\x1b[20~", b"s", wait=STEP)
+    check("disks: the disks' sort order sorts by what a disk has",
+          wait_for(s, " Sort order ") and "( ) Size" in s.screen()
+          and "( ) Modify time" not in s.screen() and "Group by kind" not in s.screen(),
+          s.screen())
+    s.send(b"\x1b", wait=STEP)
     s.send(b"\x1b", wait=STEP)
     lines = [line[:COLS // 2] for line in s.screen().split("\n")]
     rootrow = next((l for l in lines if l.startswith("│ / ")), "")
@@ -4739,8 +4744,9 @@ def test_panelmenus():
 
 def test_f9_opens_the_active_panels_menu():
     """F9 drops the menu of the panel with the focus, as mc's does:
-    Left from the left panel, Right after a Tab - so F9 z sorts the
-    panel you are in by size, and the sort is there the next time."""
+    Left from the left panel, Right after a Tab - so its entries act on
+    the panel you are in (F9 s z by size), and the sort is there the next
+    time."""
     root, play, home = sandbox()
     for name, size in (("a-big", 9000), ("b-small", 10), ("c-mid", 500)):
         open(os.path.join(play, name), "w").write("x" * size)
@@ -4763,8 +4769,9 @@ def test_f9_opens_the_active_panels_menu():
     s.send(b"\x1b[20~", wait=STEP)
     check("f9 panel: from the right panel F9 drops Right",
           wait_until(s, lambda: dropdown_column(s) > 30), s.screen())
+    s.send(b"s", wait=STEP)
     s.send(b"z", wait=STEP * 2)
-    check("f9 panel: F9 z sorts the right panel by size",
+    check("f9 panel: F9 s z sorts the right panel by size",
           wait_until(s, lambda: order(s, True) == ["b-small", "c-mid", "a-big"]),
           s.screen())
     check("f9 panel: the left panel keeps its order",
@@ -4777,6 +4784,51 @@ def test_f9_opens_the_active_panels_menu():
     s.quit()
     shutil.rmtree(root)
 
+
+def test_sort_order_dialog():
+    """F9 s is mc's Sort order: one entry in the panel menu, which now
+    fits the screen, opening a list of every order and switch with the
+    one in use marked; an order's letter sorts and closes, a switch's
+    flips and stays, and both are the panel's the next time."""
+    root, play, home = sandbox()
+    for name, size in (("a-big", 9000), ("b-small", 10), ("c-mid", 500)):
+        open(os.path.join(play, name), "w").write("x" * size)
+
+    def order(s):
+        rows = s.screen().split("\n")[3:6]
+        return [w for ln in rows for w in ln[:60].split() if w[0] in "abc" and "-" in w]
+
+    s = Session(play, home)
+    s.send(b"\x1b[20~", wait=STEP)
+    scr = s.screen()
+    check("sort order: the panel menu has one Sort order entry",
+          wait_for(s, "Sort order...") and "Sort by" not in s.screen(), s.screen())
+    check("sort order: the whole panel menu is on the screen",
+          "Remote link..." in scr and "Rescan" in scr, scr)
+    s.send(b"s", wait=STEP)
+    check("sort order: F9 s opens the list on the order in use",
+          wait_for(s, " Sort order ") and "(*) Name" in s.screen()
+          and "[ ] Reverse" in s.screen(), s.screen())
+    s.send(b"z", wait=STEP * 2)
+    check("sort order: z sorts by size and closes the list",
+          wait_until(s, lambda: order(s) == ["b-small", "c-mid", "a-big"])
+          and " Sort order " not in s.screen(), (order(s), s.screen()))
+    s.keys(b"\x1b[20~", b"s", wait=STEP)
+    s.send(b"r", wait=STEP * 2)
+    check("sort order: r reverses and the list stays, marked",
+          wait_until(s, lambda: order(s) == ["a-big", "c-mid", "b-small"])
+          and "[x] Reverse" in s.screen() and "(*) Size" in s.screen(),
+          (order(s), s.screen()))
+    s.send(b"\x1b", wait=STEP)
+    s.send(b"\x1b", wait=STEP)
+    check("sort order: Esc closes it", wait_until(s, lambda: " Sort order " not in s.screen()),
+          s.screen())
+    s.quit()
+    s = Session(play, home)
+    check("sort order: both are there the next time",
+          wait_until(s, lambda: order(s) == ["a-big", "c-mid", "b-small"]), s.screen())
+    s.quit()
+    shutil.rmtree(root)
 
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
@@ -8584,6 +8636,7 @@ TESTS = [
         test_highlight,
         test_panelmenus,
         test_f9_opens_the_active_panels_menu,
+        test_sort_order_dialog,
         test_overwrite,
         test_copyform,
         test_copysafety,

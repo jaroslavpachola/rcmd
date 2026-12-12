@@ -682,6 +682,7 @@ impl App {
                 self.status = Some(now.into());
             }
             Action::EditSortGroups => self.open_sort_groups(),
+            Action::SortOrder => self.open_sort_order(),
             Action::ReloadConfig => {
                 let said = self.reload_config();
                 self.status = Some(format!(" {said} "));
@@ -3285,10 +3286,10 @@ impl App {
         })));
     }
 
-    /// F9 > Left/Right > Group by kind of file: the groups there are,
+    /// F9 > Left/Right > Sort order > Group by kind of file: the groups there are,
     /// ticked and in their order, then every category no group is yet,
     /// unticked.
-    fn open_sort_groups(&mut self) {
+    pub(super) fn open_sort_groups(&mut self) {
         let mut rows: Vec<GroupRow> = self
             .config
             .sort_group
@@ -3311,6 +3312,45 @@ impl App {
             ok: true,
             panel: self.active,
         })));
+    }
+
+    /// The sort-order dialog's lines for the active panel: what means
+    /// nothing there (CPU on files, the file times on the disks) left
+    /// out, as the menus leave it.
+    pub fn sort_rows(&self) -> Vec<(SortRow, char, &'static str)> {
+        super::menus::sort_rows_for(&self.panels[self.active])
+    }
+
+    /// ...as the dialog draws them: the order in use marked (*), each
+    /// switch [x] or [ ], and the letter that picks the line at its end.
+    pub fn sort_row_labels(&self) -> Vec<String> {
+        let panel = &self.panels[self.active];
+        self.sort_rows()
+            .into_iter()
+            .map(|(row, key, label)| {
+                let mark = match row {
+                    SortRow::Key(k) if k == panel.sort_key => "(*)",
+                    SortRow::Key(_) => "( )",
+                    SortRow::Reverse if panel.sort_reverse => "[x]",
+                    SortRow::Mix if panel.mix_dirs => "[x]",
+                    SortRow::Case if panel.sort_case => "[x]",
+                    SortRow::Reverse | SortRow::Mix | SortRow::Case => "[ ]",
+                    SortRow::Groups => "   ",
+                };
+                format!("{mark} {label:<26} {key}")
+            })
+            .collect()
+    }
+
+    /// F9 > Left/Right > Sort order, on the line of the order in use.
+    fn open_sort_order(&mut self) {
+        let now = self.panels[self.active].sort_key;
+        let row = self
+            .sort_rows()
+            .iter()
+            .position(|(row, ..)| *row == SortRow::Key(now))
+            .unwrap_or(0);
+        self.dialog = Some(Dialog::SortOrder(row));
     }
 
     /// C-x u: put back what the last move moved. Only a move leaves a

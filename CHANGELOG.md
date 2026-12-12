@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.73.0 - 2026-12-12
+
+- **Sort order is one entry and a list, as in mc.** The Left and Right
+  menus carried every sort as its own line - fifteen of them - so the
+  menu ran off a normal 24-line terminal, several sorts had no letter
+  to pick them by, and nothing said which order the panel was in. Now
+  the menu has one entry, Sort order (F9 s), and it opens a short list
+  with the order in use marked and Reverse, Mix directories and files
+  and Case sensitive shown as switches. Every line has a letter: F9 s z
+  sorts by size and closes the list, F9 s r reverses and leaves the
+  list open so you can see it. Rescan's letter in the menu is now n.
+  Each panel still keeps its order for the next time. Also mended a
+  garbled sentence on the Help's Mouse page.
+
 ## 4.72.5 - 2026-12-12
 
 - **F9 opens the menu of the panel you are in.** F9 always dropped the

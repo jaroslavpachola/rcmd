@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -451,6 +451,27 @@ comes up in use.
   code); test_panelmenus reaches Left from Right with the arrow, as
   mc's bar does; a unit test in the window does Tab F9 z and finds the
   right panel sorted (failed with Left forced back).
+
+- **D7.2 the sorts crowd the panel menu** [run] - DONE (2026-12-12,
+  4.73.0). Left/Right held fifteen sort entries: the menu was 32 lines,
+  off a 24-line screen and off the e2e suite's 30, four of them had no
+  letter left to take, and none said which order was in use. mc has
+  one Sort order entry and a dialog. The menus now have `&Sort
+  order...` (`sort-order` in the palette; Rescan moved to `n`), and
+  `Dialog::SortOrder` lists `SORT_ROWS` - the orders, Reverse, Mix
+  directories and files, Case sensitive, Group by kind of file - with
+  what does not apply on the panel left out by the menus' own
+  `applies`, the order in use marked (*), the switches [x], and a
+  letter on every line: an order's letter or Enter puts it in place
+  and closes (F9 s z), a switch's or Space flips it and the list
+  stays. The Help's Mouse page had a sentence broken by a line put in
+  its middle; mended. Tests: a unit test opens it with F9 s, sorts by
+  size with z, reverses with r and finds the list still open and
+  marked, and holds the panel menu to 24 lines (32 on the old code);
+  the e2e suite finds one entry and the whole menu on screen, the
+  list marked, z and r doing their part and both kept after a
+  restart (6 of 7 failed on the old code); test_disks and the window's
+  F9 test go through the dialog.
 
 ## Not in this plan
 

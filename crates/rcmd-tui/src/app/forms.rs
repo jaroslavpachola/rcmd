@@ -33,6 +33,52 @@ pub fn charset_at(row: usize) -> Option<&'static rcmd_core::charset::Encoding> {
     }
 }
 
+/// One line of the sort-order dialog: an order to pick, or a switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortRow {
+    Key(SortKey),
+    Reverse,
+    Mix,
+    Case,
+    /// Opens the Group by kind of file dialog in this one's place.
+    Groups,
+}
+
+impl SortRow {
+    /// The action the same thing is anywhere else - the palette's, a
+    /// key binding's - which says where it means anything.
+    pub fn action(self) -> Action {
+        match self {
+            SortRow::Key(key) => Action::Sort(key),
+            SortRow::Reverse => Action::SortReverse,
+            SortRow::Mix => Action::SortMix,
+            SortRow::Case => Action::SortCase,
+            SortRow::Groups => Action::EditSortGroups,
+        }
+    }
+}
+
+/// The sort-order dialog's lines, in order, each with its letter. Every
+/// line has one - the dialog has no menu titles to keep clear of, which
+/// is why the sorts left the Left/Right menu for it.
+pub const SORT_ROWS: &[(SortRow, char, &str)] = &[
+    (SortRow::Key(SortKey::Name), 'n', "Name"),
+    (SortRow::Key(SortKey::Ext), 'e', "Extension"),
+    (SortRow::Key(SortKey::Size), 'z', "Size"),
+    (SortRow::Key(SortKey::Mtime), 'm', "Modify time"),
+    (SortRow::Key(SortKey::Atime), 'a', "Access time"),
+    (SortRow::Key(SortKey::Ctime), 'h', "Change time"),
+    (SortRow::Key(SortKey::Owner), 'w', "Owner"),
+    (SortRow::Key(SortKey::Group), 'g', "Unix group"),
+    (SortRow::Key(SortKey::Version), 'v', "Version (2 < 10)"),
+    (SortRow::Key(SortKey::Unsorted), 'u', "Unsorted (as listed)"),
+    (SortRow::Key(SortKey::Cpu), 'c', "CPU"),
+    (SortRow::Reverse, 'r', "Reverse"),
+    (SortRow::Mix, 'x', "Mix directories and files"),
+    (SortRow::Case, 's', "Case sensitive"),
+    (SortRow::Groups, 'k', "Group by kind of file..."),
+];
+
 /// What a key does in a pick list. One reading of the keys, so the
 /// codepage picker answers to the same hands wherever it is opened.
 pub enum PickKey {
@@ -1267,6 +1313,9 @@ pub enum Dialog {
     Jobs(usize),
     /// M-e: the panel's codepage, with the row it is on.
     Charset(usize),
+    /// F9 > Left/Right > Sort order: the row it is on, of the rows
+    /// [`App::sort_rows`] gives the active panel.
+    SortOrder(usize),
     /// Git: switch branch - the local branches, and the row it is on.
     Branches(Box<BranchPick>),
     /// F9 > Options > Appearance: the theme list, with the row it is on.
@@ -1380,7 +1429,7 @@ pub struct FiltersDialog {
     pub panel: Side,
 }
 
-/// F9 > Left/Right > Group by kind of file: whether the panel keeps to
+/// F9 > Left/Right > Sort order > Group by kind of file: whether the panel keeps to
 /// the groups, then the groups there are, ticked, in their order, and
 /// below them the categories not used yet, unticked, then OK and
 /// Cancel. OK keeps the ticked ones, in the state file, for both

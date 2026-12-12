@@ -275,6 +275,11 @@ fn draw_screens(frame: &mut Frame, app: &mut App) {
                 dialog_rows =
                     draw_pick_list(frame, " Character set ", &crate::app::CHARSET_ROWS, *row, 0);
             }
+            Dialog::SortOrder(row) => {
+                let labels = app.sort_row_labels();
+                let rows: Vec<&str> = labels.iter().map(String::as_str).collect();
+                dialog_rows = draw_pick_list(frame, " Sort order ", &rows, *row, 0);
+            }
             Dialog::Branches(d) => {
                 let rows: Vec<&str> = d.rows.iter().map(String::as_str).collect();
                 dialog_rows = draw_pick_list(frame, " Switch branch ", &rows, d.row, 0);

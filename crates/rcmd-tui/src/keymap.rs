@@ -323,6 +323,7 @@ pub const ACTIONS: &[(&str, Action)] = &[
     ("sort-case", Action::SortCase),
     ("sort-groups", Action::SortGroups),
     ("edit-sort-groups", Action::EditSortGroups),
+    ("sort-order", Action::SortOrder),
     ("reload-config", Action::ReloadConfig),
     ("menu", Action::Menu),
     ("mark", Action::Mark),
