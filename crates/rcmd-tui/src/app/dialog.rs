@@ -1204,7 +1204,7 @@ impl App {
 
     /// A key in the sort-order dialog. A line's letter does what Enter
     /// on it does: an order is put in place and the dialog is done, so
-    /// F9 s z sorts by size; a switch flips and the dialog stays, the
+    /// F9 s s sorts by size; a switch flips and the dialog stays, the
     /// panel behind it already showing what it did.
     fn on_sort_order_dialog_key(&mut self, row: usize, key: KeyEvent) -> Next {
         let rows = self.sort_rows();

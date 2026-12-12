@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.73.1 - 2026-12-12
+
+- **The sort order list takes mc's letters.** In the list F9 s opens,
+  Size was z and s flipped Case sensitive, so mc's F9 s s for "sort by
+  size" did something else. Size is s now, as in mc; Case sensitive
+  moved to c and CPU (on the process list) to p. The rest were mc's
+  already: n name, e extension, m modify time, a access time, h change
+  time, u unsorted, v version, r reverse.
+
 ## 4.73.0 - 2026-12-12
 
 - **Sort order is one entry and a list, as in mc.** The Left and Right

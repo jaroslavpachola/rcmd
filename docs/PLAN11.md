@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -472,6 +472,15 @@ comes up in use.
   list marked, z and r doing their part and both kept after a
   restart (6 of 7 failed on the old code); test_disks and the window's
   F9 test go through the dialog.
+
+- **D7.3 the sort list's letters are not mc's** [run] - DONE
+  (2026-12-12, 4.73.1). D7.2 gave Size z and Case sensitive s, so mc's
+  F9 s s flipped the case switch. `SORT_ROWS` takes mc's letters where
+  mc has the line - s Size, and n e m a h u v r as they were; mc's
+  Cas&e shares e with Extension in a box of its own, which one list
+  cannot, so case is c and CPU, rcmd's own, p. Tests: the unit test
+  and the e2e suite sort by size with F9 s s and find the list closed
+  (both failed on 4.73.0); the window's F9 test does Tab F9 s s.
 
 ## Not in this plan
 

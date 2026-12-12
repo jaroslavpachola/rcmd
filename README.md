@@ -289,7 +289,7 @@ window was left in is where the next terminal session starts.
 | Ctrl+G | Apply a command to each marked file, one at a time |
 | Ctrl+X u | Undo: the session's moves, bulk renames, F8s and restores, newest first |
 | Alt+N | Sort by name (again = reverse) |
-| F9 s | Sort order for the focused panel: every order and switch in one list, the ones in use marked, each with a letter (F9 s z = by size; Reverse, mix directories and case-sensitive flip in place) |
+| F9 s | Sort order for the focused panel: every order and switch in one list, the ones in use marked, each with a letter (mc's letters: F9 s s = by size; Reverse, mix directories and case-sensitive flip in place) |
 | Alt+T | Cycle listing format: brief (names in columns) / full / long (active long panel = full-width one-panel view) |
 | Ctrl+U | Swap panels |
 | Alt+. | Toggle hidden files |

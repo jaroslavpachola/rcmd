@@ -1762,8 +1762,8 @@ mod tests {
 
     /// F9 s is the sort order, as in mc, and the menu it lives in fits
     /// a 24-line screen: an order's letter puts it in place and closes
-    /// the list (F9 s z = by size), a switch's flips and stays, and
-    /// every line has a letter of its own.
+    /// the list (F9 s s = by size, mc's letters), a switch's flips and
+    /// stays, and every line has a letter of its own.
     #[test]
     fn f9_s_is_the_sort_order() {
         let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
@@ -1804,7 +1804,7 @@ mod tests {
             matches!(app.dialog, Some(Dialog::SortOrder(_))),
             "F9 s opens the sort order"
         );
-        app.on_key(key(KeyCode::Char('z')));
+        app.on_key(key(KeyCode::Char('s')));
         assert!(app.dialog.is_none(), "an order closes the list");
         assert_eq!(names(&app), ["b-small", "c-mid", "a-big"]);
 

@@ -4745,7 +4745,7 @@ def test_panelmenus():
 def test_f9_opens_the_active_panels_menu():
     """F9 drops the menu of the panel with the focus, as mc's does:
     Left from the left panel, Right after a Tab - so its entries act on
-    the panel you are in (F9 s z by size), and the sort is there the next
+    the panel you are in (F9 s s by size), and the sort is there the next
     time."""
     root, play, home = sandbox()
     for name, size in (("a-big", 9000), ("b-small", 10), ("c-mid", 500)):
@@ -4770,8 +4770,8 @@ def test_f9_opens_the_active_panels_menu():
     check("f9 panel: from the right panel F9 drops Right",
           wait_until(s, lambda: dropdown_column(s) > 30), s.screen())
     s.send(b"s", wait=STEP)
-    s.send(b"z", wait=STEP * 2)
-    check("f9 panel: F9 s z sorts the right panel by size",
+    s.send(b"s", wait=STEP * 2)
+    check("f9 panel: F9 s s sorts the right panel by size",
           wait_until(s, lambda: order(s, True) == ["b-small", "c-mid", "a-big"]),
           s.screen())
     check("f9 panel: the left panel keeps its order",
@@ -4809,8 +4809,8 @@ def test_sort_order_dialog():
     check("sort order: F9 s opens the list on the order in use",
           wait_for(s, " Sort order ") and "(*) Name" in s.screen()
           and "[ ] Reverse" in s.screen(), s.screen())
-    s.send(b"z", wait=STEP * 2)
-    check("sort order: z sorts by size and closes the list",
+    s.send(b"s", wait=STEP * 2)
+    check("sort order: s sorts by size and closes the list, mc's letter",
           wait_until(s, lambda: order(s) == ["b-small", "c-mid", "a-big"])
           and " Sort order " not in s.screen(), (order(s), s.screen()))
     s.keys(b"\x1b[20~", b"s", wait=STEP)

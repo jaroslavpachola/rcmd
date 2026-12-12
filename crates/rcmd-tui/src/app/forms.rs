@@ -60,11 +60,14 @@ impl SortRow {
 
 /// The sort-order dialog's lines, in order, each with its letter. Every
 /// line has one - the dialog has no menu titles to keep clear of, which
-/// is why the sorts left the Left/Right menu for it.
+/// is why the sorts left the Left/Right menu for it. The letters are
+/// mc's where mc has the line (s for Size, h for Change time, r for
+/// Reverse); mc's Cas&e shares its e with Extension in a separate box,
+/// which one list cannot do, so case is c and CPU, rcmd's own, is p.
 pub const SORT_ROWS: &[(SortRow, char, &str)] = &[
     (SortRow::Key(SortKey::Name), 'n', "Name"),
     (SortRow::Key(SortKey::Ext), 'e', "Extension"),
-    (SortRow::Key(SortKey::Size), 'z', "Size"),
+    (SortRow::Key(SortKey::Size), 's', "Size"),
     (SortRow::Key(SortKey::Mtime), 'm', "Modify time"),
     (SortRow::Key(SortKey::Atime), 'a', "Access time"),
     (SortRow::Key(SortKey::Ctime), 'h', "Change time"),
@@ -72,10 +75,10 @@ pub const SORT_ROWS: &[(SortRow, char, &str)] = &[
     (SortRow::Key(SortKey::Group), 'g', "Unix group"),
     (SortRow::Key(SortKey::Version), 'v', "Version (2 < 10)"),
     (SortRow::Key(SortKey::Unsorted), 'u', "Unsorted (as listed)"),
-    (SortRow::Key(SortKey::Cpu), 'c', "CPU"),
+    (SortRow::Key(SortKey::Cpu), 'p', "CPU"),
     (SortRow::Reverse, 'r', "Reverse"),
     (SortRow::Mix, 'x', "Mix directories and files"),
-    (SortRow::Case, 's', "Case sensitive"),
+    (SortRow::Case, 'c', "Case sensitive"),
     (SortRow::Groups, 'k', "Group by kind of file..."),
 ];
 
