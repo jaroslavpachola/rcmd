@@ -634,7 +634,11 @@ fn spaced(spans: Vec<Span<'_>>, per_set: usize, sets: u16) -> Vec<Span<'_>> {
 /// MC's brief listing: names only, in several columns. Filled column by
 /// column, so Down still lands on the file drawn underneath - the whole
 /// point of the layout. The visible window starts at a column boundary,
-/// which is what makes paging feel like MC's.
+/// which is what makes paging feel like MC's. A line runs between the
+/// columns, as mc draws one: without it a column of `/dir` names ran
+/// into the next with a space between. It takes the last cell of each
+/// column but the last, so a column is as wide as before and a click
+/// still lands where it did.
 fn draw_brief_columns(
     frame: &mut Frame,
     inner: Rect,
@@ -665,13 +669,20 @@ fn draw_brief_columns(
     *state.offset_mut() = start;
     state.select(None); // cells are highlighted, not whole rows
 
+    // the name's cells in a column: all of them in the last, the rest
+    // give one to the line
+    let cell = |col: usize| match col + 1 < cols as usize {
+        true => width.saturating_sub(1),
+        false => width,
+    };
+    let line = |col: usize| (col + 1 < cols as usize).then(|| Span::raw("│"));
+
     // header: one "Name" per column, like the single-column listing
-    let header: Vec<Span> = (0..cols)
-        .map(|_| {
-            Span::styled(
-                format!("{:^width$}", "Name"),
-                Style::new().fg(th().header_fg),
-            )
+    let header: Vec<Span> = (0..cols as usize)
+        .flat_map(|col| {
+            let w = cell(col);
+            let name = Span::styled(format!("{:^w$}", "Name"), Style::new().fg(th().header_fg));
+            std::iter::once(name).chain(line(col))
         })
         .collect();
     frame.render_widget(
@@ -683,6 +694,7 @@ fn draw_brief_columns(
         let mut spans: Vec<Span> = Vec::new();
         for col in 0..cols as usize {
             let index = start + col * rows + row;
+            let width = cell(col);
             match panel.entries.get(index) {
                 None => spans.push(Span::raw(" ".repeat(width))),
                 Some(entry) => {
@@ -701,6 +713,7 @@ fn draw_brief_columns(
                     spans.push(Span::styled(format!("{text:<width$}"), style));
                 }
             }
+            spans.extend(line(col));
         }
         let area = Rect {
             x: inner.x,

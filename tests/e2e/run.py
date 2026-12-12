@@ -4830,6 +4830,32 @@ def test_sort_order_dialog():
     s.quit()
     shutil.rmtree(root)
 
+def test_brief_columns_have_a_line():
+    """The brief listing draws a line between its columns, as mc does:
+    a column of directories, each with its leading /, ran into the next
+    with one space between."""
+    root, play, home = sandbox()
+    for i in range(40):
+        os.mkdir(os.path.join(play, "dir%02d" % i))
+    s = Session(play, home)
+    wait_for(s, "dir00")
+    s.keys(b"\x1b[20~", b"b", wait=STEP)
+    wait_for(s, "/dir30")
+
+    def inside(line):
+        # between the left panel's two borders
+        return line[1:COLS // 2 - 1]
+
+    rows = [ln for ln in s.screen().split("\n") if "/dir" in inside(ln)]
+    check("brief line: two columns of directories",
+          any(inside(ln).count("/dir") == 2 for ln in rows), s.screen())
+    check("brief line: a line between the columns on every row",
+          len(rows) > 5 and all("│" in inside(ln) for ln in rows), s.screen())
+    header = next((ln for ln in s.screen().split("\n") if "Name" in inside(ln)), "")
+    check("brief line: and in the header", "│" in inside(header), header)
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8637,6 +8663,7 @@ TESTS = [
         test_panelmenus,
         test_f9_opens_the_active_panels_menu,
         test_sort_order_dialog,
+        test_brief_columns_have_a_line,
         test_overwrite,
         test_copyform,
         test_copysafety,

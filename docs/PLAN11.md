@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -481,6 +481,17 @@ comes up in use.
   cannot, so case is c and CPU, rcmd's own, p. Tests: the unit test
   and the e2e suite sort by size with F9 s s and find the list closed
   (both failed on 4.73.0); the window's F9 test does Tab F9 s s.
+
+- **D7.4 brief columns run into each other** [run] - DONE (2026-12-12,
+  4.73.2). ui/panel.rs `draw_brief_columns` put the columns side by
+  side with nothing between them, so `/dir` names read as one run; mc
+  draws a line. Each column but the last gives its last cell to a `│`,
+  on the header and every row, so the columns keep their width and a
+  click lands where it did. A user format's repeated sets still sit
+  with nothing between them. Tests: a unit test draws the App in
+  brief at 80x24 and finds the line inside the left panel on every
+  row, and the e2e suite on rows and header (both failed on the old
+  code).
 
 ## Not in this plan
 

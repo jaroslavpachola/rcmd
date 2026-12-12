@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.73.2 - 2026-12-12
+
+- **The brief listing has a line between its columns.** With two or
+  more columns, a column of directories - each name starting with its
+  `/` - ran straight into the next with one space between, hard to
+  read as two columns. A vertical line now runs between them, header
+  included, as in mc.
+
 ## 4.73.1 - 2026-12-12
 
 - **The sort order list takes mc's letters.** In the list F9 s opens,

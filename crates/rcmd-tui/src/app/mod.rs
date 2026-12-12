@@ -1833,6 +1833,35 @@ mod tests {
         assert_eq!(app.panels[app.active].sort_key, SortKey::Size);
     }
 
+    /// The brief listing's columns have a line between them, as mc's
+    /// do: a column of directories, each with its leading `/`, ran into
+    /// the next with one space between.
+    #[test]
+    fn brief_columns_have_a_line_between_them() {
+        use ratatui::backend::TestBackend;
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..40 {
+            std::fs::create_dir(dir.path().join(format!("dir{i:02}"))).unwrap();
+        }
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        app.panels[Side::Left].list_mode = ListMode::Brief;
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| -> String { (0..40).map(|x| buffer[(x, y)].symbol()).collect() };
+        // the left panel's border is at 0 and 39: a line between the
+        // two name columns is a third one, inside, on every row
+        let screen: Vec<String> = (0..24).map(row).collect();
+        let body: Vec<&String> = screen.iter().filter(|l| l.contains("/dir")).collect();
+        assert!(body.len() > 5, "{screen:#?}");
+        for line in body {
+            let inner: String = line.chars().skip(1).take(38).collect();
+            assert!(inner.contains('│'), "no line between the columns: {line:?}");
+        }
+    }
+
     /// A frame is owed when something changed or moves, or when the
     /// idle one is due - and not otherwise.
     #[test]
