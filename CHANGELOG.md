@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.74.3 - 2026-12-12
+
+- **A long name keeps its end.** A file name too long for its column
+  was cut off at the end, which is where names that start alike
+  differ: two bank statements named by the time they were made, or a
+  file and its `(1)` copy, read the same, and the extension was gone.
+  Now the middle gives way, as in mc: `Vypis_Jan Novak S~20261212172615.zip`.
+  The full, long, brief and user-defined listings all do it.
+
 ## 4.74.2 - 2026-12-12
 
 - **Moving a hotlist entry can no longer lose it.** `m` in the hotlist

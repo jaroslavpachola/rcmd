@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -529,6 +529,22 @@ comes up in use.
   when unset; the settings tests read it from `[window]`, overlay it
   and leave it out of a sparse window.toml. The window has no e2e
   suite.
+
+- **D7.6 a long name loses its end** [run] - DONE (2026-12-12,
+  4.74.3). The full and long listings let the table clip the name at
+  its column's end, the brief one took the first characters, the user
+  format cut with `fit`: names alike at the start and different near
+  the end (statements stamped with the time, `x.csv` and `x(1).csv`)
+  read the same and lost their extension. mc cuts the middle with a
+  `~`. ui/panel.rs `squeeze` keeps the start and the end in cells
+  (wide characters as two), and the table's name column is now
+  measured - the panel's width less the fixed columns and their gaps,
+  less the git mark's cell - so each listing squeezes to what it
+  has. Tests: a unit test draws two such names at 120x30, full and
+  brief, and finds both ends and a `~` (cut at the end on the old
+  code); squeeze is held to whole names, both ends, wide characters
+  and widths 0 and 1; the e2e suite finds the same in both listings
+  (failed on the old code).
 
 ## Not in this plan
 

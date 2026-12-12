@@ -4888,6 +4888,29 @@ def test_plain_copy_keeps_the_mode():
     s.quit()
     shutil.rmtree(root)
 
+def test_long_names_keep_their_end():
+    """A name too long for its column keeps its start and its end with
+    a ~ between, as mc draws it: cut at the end, two names differing
+    only near the end - a timestamp, the extension - read the same."""
+    root, play, home = sandbox()
+    for stamp in ("172615", "172715"):
+        open(os.path.join(play, "Vypis_Jan Novak Svoboda_20261212%s.zip" % stamp), "w").close()
+    s = Session(play, home)
+    wait_for(s, "Vypis")
+
+    def rows():
+        return [ln[:COLS // 2] for ln in s.screen().split("\n") if "Vypis" in ln[:COLS // 2]]
+
+    check("long names: the full listing keeps the end",
+          len(rows()) == 2 and all("~" in r and "15.zip" in r for r in rows())
+          and "2615.zip" in rows()[0] and "2715.zip" in rows()[1], rows())
+    s.keys(b"\x1b[20~", b"b", wait=STEP)
+    wait_until(s, lambda: "Name" in s.screen() and "│" in s.screen().split("\n")[1][1:COLS // 2 - 1])
+    check("long names: so does the brief one",
+          len(rows()) == 2 and all("~" in r and "15.zip" in r for r in rows()), rows())
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8733,6 +8756,7 @@ TESTS = [
         test_sort_order_dialog,
         test_brief_columns_have_a_line,
         test_plain_copy_keeps_the_mode,
+        test_long_names_keep_their_end,
         test_overwrite,
         test_copyform,
         test_copysafety,

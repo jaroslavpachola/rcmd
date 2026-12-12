@@ -1925,6 +1925,43 @@ mod tests {
         assert_eq!(labels(&app.config.hotlist[1].entries), ["deep", "one"]);
     }
 
+    /// A name too long for its column keeps its start and its end with
+    /// a `~` between, as mc draws it: cut at the end, two statements
+    /// whose names differ only near the end - the time, the extension -
+    /// read the same.
+    #[test]
+    fn a_long_name_keeps_its_end() {
+        use ratatui::backend::TestBackend;
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "Vypis_Jan Novak Svoboda_20261212172615.zip",
+            "Vypis_Jan Novak Svoboda_20261212172715.zip",
+        ];
+        for name in names {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        for brief in [false, true] {
+            let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+            if brief {
+                app.panels[Side::Left].list_mode = ListMode::Brief;
+            }
+            let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 30)).unwrap();
+            terminal
+                .draw(|frame| crate::ui::draw(frame, &mut app))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let rows: Vec<String> = (0..30)
+                .map(|y| (0..60).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+                .filter(|l| l.contains("Vypis"))
+                .collect();
+            assert_eq!(rows.len(), 2, "{rows:#?}");
+            assert_ne!(rows[0], rows[1], "the two read the same (brief {brief})");
+            for row in &rows {
+                assert!(row.contains('~') && row.contains("15.zip"), "{row:?}");
+            }
+        }
+    }
+
     /// A frame is owed when something changed or moves, or when the
     /// idle one is due - and not otherwise.
     #[test]

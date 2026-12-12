@@ -323,7 +323,18 @@ pub(super) fn draw_panel(
         offset = panel.cursor + 1 - shown;
     }
     offset = offset.min(len.saturating_sub(shown));
+    // the name column is what the fixed ones leave, one cell of space
+    // between each two
+    let fixed: u16 = constraints
+        .iter()
+        .map(|c| match c {
+            Constraint::Length(n) => *n,
+            _ => 0,
+        })
+        .sum();
+    let gaps = constraints.len().saturating_sub(1) as u16;
     let look = Look {
+        name_width: listing.width.saturating_sub(fixed + gaps) as usize,
         mode: panel.list_mode,
         remote: !panel.owners_are_local(),
         charset: panel.charset,
@@ -466,6 +477,46 @@ pub(super) fn fit(text: &str, width: usize, right: bool) -> String {
     }
 }
 
+/// A name in at most `width` cells: whole if it fits, else its start
+/// and its end with a `~` between, as mc draws one - the end is where
+/// names that start alike differ (a date, a number, the extension),
+/// and cutting it off made them read the same. Cells, not characters.
+pub(super) fn squeeze(name: &str, width: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if name.width() <= width {
+        return name.to_string();
+    }
+    if width < 2 {
+        return fit(name, width, false);
+    }
+    // the end gets half of what is left after the `~`, the start the rest
+    let tail_room = (width - 1) / 2;
+    let head_room = width - 1 - tail_room;
+    let mut tail: Vec<char> = Vec::new();
+    let mut used = 0;
+    for c in name.chars().rev() {
+        let w = c.width().unwrap_or(0);
+        if used + w > tail_room {
+            break;
+        }
+        used += w;
+        tail.push(c);
+    }
+    let mut head = String::new();
+    let mut used = 0;
+    for c in name.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w > head_room {
+            break;
+        }
+        used += w;
+        head.push(c);
+    }
+    head.push('~');
+    head.extend(tail.into_iter().rev());
+    head
+}
+
 /// MC's user-defined listing: the panel draws whatever `listing_format`
 /// asks for. A repeat count lays the field set out several times side by
 /// side, filled column by column like the brief listing, so Down is
@@ -551,6 +602,9 @@ fn draw_user_columns(
                         {
                             let mark = status.marks.get(&entry.name).copied();
                             text = format!("{}{text}", mark.unwrap_or(' '));
+                        }
+                        if *field == Field::Name {
+                            text = squeeze(&text, width);
                         }
                         fit(&text, width, field.right_aligned())
                     }
@@ -709,8 +763,8 @@ fn draw_brief_columns(
                         Some(mark) => format!("{}{marker}{name}", mark.unwrap_or(' ')),
                         None => format!("{marker}{name}"),
                     };
-                    let text: String = text.chars().take(width).collect();
-                    spans.push(Span::styled(format!("{text:<width$}"), style));
+                    let text = squeeze(&text, width);
+                    spans.push(Span::styled(fit(&text, width, false), style));
                 }
             }
             spans.extend(line(col));
@@ -931,6 +985,8 @@ const KIND_MIN_WIDTH: u16 = 16 + 1 + KIND_WIDTH + 1 + 7 + 1 + 12;
 /// How a panel shows every row of its listing.
 struct Look {
     mode: ListMode,
+    /// Cells the name column has, for [`squeeze`].
+    name_width: usize,
     /// Owners are numbers on another machine: shown as numbers.
     remote: bool,
     charset: Option<&'static rcmd_core::charset::Encoding>,
@@ -951,6 +1007,7 @@ fn entry_row(
     marked: bool,
     under_cursor: bool,
     &Look {
+        name_width,
         mode,
         remote,
         charset,
@@ -970,6 +1027,11 @@ fn entry_row(
     let name_text = format!(
         "{marker}{}",
         rcmd_core::charset::decode_name(&entry.name, charset)
+    );
+    // the git mark takes a cell of the column
+    let name_text = squeeze(
+        &name_text,
+        name_width.saturating_sub(usize::from(git.is_some())),
     );
     let name_cell = match git {
         None => Cell::from(name_text),
@@ -1477,4 +1539,26 @@ pub(crate) fn abbrev_home(path: &std::path::Path) -> String {
         };
     }
     path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unicode_width::UnicodeWidthStr;
+
+    /// mc's squeeze: whole when it fits, else the start and the end with
+    /// a `~` between, in exactly the cells given - wide characters
+    /// counted as the two they take.
+    #[test]
+    fn squeeze_keeps_both_ends() {
+        assert_eq!(squeeze("short.txt", 20), "short.txt");
+        assert_eq!(squeeze("abcdefghij.zip", 9), "abcd~.zip");
+        let wide = squeeze("日本語のファイル名.txt", 10);
+        assert!(
+            wide.width() <= 10 && wide.contains('~') && wide.ends_with(".txt"),
+            "{wide}"
+        );
+        assert_eq!(squeeze("abc", 1), "a");
+        assert_eq!(squeeze("abc", 0), "");
+    }
 }
