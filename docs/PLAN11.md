@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -109,7 +109,16 @@ Each a patch release with its failing-first test.
   file or a file in a shut or unreadable directory (NotFound on the
   old code); the e2e suite's fish test F5s over a file in a 0333
   directory on the server and finds the question and the file kept.
-- **D1.5 the terminal title carries raw names** [read].
+- **D1.5 the terminal title carries raw names** [run] - DONE
+  (2026-12-12, 4.74.5). `App::title` now drops `is_control()`
+  characters and the bidi embeddings, overrides and isolates
+  (U+202A-202E, U+2066-2069) from the place, so the terminal's
+  `SetTitle` and the window's title both get it clean. Tests: a unit
+  test names a directory with BEL, an OSC 52 and U+202E and finds the
+  title free of them with the rest kept (raw on the old code); the
+  e2e suite enters such a directory and finds the whole name inside
+  one title sequence and no OSC 52 in the output (failed on the old
+  code). The original note:
   app/mod.rs:1297 builds the title from `display_path()` and
   app/mod.rs:1331 writes it with `SetTitle`, which escapes nothing;
   `terminal_title` is on by default. A directory named with BEL and an

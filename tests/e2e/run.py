@@ -4911,6 +4911,29 @@ def test_long_names_keep_their_end():
     s.quit()
     shutil.rmtree(root)
 
+def test_title_carries_no_escapes():
+    """A directory named with a BEL and an OSC in it - a tarball's, a
+    server's - went into the terminal title raw: the BEL ended the
+    title and the escape after it was the terminal's to obey (an OSC 52
+    sets the clipboard). The title now drops control characters
+    (PLAN11 D1.5)."""
+    root, play, home = sandbox()
+    name = "x\x07\x1b]52;c;aGk=\x07tail"
+    os.mkdir(os.path.join(play, name))
+    s = Session(play, home)
+    wait_for(s, "tail")
+    s.buf = b""
+    s.keys(DOWN, b"\r", wait=STEP * 2)
+    wait_until(s, lambda: b"\x1b]0;" in s.buf and b"tail" in s.buf.split(b"\x1b]0;")[-1])
+    titles = [t.split(b"\x07")[0] for t in s.buf.split(b"\x1b]0;")[1:]]
+    last = titles[-1] if titles else b""
+    check("title: the whole name is in the title", b"tail" in last, titles)
+    check("title: no escape inside it", b"\x1b" not in last, titles)
+    check("title: no OSC 52 reaches the terminal",
+          b"\x1b]52;" not in s.buf, s.buf[-300:])
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8778,6 +8801,7 @@ TESTS = [
         test_brief_columns_have_a_line,
         test_plain_copy_keeps_the_mode,
         test_long_names_keep_their_end,
+        test_title_carries_no_escapes,
         test_overwrite,
         test_copyform,
         test_copysafety,

@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.74.5 - 2026-12-12
+
+- **A directory's name can no longer send commands to your terminal.**
+  rcmd puts the current directory in the terminal's title, and wrote
+  it out exactly as named. A directory whose name holds a bell and an
+  escape sequence - one unpacked from someone's archive, or on a
+  server - ended the title early, and the terminal then obeyed the
+  rest: it could, for one, overwrite your clipboard. Control
+  characters and the Unicode direction overrides are now left out of
+  the title, in the terminal and the window alike.
+
 ## 4.74.4 - 2026-12-12
 
 - **A copy asks when it cannot tell whether the target is there.** Before

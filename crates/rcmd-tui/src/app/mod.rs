@@ -1297,8 +1297,18 @@ impl App {
     /// What the window or terminal title says: the program, and where
     /// the active panel is - and while jobs run, how far along they are,
     /// which is what a title is looked at for from another window.
+    ///
+    /// A name is anyone's - a tarball's, a server's - and the terminal
+    /// gets the title raw, so control characters are dropped: a BEL
+    /// ended the title and an escape after it was obeyed (an OSC 52
+    /// sets the clipboard). The bidi overrides go too, which would turn
+    /// the rest of it around.
     pub fn title(&self) -> String {
-        let place = self.panels[self.active].display_path();
+        let place: String = self.panels[self.active]
+            .display_path()
+            .chars()
+            .filter(|&c| !c.is_control() && !is_bidi_override(c))
+            .collect();
         match self.jobs_percent() {
             Some(pct) => format!("[{pct}%] rcmd - {place}"),
             None => format!("rcmd - {place}"),
@@ -1740,6 +1750,12 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// The Unicode controls that reorder the text after them: the
+/// embeddings, overrides and isolates (U+202A-202E, U+2066-2069).
+fn is_bidi_override(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1960,6 +1976,27 @@ mod tests {
                 assert!(row.contains('~') && row.contains("15.zip"), "{row:?}");
             }
         }
+    }
+
+    /// The title is written to the terminal raw, so a name with a BEL
+    /// and an escape in it ended it early and the rest was the
+    /// terminal's to obey - an OSC 52 sets the clipboard. Control
+    /// characters and the bidi overrides stay out of it (PLAN11 D1.5).
+    #[test]
+    fn the_title_carries_no_control_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let evil = dir.path().join("x\u{7}\u{1b}]52;c;aGk=\u{7}\u{202e}tail");
+        std::fs::create_dir(&evil).unwrap();
+        let app = app_in(dir.path(), &[evil]);
+        let title = app.title();
+        assert!(
+            title.contains("tail") && title.contains("52;c;aGk="),
+            "{title:?}"
+        );
+        assert!(
+            !title.chars().any(|c| c.is_control() || c == '\u{202e}'),
+            "{title:?}"
+        );
     }
 
     /// A frame is owed when something changed or moves, or when the
