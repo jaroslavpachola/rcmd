@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.72.3 - 2026-12-12
+
+- **Overwriting a file on a server can no longer lose both copies.** A
+  copy over a file that is already there - on an FTP or SFTP server,
+  in a container, through rclone - is written under a hidden name and
+  put in place at the end. rcmd deleted the old file first, and when
+  the server then refused to rename the new one into its place, it
+  deleted the new one too: both were gone. The new copy now goes in
+  over the old one where the server allows it, or with the old one
+  moved aside first; when the server will not take it at all, the old
+  file is put back, the copy is removed, and the error is asked about.
+
 ## 4.72.2 - 2026-12-12
 
 - **Adding to a zip on a full disk leaves the zip as it was.** Packing

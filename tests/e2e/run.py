@@ -2924,7 +2924,8 @@ def test_pack_failed_finish_keeps_the_archive():
 def test_ftp_failed_transfer_keeps_the_source():
     """A move whose transfer the server fails is not a move: a STOR that
     ends 452 (no room) and a RETR that ends 426 (aborted) ask about the
-    error, and the file they were moving is still there (PLAN11 D1.1)."""
+    error, and the file they were moving is still there (PLAN11 D1.1).
+    An overwrite whose copy will not go in keeps the old file (D1.3)."""
     root, play, home = sandbox()
     remote = os.path.join(root, "remote")
     os.makedirs(remote)
@@ -2959,6 +2960,25 @@ def test_ftp_failed_transfer_keeps_the_source():
         check("ftp fail: no half file is left on the server",
               not os.path.exists(os.path.join(remote, "full-report.txt")),
               os.listdir(remote))
+
+        # F5 over a file there, the new copy refused its place: the old
+        # one stays and the copy is gone (PLAN11 D1.3)
+        open(os.path.join(play, "stuck-notes.txt"), "w").write("new\n")
+        open(os.path.join(remote, "stuck-notes.txt"), "w").write("old\n")
+        s.send(b"\x12", wait=STEP)           # reload: stuck-notes.txt
+        s.send(b"\x13stuck-n\r", wait=STEP)
+        s.keys(F5, f"\x15ftp://tester@127.0.0.1:{port}/\r".encode(), wait=STEP * 2)
+        check("ftp fail: the overwrite is asked", wait_for(s, "Overwrite"), s.screen())
+        s.send(b"\r", wait=STEP * 2)         # Overwrite is the default
+        check("ftp fail: a refused rename is asked about",
+              wait_for(s, "Skip all") and "550" in s.screen(), s.screen())
+        s.send(b"\x1b", wait=STEP * 2)
+        check("ftp fail: the old file on the server is kept",
+              wait_until(s, lambda: os.path.isfile(os.path.join(remote, "stuck-notes.txt")))
+              and open(os.path.join(remote, "stuck-notes.txt")).read() == "old\n",
+              os.listdir(remote))
+        check("ftp fail: nothing staged is left beside it",
+              not [n for n in os.listdir(remote) if ".rcmd-" in n], os.listdir(remote))
 
         # F6 down from a server that aborts the download
         s.send(b"\t", wait=STEP)             # -> the remote panel

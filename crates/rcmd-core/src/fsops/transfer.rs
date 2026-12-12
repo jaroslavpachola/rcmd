@@ -480,12 +480,7 @@ fn try_transfer_file(
         return copied;
     }
     if staged {
-        // not every server renames over a name that is taken
-        let _ = writer.remove_file(dst);
-        if let Err(err) = writer.rename(&written, dst) {
-            let _ = writer.remove_file(&written);
-            return Err(CopyErr::Io(err));
-        }
+        put_staged(writer, &written, dst).map_err(CopyErr::Io)?;
     }
     // an appended-to file is the target with more in it, not a copy
     if fresh {
@@ -504,6 +499,54 @@ fn try_transfer_file(
         verify_fs(way.from, src, way.to, dst).map_err(CopyErr::Io)?;
     }
     Ok(())
+}
+
+/// Put a complete staged copy in the place of the file it replaces,
+/// never leaving neither. Renamed straight over it where the far side
+/// allows that; not every server renames onto a name that is taken, so
+/// failing that the old file moves aside, the copy goes in, and only
+/// then is the old one deleted. If the copy will not go in, the old
+/// file comes back and the copy is removed: the overwrite failed and
+/// nothing is lost. Only if the old file cannot come back either is
+/// the copy left where it is, under its staging name, and the error
+/// says where.
+fn put_staged(writer: &dyn FsWrite, written: &Path, dst: &Path) -> io::Result<()> {
+    let Err(over) = writer.rename(written, dst) else {
+        return Ok(());
+    };
+    let aside = aside_name(dst);
+    if writer.rename(dst, &aside).is_err() {
+        // nothing has moved: the old file is in place, as it was
+        let _ = writer.remove_file(written);
+        return Err(over);
+    }
+    match writer.rename(written, dst) {
+        Ok(()) => {
+            let _ = writer.remove_file(&aside);
+            Ok(())
+        }
+        Err(err) => match writer.rename(&aside, dst) {
+            Ok(()) => {
+                let _ = writer.remove_file(written);
+                Err(err)
+            }
+            Err(_) => Err(io::Error::new(
+                err.kind(),
+                format!(
+                    "{err}; the old file is at {} and the new one at {}",
+                    aside.display(),
+                    written.display()
+                ),
+            )),
+        },
+    }
+}
+
+/// A hidden name beside `dst` for the file a staged copy replaces, while
+/// the copy goes in.
+fn aside_name(dst: &Path) -> PathBuf {
+    let name = dst.file_name().unwrap_or_default().to_string_lossy();
+    dst.with_file_name(format!(".{name}.rcmd-old-{}", std::process::id()))
 }
 
 /// A hidden name beside `dst` for a provider copy to be staged under.

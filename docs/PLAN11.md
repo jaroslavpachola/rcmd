@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -68,7 +68,20 @@ Each a patch release with its failing-first test.
   fsops/pack.rs:86: `zip.finish()`'s error is reported and then the
   temp is renamed over the original anyway. A failed finish is a
   failed pack: remove the temp, keep the original.
-- **D1.3 a remote overwrite can lose both files** [read].
+- **D1.3 a remote overwrite can lose both files** [read] - DONE
+  (2026-12-12, 4.72.3). `put_staged` renames the copy over the old
+  file; failing that it moves the old one aside (`.NAME.rcmd-old-PID`),
+  renames the copy in and deletes the old one; if the copy still will
+  not go in, the old file comes back and the copy is removed, and only
+  if that fails too are both left, under names the error gives. One
+  step safer than the plan's "unlink dst and retry": a server that
+  refuses every rename keeps the old file. Tests: a unit test with a
+  `PickyRename` destination (renames onto free names only; none at
+  all; none of the staged copy) finds the new file in place, or the
+  old one, and nothing beside it - the second failed on the old code;
+  ftp_server.py refuses a staged upload's RNTO onto `stuck-*`, and the
+  e2e suite's F5 over such a file finds the old one kept (lost on the
+  old code).
   fsops/transfer.rs:482: `remove_file(dst)`, then `rename(written,
   dst)`, and on a failed rename `remove_file(written)` too. Rename
   first; unlink dst and retry only if that fails; never delete

@@ -9,10 +9,13 @@ MFMT, SITE CHMOD, QUIT. One thread per control connection.
 Two names fail on purpose, as a real server does now and then: a RETR of
 a file named abort-* sends half of it and ends 426 (aborted), and a STOR
 to a name starting full- keeps half of what came and ends 452 (no room).
+And a rename of a staged upload (.NAME.rcmd-PID) onto a name starting
+stuck- ends 550, whether or not that name is taken.
 
 Usage: ftp_server.py ROOT [PORT]   - prints "READY <port>" on stdout.
 """
 import os
+import re
 import socket
 import stat
 import sys
@@ -221,8 +224,14 @@ class Session(threading.Thread):
             self.rename_from = self.local(arg)
             self.send("350 Ready for RNTO")
         elif verb == "RNTO":
+            target = self.local(arg)
+            source = os.path.basename(self.rename_from or "")
+            if (os.path.basename(target or "").startswith("stuck-")
+                    and re.fullmatch(r"\..*\.rcmd-\d+", source)):
+                self.send("550 Cannot rename")
+                return True
             try:
-                os.rename(self.rename_from, self.local(arg))
+                os.rename(self.rename_from, target)
                 self.send("250 Renamed")
             except OSError:
                 self.send("550 Cannot rename")

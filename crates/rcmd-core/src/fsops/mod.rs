@@ -1724,6 +1724,129 @@ mod tests {
         assert_eq!(fs::read(out.join("big.bin")).unwrap(), body);
     }
 
+    /// A destination whose rename is picky, as servers' are: some will
+    /// not rename over a name that is taken, some will not rename at all.
+    struct PickyRename {
+        refuses: fn(&Path, &Path) -> bool,
+    }
+
+    impl FsProvider for PickyRename {
+        fn read_dir(&self, dir: &Path) -> io::Result<Vec<crate::entry::Entry>> {
+            crate::vfs::LocalFs.read_dir(dir)
+        }
+        fn stat(&self, path: &Path) -> io::Result<crate::entry::Entry> {
+            crate::vfs::LocalFs.stat(path)
+        }
+        fn open_read(&self, path: &Path) -> io::Result<Box<dyn Read + Send>> {
+            crate::vfs::LocalFs.open_read(path)
+        }
+        fn writer(&self) -> Option<&dyn crate::vfs::FsWrite> {
+            Some(self)
+        }
+    }
+
+    impl crate::vfs::FsWrite for PickyRename {
+        fn mkdir(&self, dir: &Path) -> io::Result<()> {
+            fs::create_dir(dir)
+        }
+        fn remove_file(&self, path: &Path) -> io::Result<()> {
+            fs::remove_file(path)
+        }
+        fn remove_dir(&self, dir: &Path) -> io::Result<()> {
+            fs::remove_dir(dir)
+        }
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            match (self.refuses)(from, to) {
+                true => Err(io::Error::new(io::ErrorKind::PermissionDenied, "550 no")),
+                false => fs::rename(from, to),
+            }
+        }
+        fn open_write(&self, path: &Path) -> io::Result<Box<dyn Write + Send>> {
+            Ok(Box::new(fs::File::create(path)?))
+        }
+        fn set_mode(&self, _: &Path, _: u32) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_owner(&self, _: &Path, _: Option<u32>, _: Option<u32>) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_mtime(&self, _: &Path, _: SystemTime) -> io::Result<()> {
+            Ok(())
+        }
+        fn symlink(&self, _: &Path, _: &Path) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Overwrite `target` with "new" through a destination with this
+    /// rename, answering Overwrite and then Skip to any error.
+    fn overwrite_through(refuses: fn(&Path, &Path) -> bool) -> (tempfile::TempDir, Outcome) {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let out = tmp.path().join("out");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        fs::write(src.join("target"), b"new").unwrap();
+        fs::write(out.join("target"), b"old").unwrap();
+        let res = run(
+            spawn_transfer(
+                Arc::new(crate::vfs::LocalFs),
+                vec![src.join("target")],
+                Arc::new(PickyRename { refuses }),
+                out,
+                Carry::Copy,
+                TransferOpts::default(),
+                None,
+            ),
+            vec![Reply::Overwrite, Reply::Skip],
+        );
+        (tmp, res)
+    }
+
+    /// A staged overwrite puts the new file in place without ever
+    /// leaving neither: a server that will not rename over a taken
+    /// name gets the old one moved aside first, and one that will not
+    /// rename at all keeps the old file (PLAN11 D1.3).
+    #[test]
+    fn a_provider_overwrite_never_loses_both_files() {
+        // renames onto a free name only
+        let (tmp, res) = overwrite_through(|_, to| to.exists());
+        let out = tmp.path().join("out");
+        assert!(!res.aborted && res.skipped == 0, "{:?}", res.asks);
+        assert_eq!(fs::read(out.join("target")).unwrap(), b"new");
+        assert_eq!(
+            fs::read_dir(&out).unwrap().count(),
+            1,
+            "something left beside it"
+        );
+
+        // no renames at all: the copy fails, the old file stays
+        let (tmp, res) = overwrite_through(|_, _| true);
+        let out = tmp.path().join("out");
+        assert_eq!(res.skipped, 1, "{:?}", res.asks);
+        assert_eq!(fs::read(out.join("target")).unwrap(), b"old");
+        assert_eq!(
+            fs::read_dir(&out).unwrap().count(),
+            1,
+            "something left beside it"
+        );
+
+        // the staged file will not go in even onto a free name, but the
+        // old one moves aside: it comes back
+        let (tmp, res) = overwrite_through(|from, _| {
+            from.file_name().unwrap().to_string_lossy()
+                == format!(".target.rcmd-{}", std::process::id())
+        });
+        let out = tmp.path().join("out");
+        assert_eq!(res.skipped, 1, "{:?}", res.asks);
+        assert_eq!(fs::read(out.join("target")).unwrap(), b"old");
+        assert_eq!(
+            fs::read_dir(&out).unwrap().count(),
+            1,
+            "something left beside it"
+        );
+    }
+
     /// ...and a provider overwrite that fails keeps the old file, as a
     /// local one does now.
     #[test]
