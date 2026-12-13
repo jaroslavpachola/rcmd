@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.75.10 - 2026-12-13
+
+- **fish works as the subshell on macOS.** rcmd's prompt hook for fish
+  reported the directory through `/proc`, which macOS does not have,
+  so there fish never seemed to reach its prompt and every command
+  waited. The hook now writes to its channel directly, as the bash and
+  zsh ones do.
+
 ## 4.75.9 - 2026-12-13
 
 - **Odd directory names no longer lose the shell and the panels each

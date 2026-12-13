@@ -714,10 +714,11 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
             Some(dir)
         }
         Kind::Fish => {
-            // fish redirects can't name arbitrary fds; /proc can
+            // `>&27` names the fd itself: macOS has no /proc to reach it
+            // through, and fish takes any fd number (PLAN11 D2.2)
             command.arg("-C").arg(format!(
                 "function __rcmd_cwd --on-event fish_prompt; \
-                 builtin printf '%s\\0' $PWD > /proc/self/fd/{CTL_FD}; end"
+                 builtin printf '%s\\0' $PWD >&{CTL_FD}; end"
             ));
             None
         }
@@ -1148,6 +1149,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// fish's hook wrote through /proc/self/fd/27, and macOS has no
+    /// /proc: fish there had no hook, and every command waited for a
+    /// prompt message that never came. The fd is named directly
+    /// (PLAN11 D2.2); the hook still reports where /proc is.
+    #[test]
+    fn the_fish_hook_needs_no_proc() {
+        let (_, command) = build_command("fish", Kind::Fish).unwrap();
+        let args: Vec<String> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.iter().any(|a| a.contains("/proc")), "{args:?}");
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(mut sub) = spawn_with("fish", tmp.path()) else {
+            return;
+        };
+        assert!(
+            wait_until(&mut sub, false, 20, |s| s.ready()),
+            "no prompt message"
+        );
+        assert_eq!(
+            sub.cwd().canonicalize().unwrap(),
+            tmp.path().canonicalize().unwrap()
+        );
     }
 
     #[test]
