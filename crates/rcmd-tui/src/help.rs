@@ -487,6 +487,7 @@ const TEXT: &[&str] = &[
     "  cd -            back to the panel's previous directory; a relative",
     "                  cd that misses here also tries $CDPATH",
     "  %f %d %D %t     expand on the command line, as in MC (%% = percent)",
+    "                  - refused on a panel in an archive or on a server",
     "  Tab / M-Tab     complete: a command from $PATH as the first word,",
     "                  a path after it, $NAME and ~user anywhere; several",
     "                  candidates open a list to pick from",

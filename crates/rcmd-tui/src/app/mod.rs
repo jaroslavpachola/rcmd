@@ -184,7 +184,7 @@ use du::{DuJob, DuNext};
 pub use editor::*;
 pub use forms::*;
 pub use jobs::*;
-pub use macros::{Expanded, Macros, expand_template};
+pub use macros::{Expanded, Macros, expand_template, names_other_panel};
 pub use menus::*;
 pub use side::Side;
 pub use term::*;
@@ -1997,6 +1997,71 @@ mod tests {
             !title.chars().any(|c| c.is_control() || c == '\u{202e}'),
             "{title:?}"
         );
+    }
+
+    /// A command runs on this machine, but on a panel inside an archive
+    /// `%f` named the member, so `rm %f` took a local file of the same
+    /// name, and `%D` of a panel that is not local was `$HOME`. Such
+    /// commands are refused, as mc refuses them (PLAN11 D1.7).
+    #[test]
+    fn commands_are_refused_on_a_panel_that_is_not_local() {
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("README"), "keep me").unwrap();
+        let mut tar = tar::Builder::new(std::fs::File::create(dir.path().join("a.tar")).unwrap());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "README", &b"inner"[..])
+            .unwrap();
+        tar.finish().unwrap();
+        drop(tar);
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        let run = |app: &mut App, line: &str| {
+            app.cmdline.set_line(line);
+            app.on_key(key(KeyCode::Enter));
+            app.take_exec()
+        };
+
+        // the other panel in the archive: what names it is refused, what
+        // names only this one runs
+        app.active = Side::Right;
+        app.panels[Side::Right].select_name(std::ffi::OsStr::new("a.tar"));
+        app.on_key(key(KeyCode::Enter));
+        assert!(app.panels[Side::Right].archive.is_some());
+        app.active = Side::Left;
+        app.panels[Side::Left].select_name(std::ffi::OsStr::new("README"));
+        assert!(run(&mut app, "cp %f %D").is_none());
+        assert!(
+            app.status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("not local")
+        );
+        assert!(matches!(run(&mut app, "wc %f"), Some(Exec::Command(c)) if c == "wc README"));
+
+        // this panel in the archive: nothing runs, from the command line,
+        // the user menu's way or C-g
+        app.active = Side::Right;
+        app.panels[Side::Right].select_name(std::ffi::OsStr::new("README"));
+        app.status = None;
+        assert!(run(&mut app, "rm %f").is_none());
+        assert!(
+            app.status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("not local")
+        );
+        app.run_macro_command("rm %f", false);
+        assert!(app.take_exec().is_none());
+        app.run_apply("rm %f");
+        assert!(app.take_exec().is_none());
+        // cd and the calculator still work there
+        app.cmdline.set_line("= 1+2");
+        app.on_key(key(KeyCode::Enter));
+        assert!(app.status.as_deref().unwrap_or_default().contains("= 3"));
+        assert!(dir.path().join("README").exists());
     }
 
     /// A frame is owed when something changed or moves, or when the

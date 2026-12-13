@@ -857,6 +857,9 @@ with mcedit - rcmd's editor writes it too), `%%` a literal percent, and
 `%{Some question}` **asks** before the command runs, putting the answer
 in unquoted, which is how options get passed. Anything else is left
 alone, so `printf '%%s'` needs its percent doubled like everywhere else.
+Commands run on this machine, so none runs while the panel is inside an
+archive or on a server, and the other panel's macros are refused while
+that one is: the names there are not this machine's (mc refuses the same).
 
 **File properties**: the info panel (Ctrl+X i) turns the other panel
 into a live stat display of the file under the cursor - type, size,

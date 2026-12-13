@@ -1055,6 +1055,9 @@ impl App {
     /// Run a command template: expanded if it can be, asked about first
     /// if it carries a `%{question}`.
     pub(super) fn run_macro_command(&mut self, template: &str, quiet: bool) {
+        if self.refuse_off_machine(template) {
+            return;
+        }
         match self.expand_macros_asking(template) {
             Expanded::Done(cmd) => {
                 self.pending_exec = Some(match quiet {
@@ -1068,6 +1071,24 @@ impl App {
                 rest,
             } => self.ask_macro(question, before, rest, quiet),
         }
+    }
+
+    /// A command runs in a directory of this machine. On a panel that
+    /// is not one - inside an archive, on a server, the trash - the
+    /// names `%f` and the rest give are not this machine's, and `rm %f`
+    /// would take a local file that happens to share the name; `%D` of
+    /// such a panel was `$HOME`. Refused, as mc refuses them, before the
+    /// expansion spends any marks; the status line says why.
+    fn refuse_off_machine(&mut self, template: &str) -> bool {
+        let refusal = if !self.panels[self.active].is_local() {
+            " commands cannot run on a panel that is not local - cd to a local directory first "
+        } else if !self.panels[self.active.other()].is_local() && names_other_panel(template) {
+            " %F, %D, %T, %U and %S name the other panel, which is not local "
+        } else {
+            return false;
+        };
+        self.status = Some(refusal.into());
+        true
     }
 
     fn ask_macro(&mut self, question: String, before: String, rest: String, quiet: bool) {
@@ -1485,6 +1506,9 @@ impl App {
         }
         if template.contains("%{") {
             self.status = Some(" a %{question} cannot be asked once per file ".into());
+            return;
+        }
+        if self.refuse_off_machine(template) {
             return;
         }
         let panel = &self.panels[self.active];
@@ -2726,8 +2750,12 @@ impl App {
             self.do_cd(dir);
         } else {
             // MC expands its macros on the command line too; unknown
-            // percent sequences (printf "%s") are left alone
+            // percent sequences (printf "%s") are left alone. A refused
+            // line goes back where it was typed, to run after a cd.
             self.run_macro_command(&cmd, false);
+            if self.pending_exec.is_none() && self.dialog.is_none() {
+                self.cmdline.set_line(&cmd);
+            }
         }
     }
 

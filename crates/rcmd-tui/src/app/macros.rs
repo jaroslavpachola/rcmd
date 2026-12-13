@@ -77,6 +77,19 @@ pub fn expand_template(template: &str, m: &Macros) -> (Expanded, [bool; 2]) {
     (Expanded::Done(out), untag)
 }
 
+/// Whether a template names anything of the other panel - `%F`, `%D`,
+/// `%T`, `%U` or `%S` - so that the command means something only if
+/// that panel is a directory here. `%%` is a percent, not a macro.
+pub fn names_other_panel(template: &str) -> bool {
+    let mut rest = template.chars();
+    while let Some(c) = rest.next() {
+        if c == '%' && matches!(rest.next(), Some('F' | 'D' | 'T' | 'U' | 'S')) {
+            return true;
+        }
+    }
+    false
+}
+
 /// What expanding a command template produced: the finished line, or a
 /// stop at a `%{question}` whose answer the rest of the line waits on.
 pub enum Expanded {
@@ -121,6 +134,16 @@ mod tests {
         // a literal percent, and anything rcmd does not know, survive
         assert_eq!(expanded("100%% of %z"), "100% of %z");
         assert_eq!(expanded("trailing %"), "trailing %");
+    }
+
+    #[test]
+    fn the_other_panels_macros_are_told_apart() {
+        for named in ["cp %f %D", "%F", "x %T", "%U", "diff %f %S"] {
+            assert!(names_other_panel(named), "{named}");
+        }
+        for not in ["rm %f", "ls %d %t %u %s", "100%%Done", "%%F", "printf %"] {
+            assert!(!names_other_panel(not), "{not}");
+        }
     }
 
     #[test]

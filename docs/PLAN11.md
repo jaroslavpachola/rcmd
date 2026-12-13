@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -145,7 +145,15 @@ Each a patch release with its failing-first test.
   root, as editor keys. Clear readiness on any raw Enter fed, and
   check the pty's foreground process group for every kind of shell,
   not only Plain.
-- **D1.7 commands on a remote or archive panel run locally** [read].
+- **D1.7 commands on a remote or archive panel run locally** [read] -
+  DONE (2026-12-13, 4.74.6). `refuse_off_machine` in app/panel.rs
+  refuses, before the expansion spends any marks, every command from
+  `run_macro_command` (command line, F2, `[[commands]]`) and `run_apply`
+  (C-g) while the active panel is not local, and those naming the other
+  panel (`macros::names_other_panel`) while that one is not; the status
+  line says why and the command line keeps the line. Run on the old
+  code, the e2e test's `rm %f` in `a.tar` deleted the README beside it.
+  The local temp copy route was not taken: mc refuses too.
   app/panel.rs `submit_command` with `local_cwd` (panel.rs:555) and
   exec.rs:192: subshell off, the command runs in `$HOME`; on, wherever
   the shell last was - while `%f` expands to the remote or in-archive

@@ -26,8 +26,8 @@ git = ["dep:git2"]
 vendored = ["rcmd-tui-core/vendored"]
 
 [dependencies]
-rcmd-tui-core = { path = "../rcmd-core", version = "4.74.5" }
-rcmd-tui-edit = { path = "../rcmd-edit", version = "4.74.5" }
+rcmd-tui-core = { path = "../rcmd-core", version = "4.74.6" }
+rcmd-tui-edit = { path = "../rcmd-edit", version = "4.74.6" }
 anyhow.workspace = true
 ratatui.workspace = true
 unicode-width.workspace = true
@@ -42,6 +42,7 @@ tempfile.workspace = true
 git2 = { workspace = true, optional = true }
 
 [dev-dependencies]
+tar.workspace = true
 
 [lints]
 workspace = true

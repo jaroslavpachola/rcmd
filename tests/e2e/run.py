@@ -4934,6 +4934,39 @@ def test_title_carries_no_escapes():
     s.quit()
     shutil.rmtree(root)
 
+def test_commands_refused_off_this_machine():
+    """A command typed on a panel inside an archive ran here, with %f
+    the member's name, so `rm %f` took a local file that shared it; %D
+    of such a panel was $HOME. Both are refused now, as mc refuses
+    them, and the line stays on the command line (PLAN11 D1.7)."""
+    root, play, home = sandbox()
+    open(os.path.join(play, "README"), "w").write("local\n")
+    with tarfile.open(os.path.join(play, "a.tar"), "w") as t:
+        info = tarfile.TarInfo("README")
+        info.size = 6
+        t.addfile(info, io.BytesIO(b"inner\n"))
+    s = Session(play, home, args=(play, play))
+    s.send(b"\x13a.tar\r", wait=STEP * 2)      # quick search: Enter goes in
+    check("refused: in the archive", wait_for(s, "a.tar://"))
+    s.send(b"\x13READ\r", wait=STEP)
+    s.send(b"rm %f\r", wait=STEP * 3)
+    refused = wait_for(s, "not local")
+    check("refused: rm %f in an archive is refused", refused)
+    if not refused:
+        s.send(b"\r", wait=STEP * 2)            # out of the pause after it ran
+    check("refused: the local file is kept", os.path.isfile(os.path.join(play, "README")))
+    check("refused: the line is kept", "rm %f" in s.screen().split("\n")[-2], s.screen())
+    s.send(b"\x7f" * len("rm %f"), wait=STEP)   # rub it out
+    # the other panel in the archive: %D of it is refused too
+    s.send(b"\t", wait=STEP)
+    s.send(b"\x13READ\r", wait=STEP)
+    s.send(b"cp %f %D/copied\r", wait=STEP * 3)
+    check("refused: %D of an archive panel is refused",
+          wait_for(s, "name the other panel"))
+    check("refused: nothing copied", not os.path.exists(os.path.join(home, "copied")))
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8802,6 +8835,7 @@ TESTS = [
         test_plain_copy_keeps_the_mode,
         test_long_names_keep_their_end,
         test_title_carries_no_escapes,
+        test_commands_refused_off_this_machine,
         test_overwrite,
         test_copyform,
         test_copysafety,

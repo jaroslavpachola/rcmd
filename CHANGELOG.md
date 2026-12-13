@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.74.6 - 2026-12-13
+
+- **A command typed inside an archive no longer runs on your own
+  files.** Commands always run on this machine, but inside an archive
+  (or on a server, or in the trash) `%f` names a file that is in there,
+  not here. So `rm %f` on a file inside `foo.tar` deleted the file of
+  the same name next to the archive, if there was one, and `%D` of a
+  panel showing a server was your home directory. rcmd now refuses
+  these commands as mc does, and says so on the status line: on a panel
+  that is not a local directory nothing runs - typed, from the F2 menu
+  or with Ctrl+G - and `%F`, `%D`, `%T`, `%U` and `%S` are refused while
+  the other panel is not a local directory. A refused line stays on the
+  command line, to run after a `cd`.
+
 ## 4.74.5 - 2026-12-12
 
 - **A directory's name can no longer send commands to your terminal.**
