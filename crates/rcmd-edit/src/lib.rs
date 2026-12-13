@@ -335,8 +335,7 @@ impl Editor {
         // anything is written - and a missing target has nothing to
         // back up, which is not a failure to save
         if self.prefs.backup && target.exists() {
-            let backup = dir.join(format!("{name}~"));
-            std::fs::copy(&target, &backup)?;
+            write_backup(dir, &name, &target)?;
         }
         let meta = std::fs::metadata(&target).ok();
         let (tmp, file) = temp_beside(dir, &name, &target)?;
@@ -1510,6 +1509,25 @@ fn renaming_keeps(_file: &std::fs::File, _meta: &std::fs::Metadata) -> bool {
     true
 }
 
+/// `name~` beside `target`, holding what is on disk now. Made fresh and
+/// renamed into place, as the save itself is: a copy onto `name~` would
+/// write through a symlink someone put down there. A name too long to
+/// take the `~` has no backup - a save that cannot be made is worse.
+fn write_backup(dir: &Path, name: &str, target: &Path) -> io::Result<()> {
+    let backup_name = format!("{name}~");
+    if backup_name.len() > 255 {
+        return Ok(());
+    }
+    let (tmp, mut file) = temp_beside(dir, &backup_name, target)?;
+    let made = std::fs::File::open(target)
+        .and_then(|mut from| io::copy(&mut from, &mut file))
+        .and_then(|_| std::fs::rename(&tmp, dir.join(&backup_name)));
+    if made.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    made
+}
+
 /// A new file next to `target` to save into. Made fresh, never opened
 /// over something already there (which in a shared directory may be a
 /// link someone else put down), and born with the target's mode, so a
@@ -1837,6 +1855,43 @@ mod tests {
         e.insert("?");
         e.save().unwrap();
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "before!\n");
+    }
+
+    /// The backup was `fs::copy` onto `name~`, which writes through a
+    /// symlink standing there - in a shared directory, one someone else
+    /// put down to have the next save write where they chose. It is made
+    /// fresh and renamed into place now; and a name too long to take the
+    /// `~` saves without a backup rather than not at all (PLAN11 D1.20).
+    #[test]
+    fn a_backup_replaces_a_planted_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.txt");
+        std::fs::write(&path, "before\n").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "theirs\n").unwrap();
+        let backup = dir.path().join("f.txt~");
+        std::os::unix::fs::symlink(&victim, &backup).unwrap();
+        let mut e = Editor::open(&path).unwrap();
+        e.prefs.backup = true;
+        e.insert("!");
+        e.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "theirs\n");
+        assert!(!backup.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "before\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "!before\n");
+
+        let long = dir.path().join("x".repeat(255));
+        std::fs::write(&long, "one\n").unwrap();
+        let mut e = Editor::open(&long).unwrap();
+        e.prefs.backup = true;
+        e.insert("two ");
+        e.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&long).unwrap(), "two one\n");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            4,
+            "nothing left over"
+        );
     }
 
     #[test]

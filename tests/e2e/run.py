@@ -5156,6 +5156,34 @@ def test_extract_replaces_a_symlink():
           not os.path.islink(target) and open(target).read() == "from the archive\n")
     shutil.rmtree(root)
 
+def test_backup_replaces_a_planted_link():
+    """The editor's backup copied onto name~, writing through a symlink
+    someone left there; it is made fresh and renamed into place now
+    (PLAN11 D1.20)."""
+    root, play, home = sandbox()
+    cfgdir = os.path.join(home, ".config", "rcmd")
+    os.makedirs(cfgdir)
+    open(os.path.join(cfgdir, "config.toml"), "w").write("edit_backups = true\n")
+    open(os.path.join(play, "notes.txt"), "w").write("before\n")
+    victim = os.path.join(root, "victim")
+    open(victim, "w").write("theirs\n")
+    os.symlink(victim, os.path.join(play, "notes.txt~"))
+    s = Session(play, home)
+    s.send(b"\x13notes.txt", wait=STEP)
+    s.send(F4, wait=STEP * 2)
+    check("backup link: the editor opens", wait_for(s, "before"))
+    s.send(b"Z", wait=STEP)
+    s.send(F2, wait=STEP * 2)
+    s.send(F10, wait=STEP)
+    s.quit()
+    backup = os.path.join(play, "notes.txt~")
+    check("backup link: the victim is untouched", open(victim).read() == "theirs\n",
+          open(victim).read())
+    check("backup link: the backup is a file of its own",
+          not os.path.islink(backup) and open(backup).read() == "before\n")
+    check("backup link: saved", open(os.path.join(play, "notes.txt")).read() == "Zbefore\n")
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -9035,6 +9063,7 @@ TESTS = [
         test_archive_rewrite_keeps_mode,
         test_move_across_keeps_hard_links,
         test_extract_replaces_a_symlink,
+        test_backup_replaces_a_planted_link,
         test_overwrite,
         test_copyform,
         test_copysafety,

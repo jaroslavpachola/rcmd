@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.74.17 - 2026-12-13
+
+- **The editor's backup no longer writes through a link someone left
+  for it.** With backups on, saving first copied the old file onto
+  `name~`. If a symbolic link already stood at that name - in a shared
+  directory, one put there by someone else - the copy went wherever it
+  pointed. The backup is now written as a new file and renamed into
+  place, replacing any link. A file whose name is too long to take the
+  `~` is now saved without a backup, where before the save failed.
+
 ## 4.74.16 - 2026-12-13
 
 - **An FTP server can no longer make rcmd connect to your own
