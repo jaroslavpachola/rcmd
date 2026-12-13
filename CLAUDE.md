@@ -9,11 +9,14 @@ a window (`rcmd-egui`) over one application library.
   the crates, ownership, types, errors, text, concurrency, the two front
   ends, unsafe, testing. Read it before a change of any size. It was
   first drafted as a Claude Doc; this copy is the one kept up to date.
-- `docs/PLAN*.md` - the plans, one per release line. The current one is
-  **`docs/PLAN10.md`, code health**: rounds C1 to C7, each item marked
-  DONE with its date and version once shipped. C1 (the defects) is done
-  except C1.7's handling of special files; C2 (lints and hygiene) is
-  next. Its "Standing constraints" apply to every change.
+- `docs/PLAN*.md` - the plans, one per release line; the highest-numbered
+  one is current (`docs/PLAN11.md` now). Each item is marked DONE with
+  its date and version once shipped, and its "Standing constraints" apply
+  to every change.
+- `docs/MANUAL-TESTING.md` - manual walk-through paired with
+  `tests/manual/playground.sh`, for things a pty harness cannot see.
+- `docs/HANDOFF.md` - if present, a disposable snapshot for picking up
+  mid-plan (checkpoint, next queue, local environment quirks).
 - `CHANGELOG.md` - one entry per version, newest first, written for users.
 - `tests/e2e/run.py` - the end-to-end suite: the real binary in a pty.
 
@@ -51,11 +54,12 @@ text with `wait_for(s, "...")` instead.
 - **The plan item marked DONE** in the current PLAN file, with the date
   and the version, and the Status line at its top updated.
 - **Commit messages**: `summary (vX.Y.Z): what was wrong, why, what
-  changed and what the tests hold (PLAN10 C1.4)` - one long line in
+  changed and what the tests hold (PLAN11 D1.4)` - one long line in
   plain words, as `git log` shows. Changes that ship nothing to users
-  (tests, docs, plans) name their area instead - `e2e: ...`,
-  `README: ...`, `PLAN10: ...` - and bump nothing. No `Co-Authored-By`
-  or other attribution trailer: the message ends with the message.
+  (tests, docs, plans, lockfile) name their area instead - `e2e: ...`,
+  `README: ...`, `PLAN11: ...`, `deps: ...` - and bump nothing. No
+  `Co-Authored-By` or other attribution trailer: the message ends with
+  the message.
 - **Defects found on the way** go in the commit that meets them if they
   are small and in the same place, or into the plan if not.
 
@@ -71,3 +75,14 @@ text with `wait_for(s, "...")` instead.
 - Write files the user owns whole: a temp file beside it, renamed over
   (`rcmd_tui::state::write_whole`), unless that would change the file's
   owner or split its hard links (see `rcmd-edit`'s save).
+- MSRV and targets: `rcmd-core`, `rcmd-edit` and `rcmd-tui` target Rust
+  1.88 (`rcmd-egui` targets 1.95). CI builds glibc, static musl and macOS
+  on every push, so guard OS-specific `libc` calls and types with `#[cfg]`.
+- Narrow every `unsafe` block to the FFI call and put a `// SAFETY:`
+  comment above it (`undocumented_unsafe_blocks` fails CI).
+- Flush `FsWrite::open_write` writers before treating an upload as done
+  (`flush()` carries the remote verdict), treat a failed `stat` as a free
+  target only on `io::ErrorKind::NotFound`, and strip control characters
+  and bidi overrides before writing names into terminal escapes.
+- Use `App::new_in` for in-process `rcmd-tui` tests in a temp directory,
+  and never call `std::env::set_var` in tests.
