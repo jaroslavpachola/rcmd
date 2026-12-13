@@ -272,13 +272,28 @@ impl App {
                 return SubshellStep::Output(bytes);
             }
         }
-        if let Some(since) = session.cd_wait
-            && (sub.ready() || since.elapsed() > CD_WAIT)
-        {
-            session.cd_wait = None;
-            if let Some(cmd) = session.pending_cmd.take() {
-                sub.feed_command(&cmd);
-                session.awaiting = true;
+        // the command goes in at the prompt the cd brings back, however
+        // late that is (direnv, nvm, a slow `cd` function): fed before
+        // it, that late prompt would be taken for the command's own and
+        // end the session while the command still ran (PLAN11 D2.8)
+        if let Some(since) = session.cd_wait {
+            if sub.ready() {
+                session.cd_wait = None;
+                if let Some(cmd) = session.pending_cmd.take() {
+                    sub.feed_command(&cmd);
+                    session.awaiting = true;
+                }
+            } else if since.elapsed() > START_WAIT {
+                session.cd_wait = None;
+                session.finished = true;
+                if let Some(cmd) = session.pending_cmd.take() {
+                    self.pending_exec = Some(Exec::Command(cmd));
+                }
+                sub.give_up("the subshell never came back from a cd");
+                bytes.extend_from_slice(
+                    b"\r\n[rcmd: the shell never came back from the cd - running the command on its own]\r\n",
+                );
+                return SubshellStep::Output(bytes);
             }
         }
         if session.awaiting && session.cd_wait.is_none() && sub.ready() {
@@ -447,10 +462,6 @@ impl App {
 /// for it: a cold-start compinit can take a long while, and the user
 /// watches the shell boot and can Ctrl+O out.
 const START_WAIT: Duration = Duration::from_secs(30);
-
-/// How long a command typed with the subshell on waits for the shell's
-/// `cd` to the panel's directory to come back before it goes anyway.
-const CD_WAIT: Duration = Duration::from_secs(2);
 
 /// The terminal's job-control signals rcmd ignores while a command it
 /// runs has the terminal: Ctrl+C and Ctrl+Z are the command's, and

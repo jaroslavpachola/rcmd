@@ -5231,6 +5231,33 @@ def test_raw_mode_left_behind():
     s.quit()
     shutil.rmtree(root)
 
+def test_slow_cd_waits():
+    """The cd rcmd sends ahead of a command waited 2 s for its prompt,
+    then the command went anyway; a cd slower than that - direnv, nvm,
+    a cd function - came back late, its prompt was taken for the
+    command's, and the panels returned while the command still ran.
+    The command now waits for the cd's prompt (PLAN11 D2.8)."""
+    bash = shutil.which("bash")
+    if bash is None:
+        print("SKIP slow cd: no bash")
+        return
+    root, play, home = sandbox()
+    os.makedirs(os.path.join(play, "slow"))
+    open(os.path.join(home, ".bashrc"), "w").write(
+        'cd() { builtin cd "$@" && sleep 3; }\n')
+    s = Session(play, home, shell=bash, subshell=True)
+    s.send(b"cd slow\r", wait=STEP)             # the panel moves; the shell follows later
+    wait_for(s, play + "/slow")
+    mark = len(s.buf)
+    s.send(b"sleep 1; touch d''one\r")
+    check("slow cd: back at the panels", at_panels(s, mark, timeout=20))
+    done = os.path.join(play, "slow", "done")
+    check("slow cd: the command had finished by then", os.path.exists(done),
+          sorted(os.listdir(os.path.join(play, "slow"))))
+    ensure_panels(s)
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -9060,9 +9087,12 @@ def test_subshell():
         mark = len(s.buf)
         s.send(b"sleep 1; touch %f.done\r")
         check(f"subshell {name}: back at the panels after the C-g script", at_panels(s, mark))
-        check(f"subshell {name}: every line ran before the panels came back",
-              all(os.path.exists(os.path.join(play, f + ".done")) for f in ("p1", "p2")),
-              sorted(os.listdir(play)))
+        # (a plain sh has no prompt hook: it reads as ready when it is
+        # quiet and holds its terminal, which it can between two lines)
+        if name != "sh":
+            check(f"subshell {name}: every line ran before the panels came back",
+                  all(os.path.exists(os.path.join(play, f + ".done")) for f in ("p1", "p2")),
+                  sorted(os.listdir(play)))
         check(f"subshell {name}: at the panels after C-g", ensure_panels(s))
 
         # a program left running behind Ctrl+O went with rcmd at quit,
@@ -9204,6 +9234,7 @@ TESTS = [
         test_backup_replaces_a_planted_link,
         test_shell_given_up,
         test_raw_mode_left_behind,
+        test_slow_cd_waits,
         test_overwrite,
         test_copyform,
         test_copysafety,

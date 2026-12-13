@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7), D2.8 (4.75.8).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -355,7 +355,12 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   subshell.rs:485: SIGHUP takes `make` left behind Ctrl+O and `cmd &`
   jobs with it. Ask, as mc does ("The shell is still active. Quit
   anyway?").
-- **D2.8 a slow cd ends the command early** [read]. exec.rs:260,
+- **D2.8 a slow cd ends the command early** [read] - DONE (2026-12-13,
+  4.75.8). The command is fed only at the prompt the cd brings back -
+  the same as counting prompts - and `CD_WAIT` is gone; a cd with no
+  prompt for `START_WAIT` gives the shell up and queues the command
+  one-shot. e2e only: the session runs inside an App with a live
+  subshell, which the App unit tests do not have. exec.rs:260,
   `CD_WAIT` 2 s: with direnv, nvm or starship in a big repo the
   injected cd's prompt arrives late and is taken for the command's.
   Count prompts: the command is done at the prompt *after* the one the

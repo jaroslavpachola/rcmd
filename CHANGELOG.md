@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.75.8 - 2026-12-13
+
+- **A slow `cd` in your shell no longer cuts a command short.** Before
+  running a command, rcmd moves the shell to the panel's directory, and
+  waited at most two seconds for that. With direnv, nvm or a `cd`
+  function that takes longer, the command went in early, and the `cd`
+  finishing was taken for the command finishing: the panels came back
+  while it still ran. rcmd now waits for the `cd`, however long it
+  takes (giving the shell up after 30 seconds, as above).
+
 ## 4.75.7 - 2026-12-13
 
 - **Commands of several lines run as one in the shell.** Ctrl+G's
