@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.75.1 - 2026-12-13
+
+- **fish no longer hangs on a name ending in a backslash.** rcmd
+  quoted names the POSIX way, and fish reads a backslash inside single
+  quotes differently: a directory or file whose name ends in `\` left
+  fish waiting for the quote to close, and the shell behind Ctrl+O
+  hung. Names are now quoted so that sh, bash, zsh and fish all read
+  them the same.
+
 ## 4.75.0 - 2026-12-13
 
 The first of the shell-integration fixes (PLAN11 D2); the rest follow

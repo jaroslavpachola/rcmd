@@ -8875,6 +8875,7 @@ def test_subshell():
         name = os.path.basename(shell)
         root, play, home = sandbox()
         os.makedirs(os.path.join(play, "followme"))
+        os.makedirs(os.path.join(play, "back\\"))
         if name == "fish":
             # pre-create so first-run completion generation is skipped
             os.makedirs(os.path.join(home, ".local/share/fish/generated_completions"))
@@ -8936,6 +8937,19 @@ def test_subshell():
             f"subshell {name}: shell follows the panel cwd",
             wait_buf(s, b"PWD=" + play.encode(), start=mark),
         )
+
+        # a name ending in a backslash: fish read POSIX quoting's 'back\'
+        # as an unclosed quote, and the injected cd left it waiting for
+        # more (PLAN11 D2.11)
+        check(f"subshell {name}: at the panels before back\\", ensure_panels(s))
+        s.send(b"cd back\\\r", wait=STEP * 2)
+        mark = len(s.buf)
+        s.send(b"touch m''arker\r")
+        marker = os.path.join(play, "back\\", "marker")
+        check(f"subshell {name}: a command runs in a directory named back\\",
+              wait_until(s, lambda: os.path.exists(marker)), (os.listdir(play), s.screen()[-600:]))
+        check(f"subshell {name}: back at the panels from back\\", at_panels(s, mark))
+        s.send(b"cd ..\r", wait=STEP * 2)
 
         # a program started at the shell's own prompt is not the shell:
         # a command typed at the panels is not typed into it (PLAN11
