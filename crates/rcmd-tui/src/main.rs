@@ -102,11 +102,15 @@ fn main() -> Result<()> {
     if cfg.kitty_keyboard {
         app::start_kitty_keys();
     }
-    let result = run(args, cfg, warnings, &mut terminal);
+    let mut notes = Vec::new();
+    let result = run(args, cfg, warnings, &mut terminal, &mut notes);
     // after run(): the App, and the subshell in it, are gone by now
     rcmd_tui::scratch::cleanup();
     release_terminal(title);
     ratatui::restore();
+    for note in notes {
+        eprintln!("rcmd: {note}");
+    }
     result
 }
 
@@ -127,6 +131,7 @@ fn run(
     cfg: config::Config,
     warnings: Vec<String>,
     terminal: &mut ratatui::DefaultTerminal,
+    notes: &mut Vec<String>,
 ) -> Result<()> {
     let mut app = app::App::new(&args.dirs, cfg, warnings, &args.startup)?;
     app.open_startup(args.startup)?;
@@ -134,6 +139,10 @@ fn run(
         app.status = Some(format!(" {warning} "));
     }
     let result = app.run(terminal);
+    // a way out that skipped quit_now (an error, a lost terminal) still
+    // owes the servers their edits
+    app.finish_remote_edits();
+    notes.extend(app.take_exit_notes());
 
     if let Err(err) = state::save_session(&app) {
         eprintln!("rcmd: could not save state: {err}");

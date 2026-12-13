@@ -395,6 +395,11 @@ impl Gui {
             return;
         }
         self.saved = true;
+        // closing the window skips quit_now: the edits still go up
+        self.app.finish_remote_edits();
+        for note in self.app.take_exit_notes() {
+            eprintln!("rcmd-egui: {note}");
+        }
         self.app.cancel_background();
         if let Err(err) = state::save_session(&self.app) {
             eprintln!("rcmd-egui: could not save state: {err}");

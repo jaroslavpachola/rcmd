@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.74.8 - 2026-12-13
+
+- **Quitting no longer loses an edit to a remote file.** A file on a
+  server is edited through a local copy that goes back up when the
+  editor closes. Saved with F2 in an editor left open on another
+  screen, then F10 from the panels, the change never reached the
+  server, and the local copy was deleted with rcmd's other scratch
+  files. Now quitting asks first ("1 remote edit is not uploaded
+  yet"), and then uploads it. One that cannot go up is copied to
+  `~/.local/state/rcmd/rescued/` and rcmd says where after it exits.
+  Closing rcmd-egui's window does the same.
+
 ## 4.74.7 - 2026-12-13
 
 - **F10 in Quick View or the Info pane asks before quitting.** With

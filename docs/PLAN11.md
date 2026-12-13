@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -167,7 +167,15 @@ Each a patch release with its failing-first test.
   app/panel.rs:2496 (quick view) and :2564 (info) set `self.quit =
   true` on F10: no "Quit rcmd?", no unsaved-editor warning, no temp
   cleanup. Route through `Action::Quit`.
-- **D1.9 a remote edit is not uploaded at quit** [read].
+- **D1.9 a remote edit is not uploaded at quit** [read] - DONE
+  (2026-12-13, 4.74.8). `App::finish_remote_edits` (app/connect.rs)
+  takes every open editor's `EditFollowUp::Remote` (and the external
+  editor's) and uploads what changed, from `quit_now`, after
+  `App::run` in the terminal build and in the window's `save_once`; a
+  failed upload is copied to `rescued/` beside the state file and an
+  exit note printed once the terminal is restored. The quit question
+  counts saved-not-uploaded edits (`unfinished_edits`). A bulk-rename
+  buffer left open at quit is still dropped, as before.
   `quit_now` (app/mod.rs:1569) drains the screens and drops their
   `EditFollowUp`s; the upload only happens in `close_editor`. F4 on an
   sftp file, F2, F10, Yes: nothing uploaded, and the local copy sits in

@@ -484,21 +484,24 @@ impl App {
                 // an editor left open on another screen still has the
                 // changes in it: that is worth asking about even for
                 // someone who turned the ordinary quit question off
-                let unsaved = self
-                    .screens
-                    .iter()
-                    .filter(|s| matches!(s, Screen::Editor(st) if st.ed.modified()))
-                    .count();
-                let message = match unsaved {
-                    0 => "Quit rcmd?".to_string(),
-                    1 => "1 editor has unsaved changes. Quit rcmd?".to_string(),
-                    n => format!("{n} editors have unsaved changes. Quit rcmd?"),
+                // ...and so is a remote file saved in one and not yet
+                // uploaded: quitting uploads it, but that can fail
+                let (unsaved, not_uploaded) = self.unfinished_edits();
+                // (one line of the dialog's 50 columns: both kinds at
+                // once are counted as unsaved)
+                let unfinished = unsaved + not_uploaded;
+                let message = match (unsaved, not_uploaded) {
+                    (0, 0) => "Quit rcmd?".to_string(),
+                    (0, 1) => "1 remote edit is not uploaded yet. Quit rcmd?".to_string(),
+                    (0, n) => format!("{n} remote edits are not uploaded yet. Quit rcmd?"),
+                    (1, 0) => "1 editor has unsaved changes. Quit rcmd?".to_string(),
+                    _ => format!("{unfinished} editors have unsaved changes. Quit rcmd?"),
                 };
-                if self.config.confirm_exit || unsaved > 0 {
+                if self.config.confirm_exit || unfinished > 0 {
                     self.dialog = Some(Dialog::Confirm(ConfirmDialog {
                         title: " Quit ".into(),
                         message,
-                        yes: unsaved == 0,
+                        yes: unfinished == 0,
                         paths: Vec::new(),
                         permanent: false,
                         kind: ConfirmKind::Quit,

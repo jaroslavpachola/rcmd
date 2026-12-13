@@ -445,7 +445,7 @@ impl App {
 
     /// ...and with whatever closing it has to trigger: an upload back
     /// to a server, or a bulk rename to diff.
-    fn open_internal_editor_with(
+    pub(super) fn open_internal_editor_with(
         &mut self,
         path: &Path,
         title: String,
@@ -502,6 +502,26 @@ impl App {
                 false
             }
         }
+    }
+
+    /// The editors whose work is not where it belongs yet: buffers with
+    /// unsaved changes, and remote files saved to their scratch copy
+    /// that only go up when the editor closes.
+    pub(super) fn unfinished_edits(&self) -> (usize, usize) {
+        let mut unsaved = 0;
+        let mut not_uploaded = 0;
+        for screen in &self.screens {
+            if let Screen::Editor(st) = screen {
+                if st.ed.modified() {
+                    unsaved += 1;
+                } else if let Some(EditFollowUp::Remote(edit)) = &st.follow_up
+                    && edit.changed()
+                {
+                    not_uploaded += 1;
+                }
+            }
+        }
+        (unsaved, not_uploaded)
     }
 
     pub(super) fn close_editor(&mut self) {

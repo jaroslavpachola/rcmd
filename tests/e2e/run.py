@@ -4994,6 +4994,53 @@ def test_f10_in_a_focused_pane_asks():
     s.quit()
     shutil.rmtree(root)
 
+def test_quit_uploads_a_remote_edit():
+    """A remote file saved in an editor went up only when the editor
+    closed: F4 on a server's file, F2, back to the panels with the
+    editor still open, F10 and Yes, and the change never reached the
+    server - its scratch copy went with rcmd. Quitting now asks, and
+    uploads it (PLAN11 D1.9)."""
+    root, play, home = sandbox()
+    remote = os.path.join(root, "remote")
+    os.makedirs(remote)
+    open(os.path.join(remote, "notes.txt"), "w").write("alpha\n")
+    server = subprocess.Popen(
+        ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "ftp_server.py"), remote],
+        stdout=subprocess.PIPE,
+    )
+    try:
+        line = server.stdout.readline().decode().split()
+        assert line and line[0] == "READY", "ftp server failed to start"
+        port = line[1]
+        s = Session(play, home)
+        s.send(f"cd ftp://tester@127.0.0.1:{port}/\r".encode(), wait=STEP * 2)
+        check("quit upload: password prompt", wait_for(s, "password"))
+        s.send(b"secret\r", wait=STEP)
+        check("quit upload: connected", wait_for(s, "notes.txt"))
+        s.send(b"\x13notes", wait=STEP)
+        s.send(F4, wait=STEP * 2)
+        check("quit upload: the editor opens", wait_for(s, "alpha"))
+        s.send(b"Z", wait=STEP)
+        s.send(F2, wait=STEP * 2)                   # saved, not uploaded
+        s.send(b"\x1b`", wait=STEP)
+        s.send(b"\x1b[A\r", wait=STEP * 2)         # -> Panels, the editor left open
+        s.send(F10, wait=STEP)
+        check("quit upload: quitting asks", wait_for(s, "not uploaded yet"))
+        s.send(b"y", wait=STEP * 2)
+        try:
+            os.waitpid(s.pid, 0)
+        except ChildProcessError:
+            pass
+        os.close(s.fd)
+        check("quit upload: the change reached the server",
+              open(os.path.join(remote, "notes.txt")).read() == "Zalpha\n",
+              open(os.path.join(remote, "notes.txt")).read())
+    finally:
+        server.terminate()
+        server.wait()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8864,6 +8911,7 @@ TESTS = [
         test_title_carries_no_escapes,
         test_commands_refused_off_this_machine,
         test_f10_in_a_focused_pane_asks,
+        test_quit_uploads_a_remote_edit,
         test_overwrite,
         test_copyform,
         test_copysafety,

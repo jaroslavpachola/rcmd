@@ -742,6 +742,8 @@ pub struct App {
     /// remote directory on both panels closes the connection.
     connections: Vec<(String, Weak<dyn RemoteFs>)>,
     remote_edit: Option<RemoteEdit>,
+    /// Said on stderr once the terminal is the user's again.
+    exit_notes: Vec<String>,
     du: Option<DuJob>,
     compare: Option<CompareState>,
     /// The key a saved connection names, handed to the connect it
@@ -1033,6 +1035,7 @@ impl App {
             connect: None,
             connections: Vec::new(),
             remote_edit: None,
+            exit_notes: Vec::new(),
             du: None,
             compare: None,
             panelize: None,
@@ -1581,6 +1584,7 @@ impl App {
     /// Leave, taking the scratch files any open viewer was reading
     /// with us - they were made for this session.
     fn quit_now(&mut self) {
+        self.finish_remote_edits();
         for screen in self.screens.drain(..) {
             if let Screen::Viewer(v) = screen {
                 for temp in v.temps {
@@ -2089,6 +2093,83 @@ mod tests {
             app.run_action(action);
             app.active = app.active.other();
         }
+    }
+
+    /// A remote file's changes went up only when its editor closed: F2
+    /// in one left open on another screen, then F10, dropped the upload
+    /// and left the saved copy in the scratch directory that goes on the
+    /// way out. Quitting counts such an edit as unsaved, uploads it, and
+    /// keeps a copy that could not go up where it outlives rcmd
+    /// (PLAN11 D1.9).
+    #[test]
+    fn quitting_uploads_a_saved_remote_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("server");
+        std::fs::create_dir(&server).unwrap();
+        std::fs::write(server.join("notes.txt"), "old\n").unwrap();
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        assert!(!app.config.confirm_exit);
+        // an editor on a scratch copy, saved since it was fetched (named
+        // as scratch names them; the process's scratch directory is not
+        // used, another test may clean it away meanwhile)
+        let edit = |app: &mut App, remote_path: PathBuf| {
+            let temp = dir.path().join("a1B2c3-notes.txt");
+            std::fs::write(&temp, "new\n").unwrap();
+            let hook = RemoteEdit {
+                fs: Arc::new(LocalFs),
+                remote_path,
+                temp: temp.clone(),
+                mtime_before: Some(std::time::SystemTime::UNIX_EPOCH),
+            };
+            assert!(app.open_internal_editor_with(
+                &temp,
+                "notes.txt".into(),
+                Some(EditFollowUp::Remote(hook))
+            ));
+            app.current = None; // back to the panels, the editor left open
+            temp
+        };
+
+        let temp = edit(&mut app, server.join("notes.txt"));
+        app.run_action(Action::Quit);
+        assert!(!app.quit, "quit with an edit not uploaded, unasked");
+        assert!(
+            matches!(&app.dialog, Some(Dialog::Confirm(d)) if d.message.contains("not uploaded")),
+            "{:?}",
+            app.dialog.as_ref().map(|_| ())
+        );
+        app.dialog = None;
+        app.quit_now();
+        assert!(app.quit);
+        assert_eq!(
+            std::fs::read_to_string(server.join("notes.txt")).unwrap(),
+            "new\n"
+        );
+        assert!(
+            !temp.exists(),
+            "the scratch copy is done with once it is up"
+        );
+        assert!(app.take_exit_notes().is_empty());
+
+        // one that cannot go up is kept outside the scratch directory,
+        // and the way out says where
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        let temp = edit(&mut app, server.join("gone").join("notes.txt"));
+        app.quit_now();
+        let notes = app.take_exit_notes();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let rescued: Vec<_> = std::fs::read_dir(dir.path().join("rescued"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(rescued.len(), 1);
+        assert_eq!(std::fs::read_to_string(&rescued[0]).unwrap(), "new\n");
+        assert!(rescued[0].to_string_lossy().ends_with("notes.txt"));
+        assert!(
+            notes[0].contains(&*rescued[0].to_string_lossy()),
+            "{notes:?}"
+        );
+        let _ = std::fs::remove_file(temp);
     }
 
     /// A frame is owed when something changed or moves, or when the

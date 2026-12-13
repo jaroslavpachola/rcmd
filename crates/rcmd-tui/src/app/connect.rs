@@ -470,21 +470,8 @@ impl App {
 
     /// Send a scratch copy back where it came from, if it changed.
     pub(super) fn upload_remote_edit(&mut self, edit: RemoteEdit) {
-        let mtime_now = std::fs::metadata(&edit.temp)
-            .and_then(|m| m.modified())
-            .ok();
-        if mtime_now != edit.mtime_before {
-            let uploaded = (|| -> std::io::Result<()> {
-                let writer = edit
-                    .fs
-                    .writer()
-                    .ok_or_else(|| std::io::Error::other("read-only filesystem"))?;
-                let mut input = std::fs::File::open(&edit.temp)?;
-                let mut output = writer.open_write(&edit.remote_path)?;
-                std::io::copy(&mut input, &mut output)?;
-                // the flush is the upload's verdict (FsWrite::open_write)
-                std::io::Write::flush(&mut output)
-            })();
+        if edit.changed() {
+            let uploaded = edit.upload();
             self.status = Some(match &uploaded {
                 Ok(()) => format!(" uploaded {} ", edit.remote_path.display()),
                 Err(err) => format!(
@@ -500,7 +487,103 @@ impl App {
     }
 }
 
+impl RemoteEdit {
+    /// Whether the scratch copy was saved since it was fetched.
+    pub(super) fn changed(&self) -> bool {
+        let mtime_now = std::fs::metadata(&self.temp)
+            .and_then(|m| m.modified())
+            .ok();
+        mtime_now != self.mtime_before
+    }
+
+    /// Write the scratch copy over the file it came from.
+    pub(super) fn upload(&self) -> std::io::Result<()> {
+        let writer = self
+            .fs
+            .writer()
+            .ok_or_else(|| std::io::Error::other("read-only filesystem"))?;
+        let mut input = std::fs::File::open(&self.temp)?;
+        let mut output = writer.open_write(&self.remote_path)?;
+        std::io::copy(&mut input, &mut output)?;
+        // the flush is the upload's verdict (FsWrite::open_write)
+        std::io::Write::flush(&mut output)
+    }
+}
+
 impl App {
+    /// On the way out: the remote files still open in an editor, saved
+    /// since they were fetched, go up now - their scratch copies are in
+    /// the directory rcmd removes as it exits. One that cannot go up is
+    /// copied out of there first, and [`App::take_exit_notes`] says
+    /// where. Safe to call twice: each edit is taken as it is done.
+    pub fn finish_remote_edits(&mut self) {
+        let mut edits: Vec<RemoteEdit> = self.remote_edit.take().into_iter().collect();
+        for screen in &mut self.screens {
+            if let Screen::Editor(st) = screen
+                && matches!(st.follow_up, Some(EditFollowUp::Remote(_)))
+                && let Some(EditFollowUp::Remote(edit)) = st.follow_up.take()
+            {
+                edits.push(edit);
+            }
+        }
+        for edit in edits {
+            let failed = match edit.changed() {
+                true => edit.upload().err(),
+                false => None,
+            };
+            if let Some(err) = failed {
+                let kept = match self.rescue(&edit.temp) {
+                    Ok(path) => format!("your changes are kept in {}", path.display()),
+                    Err(keep) => format!("and they could not be kept either: {keep}"),
+                };
+                self.exit_notes.push(format!(
+                    "could not upload {}: {err} - {kept}",
+                    edit.remote_path.display()
+                ));
+            }
+            let _ = std::fs::remove_file(&edit.temp);
+        }
+    }
+
+    /// A copy of a scratch file somewhere it outlives rcmd: `rescued/`
+    /// beside the state file, private to the user, under a name of its
+    /// own that ends in the file's.
+    fn rescue(&self, temp: &Path) -> std::io::Result<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let base = match &self.files.state {
+            Some(state) => state.parent().map(Path::to_path_buf),
+            None => state::state_path().and_then(|p| p.parent().map(Path::to_path_buf)),
+        };
+        let dir = base
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no state directory"))?
+            .join("rescued");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        // the scratch name is `<random>-<name>`: the name is what counts
+        let name = temp
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = name.split_once('-').map_or(name.as_str(), |(_, n)| n);
+        let (mut out, path) = tempfile::Builder::new()
+            .prefix("")
+            .suffix(&format!("-{name}"))
+            .tempfile_in(&dir)?
+            .keep()
+            .map_err(|err| err.error)?;
+        std::io::copy(&mut std::fs::File::open(temp)?, &mut out)?;
+        out.sync_all()?;
+        Ok(path)
+    }
+
+    /// What the way out has to tell the user once the screen is theirs
+    /// again: uploads that failed at quit, and where their copies are.
+    pub fn take_exit_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.exit_notes)
+    }
+
     pub(super) fn remote_mkdir(&mut self, value: &str) {
         let panel = &mut self.panels[self.active];
         let path = {
