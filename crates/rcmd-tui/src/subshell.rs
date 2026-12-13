@@ -119,6 +119,8 @@ pub struct Subshell {
     quick_deaths: u32,
     /// [`SILENT_AFTER`], shorter in the tests.
     silent_after: Duration,
+    /// The script the last multi-line command was sourced from.
+    script: Option<PathBuf>,
     last_output: Instant,
     fed_at: Option<Instant>,
     /// Output collected while the subshell screen is hidden.
@@ -210,6 +212,7 @@ impl Subshell {
             born: Instant::now(),
             quick_deaths: 0,
             silent_after: SILENT_AFTER,
+            script: None,
             ever_ready: false,
             last_output: Instant::now(),
             fed_at: None,
@@ -446,6 +449,38 @@ impl Subshell {
         self.debug(&format!("feed_line: {line}"));
     }
 
+    /// Run a command at the shell's prompt. One line is typed in; more
+    /// than one would be typeahead - the shell back at a prompt after
+    /// the first, which ends the session while the rest runs unseen, and
+    /// a line after `vim %f` typed into vim - so they go into a script
+    /// in the scratch directory and the shell is given one line that
+    /// sources it, as mc does.
+    pub fn feed_command(&mut self, cmd: &str) {
+        if !cmd.contains('\n') {
+            self.feed_line(cmd);
+            return;
+        }
+        if let Some(old) = self.script.take() {
+            let _ = std::fs::remove_file(old);
+        }
+        let written = crate::scratch::create("command.sh").and_then(|(mut file, path)| {
+            std::io::Write::write_all(&mut file, format!("{cmd}\n").as_bytes()).map(|()| path)
+        });
+        match written {
+            Ok(path) => {
+                let quoted = rcmd_core::shell::quote(&path.to_string_lossy());
+                let line = match self.kind {
+                    Kind::Fish => format!("source {quoted}"),
+                    _ => format!(". {quoted}"),
+                };
+                self.script = Some(path);
+                self.feed_line(&line);
+            }
+            // no scratch file to be had: the old way, typeahead and all
+            Err(_) => self.feed_line(cmd),
+        }
+    }
+
     /// Raw keyboard passthrough into the shell's pty. An Enter in it
     /// ends whatever line the shell had - perhaps starting a program
     /// that is not the shell, `ssh host` or `vim` typed on the Ctrl+O
@@ -591,6 +626,9 @@ impl Drop for Subshell {
         }
         if let Some(dir) = &self.rcdir {
             let _ = std::fs::remove_dir_all(dir);
+        }
+        if let Some(script) = &self.script {
+            let _ = std::fs::remove_file(script);
         }
     }
 }
@@ -1031,6 +1069,25 @@ mod tests {
             "never silent"
         );
         assert!(!sub.ready());
+    }
+
+    /// A command of several lines was typed in whole: the shell was
+    /// back at a prompt after the first line, which ended the session
+    /// while the rest ran unseen. It is sourced from a script now, one
+    /// prompt for all of it (PLAN11 D2.4).
+    #[test]
+    fn a_command_of_several_lines_is_one_step() {
+        for shell in ["bash", "fish", "sh"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let Some(mut sub) = spawn_with(shell, tmp.path()) else {
+                continue;
+            };
+            assert!(wait_until(&mut sub, false, 20, |s| s.ready()), "{shell}");
+            let done = tmp.path().join("done");
+            sub.feed_command(&format!("sleep 1\ntouch {}", done.display()));
+            assert!(wait_until(&mut sub, false, 10, |s| s.ready()), "{shell}");
+            assert!(done.exists(), "{shell}: ready before the last line ran");
+        }
     }
 
     #[test]

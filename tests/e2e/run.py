@@ -5561,6 +5561,8 @@ def test_chmod():
         b"\x18c",             # Ctrl+X c
         wait=STEP,
     )
+    wait_for(s, "Permissions")                 # not a fixed wait: it raced under load
+    wait_for(s, "[ ] write   group")
     scr = s.screen()
     check("chmod: the matrix opens", "Chmod" in scr and "Permissions" in scr, scr[:200])
     check("chmod: the file section names what changes",
@@ -9044,6 +9046,24 @@ def test_subshell():
         s.send(b"\x15touch t''yped\r", wait=STEP * 2)
         check(f"subshell {name}: the command runs once cat is gone",
               wait_until(s, lambda: os.path.exists(typed)), s.screen())
+
+        # C-g's one line per file was typed in whole: the session ended
+        # at the first prompt, the rest ran unseen (PLAN11 D2.4)
+        for f in ("p1", "p2"):
+            open(os.path.join(play, f), "w").write("x\n")
+        s.send(b"\x12", wait=STEP)                  # C-r: list them
+        for f in (b"p1", b"p2"):
+            s.send(b"\x13" + f + b"\r", wait=STEP)
+            s.send(INSERT, wait=STEP)
+        s.send(b"\x07", wait=STEP)                  # C-g
+        wait_for(s, "Apply to each")
+        mark = len(s.buf)
+        s.send(b"sleep 1; touch %f.done\r")
+        check(f"subshell {name}: back at the panels after the C-g script", at_panels(s, mark))
+        check(f"subshell {name}: every line ran before the panels came back",
+              all(os.path.exists(os.path.join(play, f + ".done")) for f in ("p1", "p2")),
+              sorted(os.listdir(play)))
+        check(f"subshell {name}: at the panels after C-g", ensure_panels(s))
 
         # a program left running behind Ctrl+O went with rcmd at quit,
         # unasked; quit asks now, as mc does (PLAN11 D2.7)

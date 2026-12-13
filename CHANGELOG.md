@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.75.7 - 2026-12-13
+
+- **Commands of several lines run as one in the shell.** Ctrl+G's
+  command for each marked file, and multi-line user-menu entries (mc's
+  imported ones among them), were typed into the shell line after
+  line. rcmd took the shell's first prompt for the end and came back to
+  the panels while the rest still ran unseen, and a line after one that
+  starts a program - `vim %f` - was typed into that program. They now
+  go into a small script that the shell runs in one go, as mc does.
+
 ## 4.75.6 - 2026-12-13
 
 - **A program that crashes in raw mode no longer breaks the terminal.**

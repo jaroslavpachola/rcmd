@@ -253,7 +253,7 @@ impl App {
                     sub.feed_line(&format!("cd {}", shell_quote(&dir.to_string_lossy())));
                     session.cd_wait = Some(Instant::now());
                 } else if let Some(cmd) = session.pending_cmd.take() {
-                    sub.feed_line(&cmd);
+                    sub.feed_command(&cmd);
                     session.awaiting = true;
                 }
             } else if since.elapsed() > START_WAIT {
@@ -277,7 +277,7 @@ impl App {
         {
             session.cd_wait = None;
             if let Some(cmd) = session.pending_cmd.take() {
-                sub.feed_line(&cmd);
+                sub.feed_command(&cmd);
                 session.awaiting = true;
             }
         }
