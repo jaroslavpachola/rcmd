@@ -1213,6 +1213,17 @@ impl App {
     /// the shim keeps answering while a session is on screen.
     pub fn set_subshell_headless(&mut self) {
         self.subshell_headless = true;
+        // the shell App::new started had the terminal's TERM, or none:
+        // started again, unused yet, with an identity of its own
+        if let Some(old) = self.subshell.take() {
+            let dir = self.panels[self.active].local_cwd();
+            let (cols, rows) = old.size();
+            drop(old);
+            match Subshell::spawn_headless(&dir, cols, rows) {
+                Ok(sub) => self.subshell = Some(sub),
+                Err(err) => self.status = Some(format!(" subshell disabled: {err} ")),
+            }
+        }
     }
 
     /// The front end draws the menu bar itself, above the grid: the

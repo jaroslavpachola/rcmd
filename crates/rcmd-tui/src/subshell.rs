@@ -119,6 +119,9 @@ pub struct Subshell {
     quick_deaths: u32,
     /// [`SILENT_AFTER`], shorter in the tests.
     silent_after: Duration,
+    /// No terminal behind it (the window): it gets a terminal identity
+    /// of its own, kept across a respawn.
+    headless: bool,
     /// The script the last multi-line command was sourced from.
     script: Option<PathBuf>,
     last_output: Instant,
@@ -147,7 +150,48 @@ impl Subshell {
         Subshell::spawn_shell(&shell, dir, cols, rows)
     }
 
+    /// ...for a front end with no terminal behind the pty, the window:
+    /// see [`Subshell::headless_env`].
+    pub fn spawn_headless(dir: &Path, cols: u16, rows: u16) -> Result<Subshell> {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
+        Subshell::spawn_as(&shell, dir, cols, rows, true)
+    }
+
+    /// The variables a headless shell gets and loses. Started from a
+    /// desktop, TERM is not set at all, and less and vim complain; from
+    /// a terminal, its own TERM and identity leak in - `xterm-kitty`,
+    /// `TERM_PROGRAM=iTerm.app` - and programs talk to a terminal that
+    /// is not there. The window's parser is a VT100 with 256 colours.
+    const HEADLESS_TERM: &'static str = "xterm-256color";
+    const OUTER_IDENTITY: &'static [&'static str] = &[
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "COLORTERM",
+        "KITTY_WINDOW_ID",
+        "KITTY_PID",
+        "KITTY_LISTEN_ON",
+        "WEZTERM_PANE",
+        "WEZTERM_EXECUTABLE",
+        "ITERM_SESSION_ID",
+        "VTE_VERSION",
+        "WT_SESSION",
+        "ALACRITTY_WINDOW_ID",
+        "KONSOLE_VERSION",
+        "GHOSTTY_RESOURCES_DIR",
+    ];
+
+    fn headless_env(command: &mut Command) {
+        command.env("TERM", Subshell::HEADLESS_TERM);
+        for name in Subshell::OUTER_IDENTITY {
+            command.env_remove(name);
+        }
+    }
+
     fn spawn_shell(shell: &str, dir: &Path, cols: u16, rows: u16) -> Result<Subshell> {
+        Subshell::spawn_as(shell, dir, cols, rows, false)
+    }
+
+    fn spawn_as(shell: &str, dir: &Path, cols: u16, rows: u16, headless: bool) -> Result<Subshell> {
         // a 0×0 terminal (size not yet negotiated) breaks readline
         let (cols, rows) = if cols == 0 || rows == 0 {
             (80, 24)
@@ -160,6 +204,9 @@ impl Subshell {
         let (pipe_r, pipe_w) = control_pipe()?;
 
         command.current_dir(dir).env("RCMD_SUBSHELL", "1");
+        if headless {
+            Subshell::headless_env(&mut command);
+        }
         // ...and where to reach the panels from in there: `rcmd
         // --remote` needs no argument when it is told which instance
         if let Ok(socket) = crate::remote::socket_path() {
@@ -213,6 +260,7 @@ impl Subshell {
             quick_deaths: 0,
             silent_after: SILENT_AFTER,
             script: None,
+            headless,
             ever_ready: false,
             last_output: Instant::now(),
             fed_at: None,
@@ -368,6 +416,11 @@ impl Subshell {
         self.failed = true;
         self.note = Some(format!(" {why} - commands now run one at a time "));
         self.debug(&format!("given up: {why}"));
+    }
+
+    /// The pty's size, columns and rows.
+    pub fn size(&self) -> (u16, u16) {
+        self.size
     }
 
     /// Whether quitting would take something with it: a program the
@@ -577,7 +630,7 @@ impl Subshell {
         } else {
             PathBuf::from("/")
         };
-        match Subshell::spawn_shell(&self.shell, &dir, self.size.0, self.size.1) {
+        match Subshell::spawn_as(&self.shell, &dir, self.size.0, self.size.1, self.headless) {
             Ok(fresh) => {
                 // the fresh shell reuses the same rc dir - keep the old
                 // self's Drop (runs on assignment) from deleting it
@@ -1175,6 +1228,39 @@ mod tests {
             sub.cwd().canonicalize().unwrap(),
             tmp.path().canonicalize().unwrap()
         );
+    }
+
+    /// The window's shell took TERM from wherever rcmd-egui started:
+    /// none from a desktop (less and vim complain), the outer terminal's
+    /// from a terminal, with its identity variables, for a parser that
+    /// is a VT100. It has a TERM of its own, and keeps it over a
+    /// respawn (PLAN11 D2.9).
+    #[test]
+    fn the_windows_shell_has_a_term_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        if spawn_with("bash", tmp.path()).is_none() {
+            return;
+        }
+        let bash = which("bash").unwrap();
+        let mut sub = Subshell::spawn_as(&bash, tmp.path(), 80, 24, true).unwrap();
+        let seen = tmp.path().join("seen");
+        for round in 0..2 {
+            assert!(
+                wait_until(&mut sub, false, 10, |s| s.ready()),
+                "round {round}"
+            );
+            sub.feed_line(&format!(
+                "printf '%s|%s' \"$TERM\" \"${{TERM_PROGRAM-none}}\" > {}",
+                seen.display()
+            ));
+            assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+            assert_eq!(
+                std::fs::read_to_string(&seen).unwrap(),
+                "xterm-256color|none"
+            );
+            sub.feed_line("exit"); // the respawned shell is asked again
+            std::fs::remove_file(&seen).unwrap();
+        }
     }
 
     #[test]

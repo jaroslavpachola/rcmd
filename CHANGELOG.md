@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.75.12 - 2026-12-13
+
+- **The shell inside rcmd-egui knows what terminal it is in.** Started
+  from a desktop, the window's shell had no `TERM` at all, and `less`
+  and `vim` complained; started from a terminal, it took that
+  terminal's `TERM` and identity (`xterm-kitty`, `TERM_PROGRAM=...`),
+  and programs spoke to a terminal that was not there. It now gets
+  `TERM=xterm-256color`, what the window draws, and the outer
+  terminal's identity variables are left out.
+
 ## 4.75.11 - 2026-12-13
 
 - **rcmd-egui's terminal window waits for Enter in every shell.** A
