@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.74.10 - 2026-12-13
+
+- **Trusting a new server no longer rewrites your known_hosts.** When
+  you accepted an unknown host's key, rcmd wrote out its own parsed
+  copy of `~/.ssh/known_hosts` over the file: your comments were lost,
+  and so could be lines it does not understand, such as
+  `@cert-authority` entries and security-key hosts. It now adds the
+  one new line at the end, as ssh does, and leaves the rest alone.
+
 ## 4.74.9 - 2026-12-13
 
 - **A file with a very long name can be copied and saved.** A copy is

@@ -637,12 +637,8 @@ fn check_host_key(url: &SftpUrl, sess: &Session, ask: &mut dyn Ask) -> Result<()
                     } else {
                         format!("[{host}]:{}", url.port)
                     };
-                    let _ = kh.add(&name, key, "added by rcmd", key_type.into());
                     if let Some(f) = &file {
-                        if let Some(dir) = f.parent() {
-                            let _ = std::fs::create_dir_all(dir);
-                        }
-                        let _ = kh.write_file(f, KnownHostFileKind::OpenSSH);
+                        let _ = remember_host_key(&mut kh, f, &name, key, key_type);
                     }
                     Ok(())
                 }
@@ -650,6 +646,60 @@ fn check_host_key(url: &SftpUrl, sess: &Session, ask: &mut dyn Ask) -> Result<()
             }
         }
     }
+}
+
+/// Put a host key the user has accepted into known_hosts: the one line
+/// appended, as ssh does it. Writing libssh2's parsed copy out instead
+/// would drop the comments and any line libssh2 cannot read - a
+/// `@cert-authority`, a security key's - which the file is the user's
+/// to keep. The key's type is the first field of its own blob.
+fn remember_host_key(
+    kh: &mut ssh2::KnownHosts,
+    file: &Path,
+    name: &str,
+    key: &[u8],
+    key_type: ssh2::HostKeyType,
+) -> std::io::Result<()> {
+    use std::io::{Read as _, Seek as _, Write as _};
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    // this session knows it from here on, whatever the file says
+    let _ = kh.add(name, key, "", key_type.into());
+    let kind = key
+        .get(..4)
+        .map(|len| u32::from_be_bytes([len[0], len[1], len[2], len[3]]) as usize)
+        .and_then(|len| key.get(4..4 + len))
+        .and_then(|kind| std::str::from_utf8(kind).ok())
+        .filter(|kind| !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_graphic()))
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "host key has no type")
+        })?;
+    let mut encoded = base64(key);
+    encoded.push_str(&"=".repeat((4 - encoded.len() % 4) % 4));
+    if let Some(dir) = file.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    let mut out = std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(file)?;
+    // a last line without its newline would run into the new one
+    let mut line = String::new();
+    if out.seek(std::io::SeekFrom::End(0))? > 0 {
+        out.seek(std::io::SeekFrom::End(-1))?;
+        let mut last = [0u8];
+        out.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            line.push('\n');
+        }
+    }
+    line.push_str(&format!("{name} {kind} {encoded}\n"));
+    out.write_all(line.as_bytes())?;
+    out.sync_all()
 }
 
 fn authenticate(url: &SftpUrl, sess: &Session, ask: &mut dyn Ask) -> Result<(), String> {
@@ -1300,6 +1350,53 @@ impl Write for SftpFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Accepting a new host's key wrote libssh2's parsed copy of
+    /// known_hosts over the file: its comments went, and so did any
+    /// line libssh2 does not parse - a `@cert-authority`, a security
+    /// key's. The one new line is appended now, and libssh2 reads it
+    /// back as a match (PLAN11 D1.12).
+    #[test]
+    fn a_new_host_key_is_appended_to_known_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".ssh").join("known_hosts");
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        let before = "# my hosts, by hand\n\
+            @cert-authority *.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n\
+            old.example.com sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEX/dQ0v4127bEo8eeG1EV0ApO2lWbSnN6RWusn/NjqIAAAABHNzaDo=\n\
+            no-newline-at-the-end ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        std::fs::write(&file, before).unwrap();
+        let mut key = Vec::new();
+        for part in [&b"ssh-ed25519"[..], &[7u8; 32][..]] {
+            key.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            key.extend_from_slice(part);
+        }
+        let sess = Session::new().unwrap();
+        let mut kh = sess.known_hosts().unwrap();
+        let _ = kh.read_file(&file, KnownHostFileKind::OpenSSH);
+        remember_host_key(
+            &mut kh,
+            &file,
+            "[new.example.com]:2222",
+            &key,
+            ssh2::HostKeyType::Ed25519,
+        )
+        .unwrap();
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert!(after.starts_with(&format!("{before}\n")), "{after}");
+        let added = &after[before.len() + 1..];
+        assert_eq!(added.lines().count(), 1, "{added}");
+        assert!(
+            added.starts_with("[new.example.com]:2222 ssh-ed25519 "),
+            "{added}"
+        );
+        let mut again = sess.known_hosts().unwrap();
+        again.read_file(&file, KnownHostFileKind::OpenSSH).ok();
+        assert!(matches!(
+            again.check_port("new.example.com", 2222, &key),
+            CheckResult::Match
+        ));
+    }
 
     /// An SFTP status keeps its meaning as an io::Error kind: only "no
     /// such file" is NotFound, so a refusal or a lost link is never

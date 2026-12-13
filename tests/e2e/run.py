@@ -6220,6 +6220,11 @@ def test_sftp():
     os.makedirs(remote)
     open(os.path.join(remote, "server.txt"), "w").write("from the server\n")
     open(os.path.join(play, "upload.txt"), "w").write("to the server\n")
+    # a known_hosts of the user's own: accepting a key appends to it,
+    # the comment stays (PLAN11 D1.12)
+    khfile = os.path.join(home, ".ssh", "known_hosts")
+    os.makedirs(os.path.dirname(khfile))
+    open(khfile, "w").write("# my hosts, by hand\n")
 
     probe = socket.socket()
     probe.bind(("127.0.0.1", 0))
@@ -6352,11 +6357,10 @@ def test_sftp():
               os.path.islink(copied) and os.readlink(copied) == "server.txt",
               os.path.islink(copied) and os.readlink(copied))
 
-        khfile = os.path.join(home, ".ssh", "known_hosts")
-        check(
-            "sftp: host key saved",
-            os.path.isfile(khfile) and "127.0.0.1" in open(khfile).read(),
-        )
+        known = open(khfile).read()
+        check("sftp: host key saved", "[127.0.0.1]:%d " % port in known, known)
+        check("sftp: known_hosts keeps its comment",
+              known.startswith("# my hosts, by hand\n"), known)
         s.quit()
     finally:
         server.terminate()
