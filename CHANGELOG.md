@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.75.5 - 2026-12-13
+
+- **The `rc` wrapper works in zsh.** `contrib/rc.sh`, the function that
+  leaves your shell in rcmd's last directory, saved rcmd's exit status
+  in a variable named `status`, which zsh does not allow, so in zsh the
+  directory change never happened; in bash it left that variable
+  behind. Its temporary file was also named after the shell's process
+  number, which anyone on the machine could guess. It now uses local
+  variables and a file made by `mktemp`.
+
 ## 4.75.4 - 2026-12-13
 
 - **rcmd gives up on a shell that cannot work, and runs commands on

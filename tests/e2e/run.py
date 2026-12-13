@@ -8863,8 +8863,13 @@ def test_skins():
 def test_wrapper():
     """PLAN4 S7: the shipped wrappers - the shell follows rcmd's last
     directory out, which is the one thing rcmd cannot do for itself."""
+    # rc.sh in zsh, where `status` is read-only, never cd'd, and in
+    # bash it left `status` behind (PLAN11 D2.13)
+    posix = ". %s; rc; printf '\\nLANDED:%%s\\n' \"$PWD\""
     for shell, script, run in (
-        ("/bin/sh", "contrib/rc.sh", ". %s; rc; printf '\\nLANDED:%%s\\n' \"$PWD\""),
+        ("/bin/sh", "contrib/rc.sh", posix),
+        ("bash", "contrib/rc.sh", posix + "; printf 'LEAK:%%s\\n' \"${status-none}\""),
+        ("zsh", "contrib/rc.sh", posix),
         ("fish", "contrib/rc.fish", "source %s; rc; printf '\\nLANDED:%%s\\n' $PWD"),
     ):
         path = shutil.which(shell) or (shell if os.path.exists(shell) else None)
@@ -8879,10 +8884,13 @@ def test_wrapper():
         s.send(DOWN, wait=STEP)               # -> sub
         s.send(b"\r", wait=STEP)              # enter it
         s.send(b"\x1b[21~", wait=STEP * 2)    # F10
-        landed = wait_for(s, "LANDED:")
+        want = "LANDED:" + os.path.join(play, "sub")
+        landed = wait_until(s, lambda: want in s.buf.decode("utf-8", "replace"))
         text = s.buf.decode("utf-8", "replace")
-        check(f"wrapper ({shell}): the shell followed rcmd",
-              landed and os.path.join(play, "sub") in text, text[-400:])
+        check(f"wrapper ({shell}): the shell followed rcmd", landed, text[-400:])
+        if "LEAK:" in run:
+            check(f"wrapper ({shell}): nothing left behind",
+                  wait_for(s, "LEAK:none"), text[-200:])
         try:
             os.waitpid(s.pid, 0)
         except ChildProcessError:
