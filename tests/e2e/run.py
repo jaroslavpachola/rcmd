@@ -5213,6 +5213,24 @@ def test_shell_given_up():
     s.quit()
     shutil.rmtree(root)
 
+def test_raw_mode_left_behind():
+    """With the subshell off, a command that dies in raw mode left the
+    terminal so: "Press Enter" waited for a newline that Enter, sent as
+    a carriage return, never gave (only Ctrl+J did). The terminal's
+    settings go back before the pause (PLAN11 D2.12)."""
+    root, play, home = sandbox()
+    s = Session(play, home, subshell=False)
+    s.send(b"stty raw\r", wait=STEP)
+    check("raw left: the pause", wait_for(s, "Press Enter"), s.screen())
+    mark = len(s.buf)
+    s.send(b"\r", wait=STEP)
+    back = at_panels(s, mark)
+    check("raw left: Enter returns to rcmd", back, s.screen())
+    if not back:
+        s.send(b"\n", wait=STEP)                   # what the old code needed
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -9165,6 +9183,7 @@ TESTS = [
         test_extract_replaces_a_symlink,
         test_backup_replaces_a_planted_link,
         test_shell_given_up,
+        test_raw_mode_left_behind,
         test_overwrite,
         test_copyform,
         test_copysafety,

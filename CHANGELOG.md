@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.75.6 - 2026-12-13
+
+- **A program that crashes in raw mode no longer breaks the terminal.**
+  With the subshell off, a command that died while it had the terminal
+  in raw mode (or with echo off) left it that way: "Press Enter to
+  return to rcmd" ignored Enter, and only Ctrl+J got you back. The
+  terminal's settings are now put back as soon as the command ends.
+
 ## 4.75.5 - 2026-12-13
 
 - **The `rc` wrapper works in zsh.** `contrib/rc.sh`, the function that

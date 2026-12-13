@@ -15,6 +15,11 @@ impl App {
         set_bracketed_paste(false);
         set_keyboard_protocol(false);
         ratatui::restore();
+        // the terminal as the command gets it: a program that dies in raw
+        // mode (or with echo off) leaves it so, and "Press Enter" could
+        // then only be answered with Ctrl+J - and raw mode, re-entered,
+        // would keep the broken settings as the ones to restore at exit
+        let saved_modes = terminal_modes(libc::STDIN_FILENO);
         // Shell-style job control: the child runs in its own foreground
         // process group, so Ctrl+C/Ctrl+Z hit it and never rcmd. We ignore
         // the terminal signals meanwhile (SIGTTOU also lets us tcsetpgrp
@@ -84,6 +89,9 @@ impl App {
                 take_terminal_back();
             }
             Err(err) => println!("cannot run {shell}: {err}"),
+        }
+        if let Some(modes) = &saved_modes {
+            set_terminal_modes(libc::STDIN_FILENO, modes);
         }
         if matches!(exec, Exec::Command(_)) {
             print!("Press Enter to return to rcmd...");
@@ -480,6 +488,22 @@ fn give_terminal_to(group: libc::pid_t) {
     unsafe { libc::tcsetpgrp(libc::STDIN_FILENO, group) };
 }
 
+/// A terminal's settings (termios), to put back later; `None` when `fd`
+/// is no terminal.
+fn terminal_modes(fd: libc::c_int) -> Option<libc::termios> {
+    // SAFETY: a plain C struct; all zeroes is a value tcgetattr overwrites
+    let mut modes: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: tcgetattr writes one termios, which `modes` is
+    let rc = unsafe { libc::tcgetattr(fd, &raw mut modes) };
+    (rc == 0).then_some(modes)
+}
+
+/// Put back settings [`terminal_modes`] took, once pending output is out.
+fn set_terminal_modes(fd: libc::c_int, modes: &libc::termios) {
+    // SAFETY: tcsetattr reads one termios; a bad fd is an error, not UB
+    unsafe { libc::tcsetattr(fd, libc::TCSADRAIN, modes) };
+}
+
 /// Make rcmd's own process group the terminal's foreground again.
 fn take_terminal_back() {
     // SAFETY: getpgrp has no preconditions and cannot fail
@@ -495,4 +519,44 @@ fn take_terminal_back() {
 fn reenter_terminal() -> std::io::Result<()> {
     ratatui::crossterm::terminal::enable_raw_mode()?;
     ratatui::crossterm::execute!(std::io::stdout(), EnterAlternateScreen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The settings taken before a command go back after it, whatever
+    /// it left: raw mode on a pty is cooked again (PLAN11 D2.12).
+    #[test]
+    fn terminal_modes_come_back() {
+        let (mut master, mut slave) = (0, 0);
+        // SAFETY: openpty writes two fds; the name, termios and size may be null
+        let rc = unsafe {
+            libc::openpty(
+                &raw mut master,
+                &raw mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, 0);
+        let before = terminal_modes(slave).unwrap();
+        assert!(before.c_lflag & libc::ICANON != 0, "a new pty is cooked");
+        let mut raw = before;
+        // SAFETY: cfmakeraw edits the termios it is given
+        unsafe { libc::cfmakeraw(&raw mut raw) };
+        set_terminal_modes(slave, &raw);
+        assert_eq!(terminal_modes(slave).unwrap().c_lflag & libc::ICANON, 0);
+        set_terminal_modes(slave, &before);
+        let after = terminal_modes(slave).unwrap();
+        assert_eq!(after.c_lflag, before.c_lflag);
+        assert_eq!(after.c_iflag, before.c_iflag);
+        assert!(terminal_modes(-1).is_none());
+        // SAFETY: both fds are ours and closed once
+        unsafe {
+            libc::close(master);
+            libc::close(slave);
+        }
+    }
 }
