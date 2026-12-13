@@ -25,9 +25,8 @@ pub fn spawn_pack_zip(
             .iter()
             .map(|src| inside.join(src.file_name().unwrap_or_default()))
             .collect();
-        let temp = hidden_beside(&archive, &std::process::id().to_string());
-        let mut zip = match fs::File::create(&temp) {
-            Ok(file) => zip::ZipWriter::new(file),
+        let (mut zip, temp) = match archive_temp(&archive) {
+            Ok((file, temp)) => (zip::ZipWriter::new(file), temp),
             Err(err) => {
                 ctx.error(&archive, &err.to_string())?;
                 return Ok(());
@@ -49,7 +48,11 @@ pub fn spawn_pack_zip(
                 let member = old
                     .by_index_raw(i)
                     .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+                // a name that is not a safe path is nothing a panel can
+                // address or replace: it goes across as it is
                 let Some(rel) = member.enclosed_name() else {
+                    zip.raw_copy_file(member)
+                        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
                     continue;
                 };
                 if replacing.iter().any(|target| under(&rel, target)) {
@@ -86,6 +89,66 @@ pub fn spawn_pack_zip(
         });
         put_in_place(ctx, Ok(finished), &temp, &archive).map(drop)
     })
+}
+
+/// The file an archive is rewritten into before it renames over it:
+/// beside it, made fresh (a name anyone can guess is never opened over
+/// a link someone put there), and with the archive's mode - a 0600 zip
+/// stays private once a file is added - and its owner and group where
+/// they can be given. A new archive gets a plain file's mode.
+fn archive_temp(archive: &Path) -> io::Result<(fs::File, PathBuf)> {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+    let old = fs::metadata(archive).ok();
+    for n in 0..1000 {
+        let temp = hidden_beside(archive, &format!("{}-{n}", std::process::id()));
+        let opened = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(if old.is_some() { 0o600 } else { 0o666 })
+            .open(&temp);
+        match opened {
+            Ok(file) => {
+                if let Some(meta) = &old {
+                    // owner first: a chown clears the set-id bits. Only
+                    // root can give a file away; a group of the user's
+                    // own they can, and anything else stays theirs
+                    let _ = std::os::unix::fs::fchown(&file, Some(meta.uid()), Some(meta.gid()));
+                    let _ = std::os::unix::fs::fchown(&file, None, Some(meta.gid()));
+                    if let Err(err) =
+                        file.set_permissions(fs::Permissions::from_mode(meta.mode() & 0o7777))
+                    {
+                        let _ = fs::remove_file(&temp);
+                        return Err(err);
+                    }
+                }
+                return Ok((file, temp));
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free temp name beside the archive",
+    ))
+}
+
+/// Whether a member's path is one a panel can address: relative, and
+/// never climbing out with `..`.
+fn safe_member(path: &Path) -> bool {
+    path.components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// A member whose name is not a safe path, written as it came: the
+/// builder refuses such names, and leaving it out would drop it from
+/// the archive unasked.
+fn carry_raw<R: Read>(
+    tar: &mut tar::Builder<TarSink>,
+    entry: &mut tar::Entry<R>,
+) -> io::Result<()> {
+    let header = entry.header().clone();
+    tar.append(&header, entry)
 }
 
 /// The end of a job that rewrote an archive into `temp`: a finished
@@ -185,16 +248,23 @@ pub fn spawn_archive_edit(archive: PathBuf, ops: Vec<ArchiveOp>) -> JobHandle {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase();
-        let temp = hidden_beside(&archive, &std::process::id().to_string());
-        let result = if name.ends_with(".zip") {
-            edit_zip(ctx, &archive, &ops, &temp)
-        } else if is_tar_name(&name) {
-            edit_tar(ctx, &archive, &ops, &name, &temp)
-        } else {
-            Ok(Err(io::Error::new(
-                io::ErrorKind::Unsupported,
+        if !name.ends_with(".zip") && !is_tar_name(&name) {
+            ctx.error(
+                &archive,
                 "only .zip and .tar[.gz/xz/bz2] archives can be changed",
-            )))
+            )?;
+            return Ok(());
+        }
+        let (file, temp) = match archive_temp(&archive) {
+            Ok(made) => made,
+            Err(err) => {
+                ctx.error(&archive, &err.to_string())?;
+                return Ok(());
+            }
+        };
+        let result = match name.ends_with(".zip") {
+            true => edit_zip(ctx, &archive, &ops, file),
+            false => edit_tar(ctx, &archive, &ops, &name, file),
         };
         if put_in_place(ctx, result, &temp, &archive)? {
             // the container was rewritten once, so the count that
@@ -257,7 +327,7 @@ fn edit_zip(
     ctx: &mut Ctx,
     archive: &Path,
     ops: &[ArchiveOp],
-    temp: &Path,
+    temp: fs::File,
 ) -> Result<Result<(), io::Error>, Aborted> {
     let mut old = match fs::File::open(archive).and_then(|f| {
         zip::ZipArchive::new(f).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
@@ -265,16 +335,16 @@ fn edit_zip(
         Ok(zip) => zip,
         Err(err) => return Ok(Err(err)),
     };
-    let mut zip = match fs::File::create(temp) {
-        Ok(file) => zip::ZipWriter::new(file),
-        Err(err) => return Ok(Err(err)),
-    };
+    let mut zip = zip::ZipWriter::new(temp);
     let copied = (|| -> io::Result<()> {
         for i in 0..old.len() {
             let member = old
                 .by_index_raw(i)
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+            // not a safe path: no op can name it, so it stays as it is
             let Some(rel) = member.enclosed_name() else {
+                zip.raw_copy_file(member)
+                    .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
                 continue;
             };
             let is_dir = member.is_dir();
@@ -317,9 +387,9 @@ fn edit_tar(
     archive: &Path,
     ops: &[ArchiveOp],
     name: &str,
-    temp: &Path,
+    temp: fs::File,
 ) -> Result<Result<(), io::Error>, Aborted> {
-    let mut tar = match TarSink::create(temp, name, None) {
+    let mut tar = match TarSink::new(temp, name, None) {
         Ok(sink) => tar::Builder::new(sink),
         Err(err) => return Ok(Err(err)),
     };
@@ -329,6 +399,10 @@ fn edit_tar(
         for entry in old.entries()? {
             let mut entry = entry?;
             let path = entry.path()?.into_owned();
+            if !safe_member(&path) {
+                carry_raw(&mut tar, &mut entry)?;
+                continue;
+            }
             let Some(kept) = ArchiveOp::apply(ops, &path) else {
                 continue;
             };
@@ -380,8 +454,14 @@ pub fn spawn_pack_tar(
     spawn(move |ctx| {
         let (files, bytes) = scan(&sources);
         let _ = ctx.tx.send(JobEvent::Total { files, bytes });
-        let temp = hidden_beside(&archive, &std::process::id().to_string());
-        let result = rewrite_tar(ctx, &sources, &archive, &inside, &temp, level);
+        let (file, temp) = match archive_temp(&archive) {
+            Ok(made) => made,
+            Err(err) => {
+                ctx.error(&archive, &err.to_string())?;
+                return Ok(());
+            }
+        };
+        let result = rewrite_tar(ctx, &sources, &archive, &inside, file, level);
         put_in_place(ctx, result, &temp, &archive).map(drop)
     })
 }
@@ -447,15 +527,26 @@ impl Write for TarSink {
 }
 
 impl TarSink {
-    /// A tar written to `path`, wrapped as `archive_name` says, at
-    /// `level` (0 to 9) or each format's default.
+    /// A tar written to a new file at `path` - for the tests, which
+    /// make their own archives.
+    #[cfg(test)]
     pub(super) fn create(
         path: &Path,
         archive_name: &str,
         level: Option<u32>,
     ) -> io::Result<TarSink> {
+        TarComp::named(archive_name)?; // refused before a file is made
+        TarSink::new(fs::File::create(path)?, archive_name, level)
+    }
+
+    /// A tar written to `file`, wrapped as `archive_name` says, at
+    /// `level` (0 to 9) or each format's default.
+    pub(super) fn new(
+        file: fs::File,
+        archive_name: &str,
+        level: Option<u32>,
+    ) -> io::Result<TarSink> {
         let comp = TarComp::named(archive_name)?;
-        let file = fs::File::create(path)?;
         Ok(match comp {
             TarComp::Plain => TarSink::Plain(file),
             TarComp::Gz => TarSink::Gz(flate2::write::GzEncoder::new(
@@ -533,7 +624,7 @@ fn rewrite_tar(
     sources: &[PathBuf],
     archive: &Path,
     inside: &Path,
-    temp: &Path,
+    temp: fs::File,
     level: Option<u32>,
 ) -> Result<Result<(), io::Error>, Aborted> {
     let name = archive
@@ -541,7 +632,7 @@ fn rewrite_tar(
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    let mut tar = match TarSink::create(temp, &name, level) {
+    let mut tar = match TarSink::new(temp, &name, level) {
         Ok(sink) => tar::Builder::new(sink),
         Err(err) => return Ok(Err(err)),
     };
@@ -556,6 +647,10 @@ fn rewrite_tar(
         for entry in old.entries()? {
             let mut entry = entry?;
             let path = entry.path()?.into_owned();
+            if !safe_member(&path) {
+                carry_raw(&mut tar, &mut entry)?;
+                continue;
+            }
             let mut header = entry.header().clone();
             let kind = header.entry_type();
             match entry.link_name()? {

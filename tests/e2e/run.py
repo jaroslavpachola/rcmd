@@ -5066,6 +5066,33 @@ def test_long_name_copies():
     s.quit()
     shutil.rmtree(root)
 
+def test_archive_rewrite_keeps_mode():
+    """A zip changed in place was rewritten into a file of the default
+    mode, so a 0600 archive was 0644 once a file went in, and a member
+    named ../odd.txt was dropped from it without a word. Both are kept
+    now (PLAN11 D1.15)."""
+    root, play, home = sandbox()
+    out = os.path.join(play, "out")
+    os.makedirs(out)
+    box = os.path.join(play, "box.zip")
+    with zipfile.ZipFile(box, "w") as z:
+        z.writestr("keep.txt", "kept\n")
+        z.writestr("../odd.txt", "odd\n")
+    os.chmod(box, 0o600)
+    open(os.path.join(out, "new.txt"), "w").write("new\n")
+    s = Session(play, home, args=(out, play))
+    s.send(b"\x13new\r", wait=STEP)
+    s.keys(F5, b"\x15" + box.encode() + b"://\r", wait=STEP * 4)
+    check("archmode: packed", wait_for(s, "done -"), s.screen())
+    s.quit()
+    with zipfile.ZipFile(box) as z:
+        names = z.namelist()
+    check("archmode: still 0600", oct(os.stat(box).st_mode & 0o777) == "0o600",
+          oct(os.stat(box).st_mode & 0o777))
+    check("archmode: the new member is in", "new.txt" in names, names)
+    check("archmode: the odd member is kept", "../odd.txt" in names, names)
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8942,6 +8969,7 @@ TESTS = [
         test_f10_in_a_focused_pane_asks,
         test_quit_uploads_a_remote_edit,
         test_long_name_copies,
+        test_archive_rewrite_keeps_mode,
         test_overwrite,
         test_copyform,
         test_copysafety,

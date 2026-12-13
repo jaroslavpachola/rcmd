@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.74.12 - 2026-12-13
+
+- **Changing an archive keeps its permissions and all its members.**
+  Adding a file to a zip or tar, or deleting, renaming or making a
+  directory inside one, rewrites the archive. The new copy got default
+  permissions, so a private (0600) archive became readable by others,
+  and a member whose name climbs out of the archive (`../file`, or an
+  absolute path) was silently left out of a zip, or made a tar's
+  rewrite fail. The rewrite now keeps the archive's permissions, and
+  its owner and group where it can, and carries such members across
+  unchanged.
+
 ## 4.74.11 - 2026-12-13
 
 - **Searching file contents no longer reads a huge file into memory.**

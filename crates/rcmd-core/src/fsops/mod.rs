@@ -3532,6 +3532,81 @@ mod tests {
         assert_eq!(fs::read(&archive).unwrap(), b"whatever");
     }
 
+    /// An archive changed in place was rewritten into a temp file made
+    /// with the default mode, so a 0600 zip was 0644 once a file went in,
+    /// and a member whose name is not a safe path (`../odd.txt`) was
+    /// left out of a zip's rewrite without a word and made a tar's fail.
+    /// The rewrite keeps the archive's mode and carries such members
+    /// across as they are (PLAN11 D1.15).
+    #[test]
+    fn an_archive_rewrite_keeps_its_mode_and_its_odd_members() {
+        use std::os::unix::fs::MetadataExt as _;
+        let names_in = |archive: &Path| -> Vec<String> {
+            if archive.extension().is_some_and(|e| e == "zip") {
+                let zip = zip::ZipArchive::new(fs::File::open(archive).unwrap()).unwrap();
+                zip.file_names()
+                    .filter_map(|n| n.ok().map(std::borrow::Cow::into_owned))
+                    .collect()
+            } else {
+                let name = archive.file_name().unwrap().to_string_lossy();
+                let mut tar = tar::Archive::new(tar_source(archive, &name).unwrap());
+                tar.entries()
+                    .unwrap()
+                    .map(|e| String::from_utf8_lossy(&e.unwrap().path_bytes()).into_owned())
+                    .collect()
+            }
+        };
+        for name in ["box.zip", "box.tar.gz"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let archive = tmp.path().join(name);
+            if name.ends_with(".zip") {
+                let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+                let options = zip::write::SimpleFileOptions::default();
+                for member in ["keep.txt", "../odd.txt"] {
+                    zip.start_file(member, options).unwrap();
+                    zip.write_all(b"x").unwrap();
+                }
+                zip.finish().unwrap();
+            } else {
+                let mut tar = tar::Builder::new(TarSink::create(&archive, name, None).unwrap());
+                for member in ["keep.txt", "../odd.txt"] {
+                    // the builder refuses `..`: the name goes in raw, as
+                    // someone else's tool wrote it
+                    let mut header = tar::Header::new_ustar();
+                    header.as_old_mut().name[..member.len()].copy_from_slice(member.as_bytes());
+                    header.set_size(1);
+                    header.set_mode(0o644);
+                    header.set_cksum();
+                    tar.append(&header, &b"x"[..]).unwrap();
+                }
+                tar.into_inner().unwrap().finish().unwrap();
+            }
+            fs::set_permissions(&archive, fs::Permissions::from_mode(0o600)).unwrap();
+            let payload = tmp.path().join("new.txt");
+            fs::write(&payload, b"new").unwrap();
+            let pack = match name.ends_with(".zip") {
+                true => spawn_pack_zip(vec![payload], archive.clone(), PathBuf::new(), None),
+                false => spawn_pack_tar(vec![payload], archive.clone(), PathBuf::new(), None),
+            };
+            let res = run(pack, vec![Reply::Skip; 2]);
+            assert!(res.asks.is_empty(), "{name}: {:?}", res.asks);
+            let mode = |a: &Path| fs::metadata(a).unwrap().mode() & 0o777;
+            assert_eq!(mode(&archive), 0o600, "{name}: packing widened it");
+            let names = names_in(&archive);
+            assert!(names.iter().any(|n| n == "../odd.txt"), "{name}: {names:?}");
+            assert!(names.iter().any(|n| n == "new.txt"), "{name}: {names:?}");
+
+            let edit =
+                spawn_archive_edit(archive.clone(), vec![ArchiveOp::Remove("keep.txt".into())]);
+            let res = run(edit, vec![Reply::Skip; 2]);
+            assert!(res.asks.is_empty(), "{name}: {:?}", res.asks);
+            assert_eq!(mode(&archive), 0o600, "{name}: an edit widened it");
+            let names = names_in(&archive);
+            assert!(names.iter().any(|n| n == "../odd.txt"), "{name}: {names:?}");
+            assert!(!names.iter().any(|n| n == "keep.txt"), "{name}: {names:?}");
+        }
+    }
+
     #[test]
     fn packing_into_a_zip_replaces_rather_than_shadows() {
         let tmp = tempfile::tempdir().unwrap();
