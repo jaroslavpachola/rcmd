@@ -495,6 +495,8 @@ const TEXT: &[&str] = &[
     "  = EXPR          a calculator: = 2*(3+4), = 0x1f+1, = 3G/4K - the",
     "                  answer on the status line and the command line",
     "  C-o             open a full shell here; exit returns to rcmd",
+    "                  ($RCMD_SUBSHELL is 1 in it: guard an rc file's",
+    "                  `exec tmux` with it, or rcmd stops using the shell)",
     "  See also: {{Editing a line}}, {{Openers and commands}}",
     "",
     "# Editing a line (the command line and every dialog field)",

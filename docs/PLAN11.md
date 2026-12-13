@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -331,7 +331,13 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   (`rm -f old.txt important-file`). In vi mode the bytes are vi
   commands. Send `^E^U` (emacs) and document vi mode, or save and
   restore the line as mc 4.8 does.
-- **D2.6 no giving up on a silent shell** [read]. exec.rs:197/251,
+- **D2.6 no giving up on a silent shell** [read] - DONE (2026-12-13,
+  4.75.4). `Subshell::silent` is a hook shell holding its terminal with
+  no prompt for `SILENT_AFTER` (30 s) since it started or was last given
+  a line; `take_exec` gives such a shell up before routing a command,
+  and a session whose start wait runs out gives it up and queues the
+  command one-shot instead of dropping it. README and F1 name
+  `RCMD_SUBSHELL` as the guard for rc-file `exec` lines. exec.rs:197/251,
   subshell.rs:297: `exec tmux` or `exec fish` in `.bashrc`, or a typed
   `exec zsh`, and the hook never reports; every command waits 30 s and
   fails, forever. After the first timeout, mark the subshell failed and
@@ -377,7 +383,9 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   `status` is read-only (zsh), so the cd never happens; in bash it
   leaks a global; the pwd file is `/tmp/rc-pwd.$$`, guessable (rc.fish
   uses mktemp). `local rc_status`, and mktemp.
-- **D2.14 a shell that cannot start is respawned forever** [read].
+- **D2.14 a shell that cannot start is respawned forever** [read] -
+  DONE (2026-12-13, 4.75.4, with D2.6). `respawn` counts deaths within
+  5 s of the start and gives up at the third.
   subshell.rs:228/420: `SHELL=/usr/sbin/nologin` (`sudo -u www-data
   rcmd`) or an rc that exits: a new shell on every busy tick. Give up
   after a few quick deaths.

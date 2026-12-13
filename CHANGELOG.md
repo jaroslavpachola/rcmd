@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.75.4 - 2026-12-13
+
+- **rcmd gives up on a shell that cannot work, and runs commands on
+  their own instead.** Two ways the shell behind Ctrl+O could leave
+  rcmd stuck:
+  - A shell that stops reporting its prompt - `exec tmux` or
+    `exec fish` at the end of `.bashrc`, or `exec zsh` typed - made
+    every command wait 30 seconds and then dropped it, forever. Now,
+    after those 30 seconds, rcmd stops using that shell, runs the
+    command on its own, and says so on the status line.
+  - A shell that exits as soon as it starts (`SHELL=/usr/sbin/nologin`
+    under `sudo -u`, an rc file that exits) was started again many
+    times a second. After three quick exits it is given up.
+
+  The subshell has `RCMD_SUBSHELL=1` set; the README now shows how an
+  rc file can use it to skip its `exec` line inside rcmd.
+
 ## 4.75.3 - 2026-12-13
 
 - **Quitting asks when the shell is still running something.** F10

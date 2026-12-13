@@ -5184,6 +5184,35 @@ def test_backup_replaces_a_planted_link():
     check("backup link: saved", open(os.path.join(play, "notes.txt")).read() == "Zbefore\n")
     shutil.rmtree(root)
 
+def test_shell_given_up():
+    """A shell that dies as it starts (SHELL=/bin/false, nologin) was
+    started again on every tick for ever; one whose rc file execs
+    another shell never reports a prompt, and every command waited 30 s
+    and was dropped. The first is given up after a few deaths, the
+    second after its 30 s, and the command then runs on its own
+    (PLAN11 D2.14, D2.6)."""
+    root, play, home = sandbox()
+    s = Session(play, home, shell="/bin/false", subshell=True)
+    check("given up: a shell that keeps dying", wait_for(s, "keeps exiting", timeout=15),
+          s.screen())
+    s.quit()
+    bash = shutil.which("bash")
+    if bash is None:
+        print("SKIP given up: no bash")
+        shutil.rmtree(root)
+        return
+    open(os.path.join(home, ".bashrc"), "w").write("exec /bin/sh\n")
+    s = Session(play, home, shell=bash, subshell=True)
+    s.send(b"touch m''ade\r", wait=STEP)
+    made = os.path.join(play, "made")
+    check("given up: the command runs on its own after the wait",
+          wait_until(s, lambda: os.path.exists(made), timeout=45), s.screen())
+    s.send(b"\r", wait=STEP * 2)                # out of the one-shot's pause
+    check("given up: and says why", wait_for(s, "never reached a prompt", timeout=5)
+          or wait_for(s, "one at a time", timeout=5), s.screen())
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -9127,6 +9156,7 @@ TESTS = [
         test_move_across_keeps_hard_links,
         test_extract_replaces_a_symlink,
         test_backup_replaces_a_planted_link,
+        test_shell_given_up,
         test_overwrite,
         test_copyform,
         test_copysafety,

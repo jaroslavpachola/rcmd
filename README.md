@@ -366,7 +366,11 @@ panel's directory before running anything. `exit` respawns it. bash,
 zsh and fish get a prompt hook for precise tracking; plain POSIX `sh`
 works with a `/proc`-based fallback. `subshell = false` in the config
 restores the old one-shot execution (also the automatic fallback if the
-shell cannot be spawned). A command goes in as typed keys: Ctrl+E and
+shell cannot be spawned, keeps exiting as it starts, or stops drawing
+its prompt for 30 seconds). `RCMD_SUBSHELL=1` is set in the subshell:
+an rc file that `exec`s another program - `exec tmux`, `exec fish` from
+`.bashrc` - should skip that when it is set (`[ -n "$RCMD_SUBSHELL" ] ||
+exec tmux`), or the prompt hook never runs. A command goes in as typed keys: Ctrl+E and
 Ctrl+U first, which clear the shell's line in its usual emacs keys. With
 vi keys (`set -o vi`, `bindkey -v`, `fish_vi_key_bindings`) those mean
 something else; leave the line empty, or in insert mode, before running

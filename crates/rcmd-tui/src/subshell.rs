@@ -59,6 +59,14 @@ const FEED_DEADLINE: Duration = Duration::from_secs(2);
 
 /// How long a shell sent SIGHUP has to end before it is killed.
 const HANGUP_GRACE: Duration = Duration::from_millis(300);
+/// How long a hook shell may hold its terminal without drawing a prompt
+/// before it counts as one whose hook is gone (`exec tmux` in an rc
+/// file, `exec zsh` typed): commands then run one-shot.
+pub const SILENT_AFTER: Duration = Duration::from_secs(30);
+/// A shell that dies sooner than this after it started died of starting.
+const QUICK_DEATH: Duration = Duration::from_secs(5);
+/// ...and after this many such deaths in a row it is not started again.
+const QUICK_DEATHS: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -102,6 +110,15 @@ pub struct Subshell {
     /// The shell reached a prompt at least once - distinguishes "still
     /// starting up" (worth waiting for) from "busy with a command".
     ever_ready: bool,
+    /// Since when the shell has gone without drawing a prompt: from its
+    /// start, and from each line it was given; `None` at a prompt.
+    unprompted_since: Option<Instant>,
+    /// When this shell was started, and how many before it died of
+    /// starting, one after another.
+    born: Instant,
+    quick_deaths: u32,
+    /// [`SILENT_AFTER`], shorter in the tests.
+    silent_after: Duration,
     last_output: Instant,
     fed_at: Option<Instant>,
     /// Output collected while the subshell screen is hidden.
@@ -189,6 +206,10 @@ impl Subshell {
             cwd: dir.to_path_buf(),
             agreed: dir.to_path_buf(),
             prompt_seen: false,
+            unprompted_since: Some(Instant::now()),
+            born: Instant::now(),
+            quick_deaths: 0,
+            silent_after: SILENT_AFTER,
             ever_ready: false,
             last_output: Instant::now(),
             fed_at: None,
@@ -285,6 +306,7 @@ impl Subshell {
                 self.cwd = PathBuf::from(std::ffi::OsStr::from_bytes(line));
             }
             self.prompt_seen = true;
+            self.unprompted_since = None;
             self.debug("prompt message");
         }
         if !self.ever_ready && self.ready() {
@@ -319,6 +341,28 @@ impl Subshell {
             // a nested shell, ssh, sudo -s, an editor
             _ => self.prompt_seen && self.fg_is_shell(),
         }
+    }
+
+    /// A hook shell that holds its own terminal and has drawn no prompt
+    /// for [`SILENT_AFTER`]: its hook is gone - `exec tmux` or `exec
+    /// fish` in an rc file, `exec zsh` typed - and every command would
+    /// wait for a prompt message that never comes. (A plain sh has no
+    /// hook to lose.)
+    pub fn silent(&self) -> bool {
+        self.kind != Kind::Plain
+            && !self.failed
+            && self.fg_is_shell()
+            && self
+                .unprompted_since
+                .is_some_and(|t| t.elapsed() > self.silent_after)
+    }
+
+    /// Stop using this shell: commands run one-shot from here on, and
+    /// the status line says why.
+    pub fn give_up(&mut self, why: &str) {
+        self.failed = true;
+        self.note = Some(format!(" {why} - commands now run one at a time "));
+        self.debug(&format!("given up: {why}"));
     }
 
     /// Whether quitting would take something with it: a program the
@@ -388,6 +432,7 @@ impl Subshell {
     /// commands of their own; README says so.
     pub fn feed_line(&mut self, line: &str) {
         self.prompt_seen = false;
+        self.unprompted_since.get_or_insert_with(Instant::now);
         self.fed_at = Some(Instant::now());
         let mut bytes = Vec::with_capacity(line.len() + 4);
         if self.kind != Kind::Plain {
@@ -408,6 +453,7 @@ impl Subshell {
     pub fn feed(&mut self, bytes: &[u8]) {
         if bytes.iter().any(|&b| b == b'\r' || b == b'\n') {
             self.prompt_seen = false;
+            self.unprompted_since.get_or_insert_with(Instant::now);
         }
         let deadline = Instant::now() + FEED_DEADLINE;
         let mut off = 0;
@@ -449,6 +495,17 @@ impl Subshell {
     /// `exit` (or a crash) killed the shell: start a fresh one in its
     /// last directory, like MC.
     fn respawn(&mut self) {
+        // a shell that cannot start (SHELL=/usr/sbin/nologin, an rc that
+        // exits) dies as soon as it is up: started again on every tick
+        // for ever, unless it is given up after a few
+        let deaths = match self.born.elapsed() < QUICK_DEATH {
+            true => self.quick_deaths + 1,
+            false => 0,
+        };
+        if deaths >= QUICK_DEATHS {
+            self.give_up("the subshell keeps exiting as it starts");
+            return;
+        }
         let dir = if self.cwd.is_dir() {
             self.cwd.clone()
         } else {
@@ -462,6 +519,7 @@ impl Subshell {
                 let old_buf = std::mem::take(&mut self.buf);
                 let note = "[rcmd: the subshell exited - respawned]";
                 *self = fresh;
+                self.quick_deaths = deaths;
                 self.buf = old_buf;
                 self.buf
                     .extend_from_slice(format!("\r\n{note}\r\n").as_bytes());
@@ -931,6 +989,48 @@ mod tests {
             sub.feed_line("kill %1");
             assert!(wait_until(&mut sub, false, 10, |s| s.ready() && !s.active()));
         }
+    }
+
+    /// A shell that dies as it starts - SHELL=/usr/sbin/nologin, an rc
+    /// that exits - was started again on every tick, for ever. After a
+    /// few quick deaths it is given up (PLAN11 D2.14).
+    #[test]
+    fn a_shell_that_keeps_dying_is_given_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(mut sub) = spawn_with("false", tmp.path()) else {
+            return;
+        };
+        assert!(
+            wait_until(&mut sub, false, 10, |s| s.failed),
+            "still respawning"
+        );
+        assert!(
+            sub.note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("keeps exiting")
+        );
+    }
+
+    /// `exec sh` typed in bash, or `exec tmux` in an rc file: the shell
+    /// still holds its terminal but the hook is gone, and every command
+    /// waited 30 s for a prompt message and was dropped. Silent that
+    /// long, it is given up (PLAN11 D2.6).
+    #[test]
+    fn a_shell_whose_hook_is_gone_falls_silent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(mut sub) = spawn_with("bash", tmp.path()) else {
+            return;
+        };
+        sub.silent_after = Duration::from_millis(500);
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+        assert!(!sub.silent());
+        sub.feed_line("exec sh");
+        assert!(
+            wait_until(&mut sub, false, 10, |s| s.silent()),
+            "never silent"
+        );
+        assert!(!sub.ready());
     }
 
     #[test]

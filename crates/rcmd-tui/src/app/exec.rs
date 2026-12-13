@@ -249,10 +249,17 @@ impl App {
                     session.awaiting = true;
                 }
             } else if since.elapsed() > START_WAIT {
+                // a shell that never reports a prompt never will: given
+                // up, and the command runs one-shot once the session is
+                // over rather than being lost (PLAN11 D2.6)
                 session.start_wait = None;
-                session.pending_cmd = None;
+                session.finished = true;
+                if let Some(cmd) = session.pending_cmd.take() {
+                    self.pending_exec = Some(Exec::Command(cmd));
+                }
+                sub.give_up("the subshell never reached a prompt");
                 bytes.extend_from_slice(
-                    b"\r\n[rcmd: the shell never reached a prompt - command not sent]\r\n",
+                    b"\r\n[rcmd: the shell never reached a prompt - running the command on its own]\r\n",
                 );
                 return SubshellStep::Output(bytes);
             }

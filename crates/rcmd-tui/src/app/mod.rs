@@ -1193,7 +1193,19 @@ impl App {
     /// The command a key press queued, if any. What running it means is
     /// the front end's: a terminal hands over the tty, a window cannot.
     pub fn take_exec(&mut self) -> Option<Exec> {
-        self.pending_exec.take()
+        let exec = self.pending_exec.take()?;
+        // a command for a shell whose hook has gone quiet would wait for
+        // a prompt that never comes: the shell is given up, and this
+        // command and the rest run one-shot (PLAN11 D2.6)
+        if matches!(exec, Exec::Command(_))
+            && let Some(sub) = self.subshell.as_mut()
+            && sub.silent()
+        {
+            sub.give_up("the subshell stopped reporting its prompt");
+            self.status = sub.note.take();
+            self.subshell = None;
+        }
+        Some(exec)
     }
 
     /// The front end has no terminal behind the subshell: whatever the
