@@ -206,7 +206,17 @@ pub fn parse_info(text: &str, top: Option<&Path>) -> Option<(PathBuf, Option<Sys
         }
     }
     let path = PathBuf::from(OsString::from_vec(path?));
+    // the info file says where a restore writes, and a volume's trash is
+    // anyone's to write: no path climbs with `..`, and a volume's stay
+    // on the volume
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return None;
+    }
     let path = match (path.is_absolute(), top) {
+        (true, Some(top)) if !path.starts_with(top) => return None,
         (true, _) => path,
         (false, Some(top)) => top.join(path),
         // a relative path with nothing to be relative to
@@ -724,6 +734,38 @@ mod tests {
         assert_eq!(path, Path::new("/mnt/usb/docs/a.txt"));
         assert!(parse_info("[Trash Info]\nPath=rel\n", None).is_none());
         assert_eq!(unescape_mount("/media/my\\040disk"), "/media/my disk");
+    }
+
+    /// A removable drive's trash is anyone's to write: its `.trashinfo`
+    /// said where a restore puts the file, and `../../.bashrc` or an
+    /// absolute path elsewhere was taken as it stood. A volume's paths
+    /// stay on the volume and no path climbs with `..` (PLAN11 D1.18).
+    #[test]
+    fn an_info_file_cannot_send_a_restore_off_its_volume() {
+        let info =
+            |path: &str| format!("[Trash Info]\nPath={path}\nDeletionDate=2026-09-18T12:30:05\n");
+        let usb = Some(Path::new("/mnt/usb"));
+        for bad in [
+            "../../home/me/.bashrc",
+            "docs/../../../etc/x",
+            "%2E%2E/x",
+            "/home/me/.bashrc",
+        ] {
+            assert!(parse_info(&info(bad), usb).is_none(), "{bad}");
+        }
+        assert!(parse_info(&info("/home/me/../../etc/passwd"), None).is_none());
+        // what the spec allows still reads: a volume's own absolute
+        // paths, relative ones, and the home trash's absolute ones
+        let at = |path: &str, top| parse_info(&info(path), top).map(|(p, _)| p);
+        assert_eq!(
+            at("/mnt/usb/docs/a", usb),
+            Some(PathBuf::from("/mnt/usb/docs/a"))
+        );
+        assert_eq!(
+            at("docs/./a", usb),
+            Some(PathBuf::from("/mnt/usb/docs/./a"))
+        );
+        assert_eq!(at("/home/me/a", None), Some(PathBuf::from("/home/me/a")));
     }
 
     #[test]

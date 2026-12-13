@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.74.15 - 2026-12-13
+
+- **A USB stick's trash can no longer restore a file anywhere it
+  likes.** Each item in a trash comes with a small file saying where
+  it came from, and restoring puts it back there. On a removable drive
+  anyone can write that file, and rcmd believed it: a path with `..`
+  in it, or one naming a place off the drive such as your shell's
+  startup file, was where a restore would write. Such items are now
+  left out of the trash listing.
+
 ## 4.74.14 - 2026-12-13
 
 - **Extracting from an archive no longer writes through a link, or
