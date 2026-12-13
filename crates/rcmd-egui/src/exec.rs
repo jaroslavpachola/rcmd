@@ -75,12 +75,7 @@ fn terminal_for(cmd: &str) -> Option<(String, Vec<String>)> {
     // The command runs, then the shell stays: without the second half
     // a window that only prints an error closes before it can be read -
     // this is the window's answer to the terminal build's "press Enter"
-    let script = match cmd.is_empty() {
-        true => None,
-        false => Some(format!(
-            "{cmd}; printf '\\n[rcmd-egui] press Enter to close '; read _",
-        )),
-    };
+    let script = (!cmd.is_empty()).then(|| with_pause(cmd));
 
     let mut candidates: Vec<(String, String)> = Vec::new();
     if let Ok(preferred) = std::env::var("TERMINAL")
@@ -100,6 +95,14 @@ fn terminal_for(cmd: &str) -> Option<(String, Vec<String>)> {
         None => vec![flag, shell],
     };
     Some((program, args))
+}
+
+/// `cmd`, then a pause until Enter, as one script for the user's shell.
+/// A newline between them, not `;`: `cmd &;` is a syntax error and a
+/// trailing `# comment` would swallow the pause. And `read` into a name
+/// of its own: fish refuses `_`, which is read-only there.
+fn with_pause(cmd: &str) -> String {
+    format!("{cmd}\nprintf '\\n[rcmd-egui] press Enter to close '; read rcmd_close")
 }
 
 /// Is `name` on the PATH (or an absolute path that exists)?
@@ -134,12 +137,52 @@ fn spawn_detached(cmd: &str, cwd: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// The pause was joined with `;` and read into `_`: fish refuses
+    /// `read _` (a read-only variable), `cmd &;` is a syntax error in
+    /// bash, and a trailing `# comment` swallowed the pause. Joined by a
+    /// newline and read into a name every shell takes (PLAN11 D2.10).
+    #[test]
+    fn the_pause_runs_in_every_shell() {
+        for shell in ["sh", "bash", "fish"] {
+            let found = std::env::var("PATH")
+                .unwrap_or_default()
+                .split(':')
+                .any(|d| Path::new(d).join(shell).is_file());
+            if !found {
+                continue;
+            }
+            for cmd in ["echo ran", "echo ran &", "echo ran # a comment"] {
+                let mut child = Command::new(shell)
+                    .arg("-c")
+                    .arg(with_pause(cmd))
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"\n").unwrap();
+                let out = child.wait_with_output().unwrap();
+                let text = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    text.contains("press Enter"),
+                    "{shell} {cmd:?}: {text:?} {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                assert!(
+                    out.status.success(),
+                    "{shell} {cmd:?}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_command_gets_a_pause_and_a_shell_does_not() {
         // whichever emulator this machine has, the shape is the same
         if let Some((_, args)) = terminal_for("ls") {
             let script = args.last().expect("a script");
-            assert!(script.starts_with("ls;"));
+            assert!(script.starts_with("ls\n"));
             assert!(script.contains("press Enter"));
         }
         if let Some((_, args)) = terminal_for("") {

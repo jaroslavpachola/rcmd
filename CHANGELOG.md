@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.75.11 - 2026-12-13
+
+- **rcmd-egui's terminal window waits for Enter in every shell.** A
+  command run from the window opens in a terminal emulator that waits
+  for Enter before it closes. That pause failed in fish, and after a
+  command ending in `&` or in a `# comment` it either broke the
+  command or never came, so the window closed before you could read
+  it. It now works in sh, bash, zsh and fish, whatever the command
+  ends with.
+
 ## 4.75.10 - 2026-12-13
 
 - **fish works as the subshell on macOS.** rcmd's prompt hook for fish
