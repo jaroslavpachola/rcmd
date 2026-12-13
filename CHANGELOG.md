@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.74.11 - 2026-12-13
+
+- **Searching file contents no longer reads a huge file into memory.**
+  A regular-expression content search (Alt+F7) reads a line at a time
+  and looks at no more than the first 64 KiB of each, but it read the
+  whole line into memory before cutting it. A file with no line breaks
+  in it, such as a disk image or a large binary, was read in whole,
+  however big. Now only those 64 KiB are read and the rest of the line
+  is skipped.
+
 ## 4.74.10 - 2026-12-13
 
 - **Trusting a new server no longer rewrites your known_hosts.** When

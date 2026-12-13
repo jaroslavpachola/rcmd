@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -222,7 +222,12 @@ Each a patch release with its failing-first test.
   `~/.ssh/known_hosts`: comments go for sure; past a line libssh2
   cannot parse (`@cert-authority`, sk keys) the rest may go too, and a
   changed key there then reads as a new host. Append the one line.
-- **D1.13 find reads a line whole before cutting it** [read].
+- **D1.13 find reads a line whole before cutting it** [read] - DONE
+  (2026-12-13, 4.74.11). `read_line_capped` reads through
+  `take(MAX_LINE)` and passes over the rest of a longer line in the
+  BufReader's own buffer up to the newline. The unit test holds the
+  buffer under 2 x MAX_LINE on a 1 MiB line (2 MiB on the old code) and
+  the next lines intact; no e2e test, memory does not show on screen.
   find.rs:619 `read_until(b'\n')` then `truncate(MAX_LINE)`: a
   content search over a multi-GB file with no newline allocates it all.
   Read through `take(MAX_LINE)` and skip to the newline.

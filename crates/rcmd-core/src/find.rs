@@ -606,7 +606,7 @@ fn file_hits(path: &Path, seek: &Seek, first: bool) -> Vec<Hit> {
 /// a time is both correct and bounded, whatever the file turns out to
 /// be. Absurdly long lines (a binary with no newline in it) are cut.
 fn line_hits(path: &Path, re: &regex::Regex, first: bool) -> Vec<Hit> {
-    use std::io::{BufRead, BufReader};
+    use std::io::BufReader;
     let mut hits = Vec::new();
     let Ok(file) = File::open(path) else {
         return hits;
@@ -615,13 +615,11 @@ fn line_hits(path: &Path, re: &regex::Regex, first: bool) -> Vec<Hit> {
     let mut line = Vec::new();
     let mut number = 0u64;
     loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
+        match read_line_capped(&mut reader, &mut line) {
             Ok(0) | Err(_) => return hits,
             Ok(_) => {}
         }
         number += 1;
-        line.truncate(MAX_LINE);
         // the line separator is not part of the line: an anchored
         // pattern ending in $ must be able to reach the end of it
         while matches!(line.last(), Some(b'\n' | b'\r')) {
@@ -636,6 +634,41 @@ fn line_hits(path: &Path, re: &regex::Regex, first: bool) -> Vec<Hit> {
             if first || hits.len() >= MAX_HITS {
                 return hits;
             }
+        }
+    }
+}
+
+/// The next line into `line`, its newline kept, cut at [`MAX_LINE`]:
+/// read no further than that, and the rest of a longer line passed
+/// over in the reader's own buffer, so a file with no newline in it
+/// costs a buffer and not its size. How many bytes it took from
+/// `reader`; 0 at the end.
+fn read_line_capped<R: std::io::BufRead>(
+    reader: &mut R,
+    line: &mut Vec<u8>,
+) -> std::io::Result<usize> {
+    use std::io::{BufRead as _, Read as _};
+    line.clear();
+    let mut n = reader
+        .by_ref()
+        .take(MAX_LINE as u64)
+        .read_until(b'\n', line)?;
+    if line.len() < MAX_LINE || line.ends_with(b"\n") {
+        return Ok(n);
+    }
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(n);
+        }
+        let (used, done) = match memchr::memchr(b'\n', buf) {
+            Some(at) => (at + 1, true),
+            None => (buf.len(), false),
+        };
+        reader.consume(used);
+        n += used;
+        if done {
+            return Ok(n);
         }
     }
 }
@@ -761,6 +794,29 @@ fn preview(bytes: &[u8], start: usize, at: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A content search read a line whole and cut it after: a file
+    /// with no newline in it was read into memory however big it was.
+    /// The line is read only as far as MAX_LINE and the rest of it
+    /// skipped (PLAN11 D1.13).
+    #[test]
+    fn a_line_is_read_no_further_than_max_line() {
+        let mut bytes = vec![b'x'; 16 * MAX_LINE];
+        bytes.extend_from_slice(b"\r\nsecond\nlast");
+        let mut reader = std::io::BufReader::new(&bytes[..]);
+        let mut line = Vec::new();
+        assert_eq!(
+            read_line_capped(&mut reader, &mut line).unwrap(),
+            16 * MAX_LINE + 2
+        );
+        assert_eq!(line.len(), MAX_LINE);
+        assert!(line.capacity() <= 2 * MAX_LINE, "{}", line.capacity());
+        assert_eq!(read_line_capped(&mut reader, &mut line).unwrap(), 7);
+        assert_eq!(line, b"second\n");
+        assert_eq!(read_line_capped(&mut reader, &mut line).unwrap(), 4);
+        assert_eq!(line, b"last");
+        assert_eq!(read_line_capped(&mut reader, &mut line).unwrap(), 0);
+    }
     use std::fs;
 
     fn collect(handle: FindHandle) -> (Vec<String>, u64) {
