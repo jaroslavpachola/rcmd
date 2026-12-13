@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.74.13 - 2026-12-13
+
+- **Moving hard-linked files to another disk keeps them one file.** A
+  file with two names, moved together to another filesystem, arrived
+  as two separate files: the first name was copied and removed, which
+  left the second looking like a file of its own, so it was copied
+  again. It now arrives as one file with both names, as a copy already
+  did.
+
 ## 4.74.12 - 2026-12-13
 
 - **Changing an archive keeps its permissions and all its members.**

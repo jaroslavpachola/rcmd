@@ -2110,6 +2110,42 @@ mod tests {
         );
     }
 
+    /// Two names for one file, moved to another filesystem: the first
+    /// was copied and unlinked, which left the second with one link, so
+    /// it was taken for a file of its own and copied again - two files
+    /// where there had been one. The second name is a second name for
+    /// the copy, as it was for the source (PLAN11 D1.16).
+    #[test]
+    fn a_move_across_devices_keeps_hard_links() {
+        use std::os::unix::fs::MetadataExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("a"), b"one file").unwrap();
+        fs::hard_link(src.join("a"), src.join("b")).unwrap();
+        fs::write(src.join("c"), b"another").unwrap();
+        let dst = tmp.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let (from, to) = (src.clone(), dst.clone());
+        // each name its own item, as when both are marked
+        let out = run(
+            spawn(move |ctx| {
+                for name in ["a", "b", "c"] {
+                    move_across(ctx, &from.join(name), &to.join(name))?;
+                }
+                Ok(())
+            }),
+            vec![],
+        );
+        assert!(!out.aborted);
+        let ino = |name: &str| fs::metadata(dst.join(name)).unwrap().ino();
+        assert_eq!(ino("a"), ino("b"), "the second name was copied again");
+        assert_ne!(ino("a"), ino("c"));
+        assert_eq!(fs::metadata(dst.join("a")).unwrap().nlink(), 2);
+        assert_eq!(fs::read(dst.join("b")).unwrap(), b"one file");
+        assert_eq!(fs::read_dir(&src).unwrap().count(), 0);
+    }
+
     /// The cross-device fallback copies and then deletes. Whatever the
     /// copy skipped - an overwrite answered Skip, an error answered
     /// Skip - never arrived, so it must not be deleted from the source.

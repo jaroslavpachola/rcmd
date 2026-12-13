@@ -5093,6 +5093,39 @@ def test_archive_rewrite_keeps_mode():
     check("archmode: the odd member is kept", "../odd.txt" in names, names)
     shutil.rmtree(root)
 
+def test_move_across_keeps_hard_links():
+    """Two names for one file, F6 to another filesystem: the first was
+    copied and unlinked, the second then had one link and was copied
+    again - two files where there had been one. The second arrives as
+    a second name for the first (PLAN11 D1.16)."""
+    root, play, home = sandbox()
+    here = os.stat(root).st_dev
+    elsewhere = next((d for d in ("/dev/shm", "/var/tmp", os.getcwd())
+                      if os.path.isdir(d) and os.access(d, os.W_OK)
+                      and os.stat(d).st_dev != here), None)
+    if elsewhere is None:
+        print("SKIP move across (no second filesystem to move to)")
+        shutil.rmtree(root)
+        return
+    other = tempfile.mkdtemp(prefix="rcmd-e2e-other-", dir=elsewhere)
+    open(os.path.join(play, "a"), "w").write("one file\n")
+    os.link(os.path.join(play, "a"), os.path.join(play, "b"))
+    s = Session(play, home, args=(play, other))
+    s.send(DOWN, wait=STEP)
+    s.send(INSERT + INSERT, wait=STEP)              # mark a and b
+    s.send(F6, wait=STEP)
+    s.send(b"\r", wait=STEP * 3)
+    check("move across: done", wait_for(s, "done -"), s.screen())
+    s.quit()
+    try:
+        a, b = (os.stat(os.path.join(other, n)) for n in ("a", "b"))
+        check("move across: one file, two names", a.st_ino == b.st_ino and a.st_nlink == 2,
+              (a.st_ino, b.st_ino, a.st_nlink))
+        check("move across: the source names are gone", os.listdir(play) == [], os.listdir(play))
+    finally:
+        shutil.rmtree(other)
+        shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8970,6 +9003,7 @@ TESTS = [
         test_quit_uploads_a_remote_edit,
         test_long_name_copies,
         test_archive_rewrite_keeps_mode,
+        test_move_across_keeps_hard_links,
         test_overwrite,
         test_copyform,
         test_copysafety,

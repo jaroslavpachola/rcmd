@@ -202,15 +202,23 @@ pub(super) fn copy_tree(ctx: &mut Ctx, src: &Path, dst: &Path) -> Result<(), Abo
             return Ok(());
         }
         // a second name for a file already copied is a second name for
-        // the copy, as it was for the source
+        // the copy, as it was for the source. Looked up whatever the
+        // link count says now: a move to another filesystem unlinks each
+        // name once it is copied, so the last name left reads as 1
         use std::os::unix::fs::MetadataExt;
-        let key =
-            (meta.nlink() > 1 && mode == Overwrite::Replace).then(|| (meta.dev(), meta.ino()));
+        let key = (mode == Overwrite::Replace).then(|| (meta.dev(), meta.ino()));
         if let Some(first) = key.and_then(|key| ctx.links.get(&key).cloned()) {
             let linked = ctx.with_retry(dst, || {
                 let _ = fs::remove_file(dst); // overwrite was approved above
                 fs::hard_link(&first, dst)
             })?;
+            // the last name: once it goes, the inode can be someone
+            // else's, and a new file there must not be taken for this one
+            if meta.nlink() <= 1
+                && let Some(key) = key
+            {
+                ctx.links.remove(&key);
+            }
             if linked.is_some() {
                 ctx.files_done += 1;
                 ctx.bytes_done += meta.len();
@@ -220,7 +228,9 @@ pub(super) fn copy_tree(ctx: &mut Ctx, src: &Path, dst: &Path) -> Result<(), Abo
         }
         let before = ctx.skipped;
         copy_file(ctx, src, dst, meta.len(), mode)?;
+        // only a file with more names has any to meet again
         if let Some(key) = key
+            && meta.nlink() > 1
             && ctx.skipped == before
         {
             ctx.links.insert(key, dst.to_path_buf());
