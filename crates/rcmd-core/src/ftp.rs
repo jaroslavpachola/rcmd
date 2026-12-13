@@ -286,9 +286,7 @@ impl Control {
                 reply.expect_ok(&[227])?;
                 let (ip, port) = parse_pasv(&reply.text)
                     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad PASV reply"))?;
-                // trust the port, not the address: a server behind NAT
-                // reports the address it thinks it has
-                SocketAddr::new(if ip.is_loopback() { ip } else { peer.ip() }, port)
+                pasv_address(peer, ip, port)
             }
         };
         let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)?;
@@ -312,6 +310,15 @@ impl Reply {
         };
         Err(io::Error::new(kind, format!("{} {}", self.code, self.text)))
     }
+}
+
+/// Where a `PASV` reply's data connection goes: the port it names, at
+/// the address the control connection already reaches.
+/// The reply's own address is never used: behind NAT it is the address
+/// the server thinks it has, and a hostile server can name this machine
+/// (127.0.0.1) and have rcmd connect to whatever listens on its ports.
+fn pasv_address(peer: SocketAddr, _ip: std::net::IpAddr, port: u16) -> SocketAddr {
+    SocketAddr::new(peer.ip(), port)
 }
 
 /// "229 Entering Extended Passive Mode (|||51234|)".
@@ -1078,6 +1085,24 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PASV reply names an address for the data connection, and a
+    /// loopback one was believed: a hostile server could point it at
+    /// the user's own 127.0.0.1 ports and have rcmd talk to whatever
+    /// listens there. Only the port is taken; the address is always
+    /// the one the control connection reaches (PLAN11 D1.19).
+    #[test]
+    fn a_pasv_reply_cannot_point_at_this_machine() {
+        let peer: SocketAddr = "192.0.2.7:21".parse().unwrap();
+        for ip in ["127.0.0.1", "10.0.0.5", "::1"] {
+            let at = pasv_address(peer, ip.parse().unwrap(), 6379);
+            assert_eq!(at, "192.0.2.7:6379".parse().unwrap(), "{ip}");
+        }
+        // a server reached through a tunnel on this machine stays there
+        let local: SocketAddr = "127.0.0.1:2121".parse().unwrap();
+        let at = pasv_address(local, "10.0.0.5".parse().unwrap(), 5000);
+        assert_eq!(at, "127.0.0.1:5000".parse().unwrap());
+    }
 
     #[test]
     fn netrc_fills_in_what_the_url_left_out() {

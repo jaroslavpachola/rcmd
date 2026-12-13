@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.74.16 - 2026-12-13
+
+- **An FTP server can no longer make rcmd connect to your own
+  machine.** For each transfer an FTP server names an address and port
+  for the data connection. rcmd already ignored the address unless it
+  was this machine's own (127.0.0.1), so a hostile server could make
+  it connect to a service listening only locally. Now the port alone
+  is taken, always at the server's own address.
+
 ## 4.74.15 - 2026-12-13
 
 - **A USB stick's trash can no longer restore a file anywhere it
