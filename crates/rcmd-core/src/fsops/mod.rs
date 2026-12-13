@@ -2981,6 +2981,73 @@ mod tests {
         assert_eq!(mode & 0o7777, 0o755, "{mode:o}");
     }
 
+    /// Extracting wrote straight into the target: a symlink standing
+    /// there - one an earlier member of the same archive may have made -
+    /// took the bytes through to whatever it pointed at, and a read that
+    /// failed halfway left the target cut short. The member is staged
+    /// beside the target and renamed over it, as a copy is (PLAN11 D1.17).
+    #[test]
+    fn extracting_stages_the_file() {
+        struct Breaks;
+        impl FsProvider for Breaks {
+            fn read_dir(&self, dir: &Path) -> io::Result<Vec<crate::entry::Entry>> {
+                crate::vfs::LocalFs.read_dir(dir)
+            }
+            fn stat(&self, path: &Path) -> io::Result<crate::entry::Entry> {
+                crate::vfs::LocalFs.stat(path)
+            }
+            fn open_read(&self, path: &Path) -> io::Result<Box<dyn Read + Send>> {
+                let start = crate::vfs::LocalFs.open_read(path)?.take(3);
+                let broken = io::Error::new(io::ErrorKind::ConnectionReset, "link dropped");
+                struct Fails(Option<io::Error>);
+                impl Read for Fails {
+                    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                        Err(self.0.take().unwrap_or_else(|| io::Error::other("again")))
+                    }
+                }
+                Ok(Box::new(start.chain(Fails(Some(broken)))))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out) = (tmp.path().join("src"), tmp.path().join("out"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        fs::write(src.join("member"), b"from the archive").unwrap();
+        fs::write(src.join("broken"), b"the whole of it").unwrap();
+        fs::write(tmp.path().join("victim"), b"untouched").unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("victim"), out.join("member")).unwrap();
+        fs::write(out.join("broken"), b"the old file").unwrap();
+
+        let res = run(
+            spawn_extract(
+                Arc::new(crate::vfs::LocalFs),
+                vec![src.join("member")],
+                out.clone(),
+            ),
+            vec![Reply::Overwrite],
+        );
+        assert!(!res.aborted);
+        assert_eq!(fs::read(tmp.path().join("victim")).unwrap(), b"untouched");
+        assert!(!out.join("member").symlink_metadata().unwrap().is_symlink());
+        assert_eq!(fs::read(out.join("member")).unwrap(), b"from the archive");
+
+        let res = run(
+            spawn_extract(Arc::new(Breaks), vec![src.join("broken")], out.clone()),
+            vec![Reply::Overwrite, Reply::Skip],
+        );
+        assert!(
+            res.asks.iter().any(|a| a.contains("link dropped")),
+            "{:?}",
+            res.asks
+        );
+        assert_eq!(fs::read(out.join("broken")).unwrap(), b"the old file");
+        assert_eq!(
+            fs::read_dir(&out).unwrap().count(),
+            2,
+            "nothing staged is left"
+        );
+    }
+
     /// A 7z's members come out of one run of the tool, unpacked beside
     /// the destination and gone from there once the job is done.
     #[test]

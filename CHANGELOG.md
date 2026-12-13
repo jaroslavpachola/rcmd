@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.74.14 - 2026-12-13
+
+- **Extracting from an archive no longer writes through a link, or
+  leaves half a file.** A file copied out of an archive was written
+  straight into its target. If a symbolic link stood there, the
+  contents went to whatever the link pointed at, and if reading the
+  archive failed partway, the target was left cut short. It is now
+  written beside the target and renamed over it when complete, as
+  ordinary copies are: a link there is replaced, and a failed extract
+  leaves the old file as it was.
+
 ## 4.74.13 - 2026-12-13
 
 - **Moving hard-linked files to another disk keeps them one file.** A

@@ -5126,6 +5126,36 @@ def test_move_across_keeps_hard_links():
         shutil.rmtree(other)
         shutil.rmtree(root)
 
+def test_extract_replaces_a_symlink():
+    """F5 out of an archive wrote straight into the target, so a
+    symlink standing there took the member's bytes through to whatever
+    it pointed at. The member is staged and renamed over the link
+    (PLAN11 D1.17)."""
+    root, play, home = sandbox()
+    out = os.path.join(play, "out")
+    os.makedirs(out)
+    victim = os.path.join(root, "victim")
+    open(victim, "w").write("untouched\n")
+    os.symlink(victim, os.path.join(out, "notes.txt"))
+    open(os.path.join(play, "box.tar.gz"), "wb").write(
+        write_targz([("notes.txt", 0o644, b"from the archive\n")]))
+    s = Session(play, home, args=(play, out))
+    s.send(b"\x13box\r", wait=STEP * 2)
+    check("extract link: entered", wait_for(s, "box.tar.gz://"))
+    s.send(b"\x13notes\r", wait=STEP)
+    s.send(F5, wait=STEP)
+    s.send(b"\r", wait=STEP * 2)                    # into out/
+    check("extract link: asks to overwrite", wait_for(s, "Overwrite"), s.screen())
+    s.send(b"o")
+    check("extract link: done", wait_for(s, "done -"), s.screen())
+    s.quit()
+    target = os.path.join(out, "notes.txt")
+    check("extract link: the victim is untouched", open(victim).read() == "untouched\n",
+          open(victim).read())
+    check("extract link: the link is replaced by the member",
+          not os.path.islink(target) and open(target).read() == "from the archive\n")
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -9004,6 +9034,7 @@ TESTS = [
         test_long_name_copies,
         test_archive_rewrite_keeps_mode,
         test_move_across_keeps_hard_links,
+        test_extract_replaces_a_symlink,
         test_overwrite,
         test_copyform,
         test_copysafety,

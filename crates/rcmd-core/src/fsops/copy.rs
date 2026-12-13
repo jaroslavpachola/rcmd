@@ -529,7 +529,7 @@ fn copy_fresh(
 /// A new, empty file beside `dst` to stage a copy in: hidden, named for
 /// the target and this process, never an existing file, created with
 /// `mode` less the umask.
-fn staging_file(dst: &Path, mode: u32) -> io::Result<(fs::File, PathBuf)> {
+pub(super) fn staging_file(dst: &Path, mode: u32) -> io::Result<(fs::File, PathBuf)> {
     use std::os::unix::fs::OpenOptionsExt;
     for n in 0..1000 {
         let path = hidden_beside(dst, &format!("{}-{n}", std::process::id()));

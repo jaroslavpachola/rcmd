@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -267,7 +267,10 @@ Each a patch release with its failing-first test.
   moves.rs:137 with copy.rs:207: the first name is copied and unlinked,
   so the second's `nlink()` is 1 and it is copied again. Look up
   `(dev, ino)` whatever nlink says.
-- **D1.17 extract writes in place** [read]. fsops/transfer.rs:666
+- **D1.17 extract writes in place** [read] - DONE (2026-12-13,
+  4.74.14): `try_extract_file` stages through `staging_file` and renames
+  over, writing in place only over a regular file with other links or
+  another owner (as `copy_fresh`); a failure removes what it made. fsops/transfer.rs:666
   `File::create(dst)` follows a symlink standing at dst and leaves a
   torso on an I/O error. Stage it as `copy_fresh` does.
 - **D1.18 a restore can write outside the trash's tree** [plausible:

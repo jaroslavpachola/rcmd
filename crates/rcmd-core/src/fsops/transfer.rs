@@ -703,35 +703,64 @@ fn try_extract_file(
     mode: u32,
     mtime: Option<std::time::SystemTime>,
 ) -> Result<(), CopyErr> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
     let mut input = fs.open_read(src).map_err(CopyErr::Io)?;
-    let mut output = std::fs::File::create(dst).map_err(CopyErr::Io)?;
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        if ctx.cancelled() {
-            drop(output);
-            let _ = std::fs::remove_file(dst);
-            return Err(CopyErr::Cancelled);
-        }
-        let n = input.read(&mut buf).map_err(CopyErr::Io)?;
-        if n == 0 {
-            break;
-        }
-        output.write_all(&buf[..n]).map_err(CopyErr::Io)?;
-        ctx.bytes_done += n as u64;
-        ctx.progress(src);
-    }
+    // staged beside the target and renamed over it, as a copy is: a
+    // symlink standing there is replaced rather than written through,
+    // and a read that fails halfway leaves the target as it was. Only a
+    // file with other names or another owner is written in place, which
+    // a rename would split or give away
+    let in_place = fs::symlink_metadata(dst).is_ok_and(|old| {
+        // SAFETY: geteuid has no preconditions and cannot fail
+        let euid = unsafe { libc::geteuid() };
+        old.is_file() && (old.nlink() > 1 || old.uid() != euid)
+    });
     // setuid, setgid and sticky stay in the archive: a program that
     // ran as whoever extracted it is not a permission an archive can
     // grant, and tar drops them for anyone but root too
-    #[cfg(unix)]
-    if mode != 0 {
-        use std::os::unix::fs::PermissionsExt;
-        output
-            .set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
-            .map_err(CopyErr::Io)?;
+    let file_mode = if mode != 0 { mode & 0o777 } else { 0o666 };
+    let (mut output, written) = match in_place {
+        true => (
+            std::fs::File::create(dst).map_err(CopyErr::Io)?,
+            dst.to_path_buf(),
+        ),
+        false => staging_file(dst, file_mode).map_err(CopyErr::Io)?,
+    };
+    let copied = (|| -> Result<(), CopyErr> {
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            if ctx.cancelled() {
+                return Err(CopyErr::Cancelled);
+            }
+            let n = input.read(&mut buf).map_err(CopyErr::Io)?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&buf[..n]).map_err(CopyErr::Io)?;
+            ctx.bytes_done += n as u64;
+            ctx.progress(src);
+        }
+        if mode != 0 {
+            output
+                .set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
+                .map_err(CopyErr::Io)?;
+        }
+        if let Some(modified) = mtime {
+            let _ = output.set_times(fs::FileTimes::new().set_modified(modified));
+        }
+        if ctx.opts.fsync {
+            output.sync_all().map_err(CopyErr::Io)?;
+        }
+        match in_place {
+            true => Ok(()),
+            false => fs::rename(&written, dst).map_err(CopyErr::Io),
+        }
+    })();
+    if copied.is_err() {
+        // what this extract made is not the member: no torso is left
+        // looking like one (in place, the old file is already gone)
+        drop(output);
+        let _ = std::fs::remove_file(&written);
     }
-    if let Some(modified) = mtime {
-        let _ = output.set_times(fs::FileTimes::new().set_modified(modified));
-    }
-    Ok(())
+    copied
 }
