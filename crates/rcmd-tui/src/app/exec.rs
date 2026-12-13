@@ -217,7 +217,7 @@ impl App {
         if pending_cmd.is_none() && sub.ready() {
             // plain Ctrl+O at a prompt: sync the directory right away
             if let Some(dir) = inject.take() {
-                sub.feed_line(&format!("cd {}", shell_quote(&dir.to_string_lossy())));
+                sub.feed_cd(&dir);
             }
         }
         Some(SubshellSession {
@@ -250,7 +250,7 @@ impl App {
             if sub.ready() {
                 session.start_wait = None;
                 if let Some(dir) = session.inject.take() {
-                    sub.feed_line(&format!("cd {}", shell_quote(&dir.to_string_lossy())));
+                    sub.feed_cd(&dir);
                     session.cd_wait = Some(Instant::now());
                 } else if let Some(cmd) = session.pending_cmd.take() {
                     sub.feed_command(&cmd);

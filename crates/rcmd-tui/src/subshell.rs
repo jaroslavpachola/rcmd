@@ -302,7 +302,9 @@ impl Subshell {
             }
             self.pipe_acc.extend_from_slice(&chunk[..n as usize]);
         }
-        while let Some(pos) = self.pipe_acc.iter().position(|&b| b == b'\n') {
+        // each message is the directory and a NUL: a newline is a byte
+        // a directory's name may hold (PLAN11 D2.16)
+        while let Some(pos) = self.pipe_acc.iter().position(|&b| b == 0) {
             let line: Vec<u8> = self.pipe_acc.drain(..=pos).collect();
             let line = &line[..line.len() - 1];
             if !line.is_empty() {
@@ -434,6 +436,11 @@ impl Subshell {
     /// whole line, and a ^E would be typed into it. vi keys take both as
     /// commands of their own; README says so.
     pub fn feed_line(&mut self, line: &str) {
+        self.feed_line_bytes(line.as_bytes());
+    }
+
+    /// [`Subshell::feed_line`] for a line that is bytes.
+    pub fn feed_line_bytes(&mut self, line: &[u8]) {
         self.prompt_seen = false;
         self.unprompted_since.get_or_insert_with(Instant::now);
         self.fed_at = Some(Instant::now());
@@ -443,10 +450,10 @@ impl Subshell {
         }
         bytes.push(0x15); // ^U
         bytes.push(b' ');
-        bytes.extend_from_slice(line.as_bytes());
+        bytes.extend_from_slice(line);
         bytes.push(b'\n');
         self.feed(&bytes);
-        self.debug(&format!("feed_line: {line}"));
+        self.debug(&format!("feed_line: {}", String::from_utf8_lossy(line)));
     }
 
     /// Run a command at the shell's prompt. One line is typed in; more
@@ -479,6 +486,30 @@ impl Subshell {
             // no scratch file to be had: the old way, typeahead and all
             Err(_) => self.feed_line(cmd),
         }
+    }
+
+    /// Move the shell to `dir`, its name as the bytes it is: a name that
+    /// is not UTF-8 is quoted byte for byte, not turned into U+FFFD and
+    /// a directory that is not there.
+    ///
+    /// fish reads its input as UTF-8, so a byte that is not reaches it as
+    /// U+FFFD even inside quotes; there such a name is spelled with fish's
+    /// `\xHH` escapes, which give the byte itself.
+    pub fn feed_cd(&mut self, dir: &Path) {
+        use std::os::unix::ffi::OsStrExt as _;
+        let name = dir.as_os_str().as_bytes();
+        let mut line = b"cd ".to_vec();
+        if self.kind == Kind::Fish && std::str::from_utf8(name).is_err() {
+            for &b in name {
+                match b.is_ascii_alphanumeric() || b"/._-+".contains(&b) {
+                    true => line.push(b),
+                    false => line.extend_from_slice(format!("\\x{b:02x}").as_bytes()),
+                }
+            }
+        } else {
+            line.extend_from_slice(&rcmd_core::shell::quote_bytes(name));
+        }
+        self.feed_line_bytes(&line);
     }
 
     /// Raw keyboard passthrough into the shell's pty. An Enter in it
@@ -652,7 +683,7 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
                 &rc,
                 format!(
                     "[ -r ~/.bashrc ] && . ~/.bashrc\n\
-                     __rcmd_cwd() {{ local s=$?; builtin pwd >&{CTL_FD}; return $s; }}\n\
+                     __rcmd_cwd() {{ local s=$?; builtin printf '%s\\0' \"$PWD\" >&{CTL_FD}; return $s; }}\n\
                      PROMPT_COMMAND=\"__rcmd_cwd${{PROMPT_COMMAND:+;$PROMPT_COMMAND}}\"\n"
                 ),
             )?;
@@ -675,7 +706,7 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
                 format!(
                     "ZDOTDIR=\"$HOME\"\n\
                      [[ -r ~/.zshrc ]] && source ~/.zshrc\n\
-                     __rcmd_cwd() {{ local s=$?; builtin pwd >&{CTL_FD}; return $s; }}\n\
+                     __rcmd_cwd() {{ local s=$?; builtin printf '%s\\0' \"$PWD\" >&{CTL_FD}; return $s; }}\n\
                      precmd_functions+=(__rcmd_cwd)\n"
                 ),
             )?;
@@ -686,7 +717,7 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
             // fish redirects can't name arbitrary fds; /proc can
             command.arg("-C").arg(format!(
                 "function __rcmd_cwd --on-event fish_prompt; \
-                 builtin pwd > /proc/self/fd/{CTL_FD}; end"
+                 builtin printf '%s\\0' $PWD > /proc/self/fd/{CTL_FD}; end"
             ));
             None
         }
@@ -1087,6 +1118,35 @@ mod tests {
             sub.feed_command(&format!("sleep 1\ntouch {}", done.display()));
             assert!(wait_until(&mut sub, false, 10, |s| s.ready()), "{shell}");
             assert!(done.exists(), "{shell}: ready before the last line ran");
+        }
+    }
+
+    /// The hook ended its message with a newline, so a directory with
+    /// one in its name came back as two (and the panel went nowhere);
+    /// the cd sync went through to_string_lossy, so one that is not
+    /// UTF-8 was a directory that does not exist. Both are bytes now
+    /// (PLAN11 D2.16).
+    #[test]
+    fn a_directory_name_is_bytes_both_ways() {
+        use std::os::unix::ffi::OsStrExt as _;
+        for shell in ["bash", "fish"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let Some(mut sub) = spawn_with(shell, tmp.path()) else {
+                continue;
+            };
+            assert!(wait_until(&mut sub, false, 20, |s| s.ready()), "{shell}");
+            for name in [&b"two\nlines"[..], b"caf\xe9"] {
+                let dir = tmp.path().join(std::ffi::OsStr::from_bytes(name));
+                std::fs::create_dir(&dir).unwrap();
+                let dir = dir.canonicalize().unwrap();
+                sub.feed_cd(&dir);
+                assert!(
+                    wait_until(&mut sub, false, 10, |s| s.ready() && s.cwd() == dir),
+                    "{shell}: {:?} came back as {:?}",
+                    dir,
+                    sub.cwd()
+                );
+            }
         }
     }
 

@@ -38,9 +38,29 @@ pub fn quote(text: &str) -> String {
     }
 }
 
+/// [`quote`] for a word that is bytes - a name that need not be UTF-8.
+/// Every byte outside ASCII goes inside the quotes, where no shell does
+/// anything with it.
+pub fn quote_bytes(text: &[u8]) -> Vec<u8> {
+    if let Ok(text) = std::str::from_utf8(text) {
+        return quote(text).into_bytes();
+    }
+    let mut out = Vec::with_capacity(text.len() + 2);
+    out.push(b'\'');
+    for &b in text {
+        match b {
+            b'\'' => out.extend_from_slice(b"'\\''"),
+            b'\\' => out.extend_from_slice(b"'\"\\\\\"'"),
+            b => out.push(b),
+        }
+    }
+    out.push(b'\'');
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::quote;
+    use super::{quote, quote_bytes};
 
     #[test]
     fn quotes_only_what_a_shell_would_touch() {
@@ -101,6 +121,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A name that is not UTF-8 is quoted as the bytes it is, and a
+    /// POSIX shell reads those bytes back (PLAN11 D2.16).
+    #[test]
+    fn bytes_are_quoted_as_bytes() {
+        use std::os::unix::ffi::OsStrExt as _;
+        for word in [&b"caf\xe9"[..], b"a b\xff'\\"] {
+            let mut script = b"printf %s ".to_vec();
+            script.extend_from_slice(&quote_bytes(word));
+            for shell in ["sh", "bash"] {
+                let out = std::process::Command::new(shell)
+                    .arg("-c")
+                    .arg(std::ffi::OsStr::from_bytes(&script))
+                    .output()
+                    .unwrap();
+                assert_eq!(out.stdout, word, "{shell}");
+            }
+        }
+        assert_eq!(quote_bytes(b"plain"), b"plain");
     }
 
     /// What a shell makes of each, back: the quoting round-trips.

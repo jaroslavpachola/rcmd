@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.75.9 - 2026-12-13
+
+- **Odd directory names no longer lose the shell and the panels each
+  other.** The shell told rcmd its directory one line at a time, so a
+  directory with a newline in its name came back in pieces and the
+  panel stayed where it was. Going the other way, a directory whose
+  name is not valid UTF-8 was turned into one that does not exist
+  before the shell was sent there. Both now travel as the exact bytes
+  of the name, in bash, zsh, fish and plain sh.
+
 ## 4.75.8 - 2026-12-13
 
 - **A slow `cd` in your shell no longer cuts a command short.** Before

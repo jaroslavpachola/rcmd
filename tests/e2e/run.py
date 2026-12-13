@@ -8960,6 +8960,7 @@ def test_subshell():
         root, play, home = sandbox()
         os.makedirs(os.path.join(play, "followme"))
         os.makedirs(os.path.join(play, "back\\"))
+        os.makedirs(os.path.join(play, "nl\nx"))
         if name == "fish":
             # pre-create so first-run completion generation is skipped
             os.makedirs(os.path.join(home, ".local/share/fish/generated_completions"))
@@ -9049,6 +9050,24 @@ def test_subshell():
                   wait_until(s, lambda: os.path.exists(os.path.join(play, "half")))
                   and not os.path.exists(os.path.join(play, "halfXYZ")), os.listdir(play))
             check(f"subshell {name}: back at the panels after half", ensure_panels(s))
+
+        # a directory with a newline in its name: the hook's message
+        # ended at the newline, so it came back as two and the panel
+        # stayed where it was (PLAN11 D2.16)
+        if name != "sh":
+            into = {"fish": b"cd (printf 'nl\\nx' | string collect)\r"}.get(
+                name, b"cd \"$(printf 'nl\\nx')\"\r")
+            s.send(b"\x0f", wait=STEP * 2, settle=0)
+            s.send(into, wait=STEP * 2, settle=0)
+            mark = len(s.buf)
+            s.send(b"\x0f", wait=STEP, settle=0)
+            check(f"subshell {name}: back at the panels from nl\\nx", at_panels(s, mark))
+            s.send(F7, wait=STEP)
+            s.send(b"here\r", wait=STEP * 2)
+            check(f"subshell {name}: the panel followed into nl\\nx",
+                  wait_until(s, lambda: os.path.isdir(os.path.join(play, "nl\nx", "here"))),
+                  sorted(os.listdir(play)))
+            s.send(b"cd ..\r", wait=STEP * 2)
 
         # a program started at the shell's own prompt is not the shell:
         # a command typed at the panels is not typed into it (PLAN11
