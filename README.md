@@ -366,7 +366,11 @@ panel's directory before running anything. `exit` respawns it. bash,
 zsh and fish get a prompt hook for precise tracking; plain POSIX `sh`
 works with a `/proc`-based fallback. `subshell = false` in the config
 restores the old one-shot execution (also the automatic fallback if the
-shell cannot be spawned).
+shell cannot be spawned). A command goes in as typed keys: Ctrl+E and
+Ctrl+U first, which clear the shell's line in its usual emacs keys. With
+vi keys (`set -o vi`, `bindkey -v`, `fish_vi_key_bindings`) those mean
+something else; leave the line empty, or in insert mode, before running
+a command from the panels.
 
 In dialogs: arrows/Tab move between buttons, Enter confirms, Esc cancels;
 overwrite and error prompts also take hotkeys (o/a/s/S, r/s/S).

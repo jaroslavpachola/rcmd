@@ -364,13 +364,22 @@ impl Subshell {
         }
     }
 
-    /// Type a line at the shell's prompt: ^U first (clears anything the
-    /// user left half-typed), a leading space (history-friendly), then
-    /// the line and Enter.
+    /// Type a line at the shell's prompt: the line cleared first of
+    /// anything the user left half-typed, a leading space
+    /// (history-friendly), then the line and Enter.
+    ///
+    /// ^U alone deletes only what is left of the cursor in bash, zsh's
+    /// emacs keys and fish, so ^E goes first to the end of the line. A
+    /// plain sh has no line editor - the terminal's own ^U kills the
+    /// whole line, and a ^E would be typed into it. vi keys take both as
+    /// commands of their own; README says so.
     pub fn feed_line(&mut self, line: &str) {
         self.prompt_seen = false;
         self.fed_at = Some(Instant::now());
-        let mut bytes = Vec::with_capacity(line.len() + 3);
+        let mut bytes = Vec::with_capacity(line.len() + 4);
+        if self.kind != Kind::Plain {
+            bytes.push(0x05); // ^E
+        }
         bytes.push(0x15); // ^U
         bytes.push(b' ');
         bytes.extend_from_slice(line.as_bytes());
@@ -850,6 +859,31 @@ mod tests {
         assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
         let text = std::fs::read_to_string(&seen).unwrap_or_default();
         assert_eq!(text.lines().last(), Some("rc=1"), "{text:?}");
+    }
+
+    /// The fed line began with ^U, which in bash, zsh's emacs keys and
+    /// fish deletes only what is left of the cursor: a word half-typed
+    /// to the right of it on the Ctrl+O screen was appended to the
+    /// command - `touch made` became `touch madeXYZ`, `rm -f old`
+    /// `rm -f oldimportant` (PLAN11 D2.5).
+    #[test]
+    fn a_fed_line_clears_what_is_right_of_the_cursor() {
+        for shell in ["bash", "fish"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let Some(mut sub) = spawn_with(shell, tmp.path()) else {
+                continue;
+            };
+            assert!(wait_until(&mut sub, false, 20, |s| s.ready()), "{shell}");
+            sub.feed(b"XYZ\x1b[D\x1b[D\x1b[D");
+            std::thread::sleep(Duration::from_millis(300));
+            sub.feed_line("touch made");
+            assert!(wait_until(&mut sub, false, 10, |s| s.ready()), "{shell}");
+            let names: Vec<_> = std::fs::read_dir(tmp.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(names, ["made"], "{shell}");
+        }
     }
 
     #[test]

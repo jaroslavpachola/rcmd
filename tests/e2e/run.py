@@ -8951,6 +8951,21 @@ def test_subshell():
         check(f"subshell {name}: back at the panels from back\\", at_panels(s, mark))
         s.send(b"cd ..\r", wait=STEP * 2)
 
+        # a word half-typed on the Ctrl+O screen, the cursor moved back
+        # before it: ^U alone kept it, and it was appended to the next
+        # command (PLAN11 D2.5). Plain sh has no line editor to move in.
+        if name != "sh":
+            s.send(b"\x0f", wait=STEP * 2, settle=0)
+            s.send(b"XYZ\x1b[D\x1b[D\x1b[D", wait=STEP, settle=0)
+            mark = len(s.buf)
+            s.send(b"\x0f", wait=STEP, settle=0)
+            check(f"subshell {name}: back at the panels with XYZ typed", at_panels(s, mark))
+            s.send(b"touch h''alf\r")
+            check(f"subshell {name}: the half-typed word is cleared",
+                  wait_until(s, lambda: os.path.exists(os.path.join(play, "half")))
+                  and not os.path.exists(os.path.join(play, "halfXYZ")), os.listdir(play))
+            check(f"subshell {name}: back at the panels after half", ensure_panels(s))
+
         # a program started at the shell's own prompt is not the shell:
         # a command typed at the panels is not typed into it (PLAN11
         # D1.6), and goes in once the program is gone

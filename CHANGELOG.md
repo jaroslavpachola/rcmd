@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.75.2 - 2026-12-13
+
+- **A command from the panels no longer picks up what you left typed
+  in the shell.** rcmd clears the shell's line before typing a command
+  into it, but the key it used only deletes what is left of the
+  cursor. A word left half-typed after the cursor on the Ctrl+O screen
+  was stuck onto the end of the command: `touch made` ran as
+  `touch madeXYZ`, and worse with `rm`. The whole line is cleared now
+  in bash, zsh and fish. With vi key bindings the clearing keys mean
+  something else; the README says how to live with that.
+
 ## 4.75.1 - 2026-12-13
 
 - **fish no longer hangs on a name ending in a backslash.** rcmd
