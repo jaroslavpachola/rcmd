@@ -25,11 +25,7 @@ pub fn spawn_pack_zip(
             .iter()
             .map(|src| inside.join(src.file_name().unwrap_or_default()))
             .collect();
-        let temp = {
-            let dir = archive.parent().unwrap_or_else(|| Path::new("."));
-            let name = archive.file_name().unwrap_or_default().to_string_lossy();
-            dir.join(format!(".{name}.rcmd-{}", std::process::id()))
-        };
+        let temp = hidden_beside(&archive, &std::process::id().to_string());
         let mut zip = match fs::File::create(&temp) {
             Ok(file) => zip::ZipWriter::new(file),
             Err(err) => {
@@ -189,10 +185,7 @@ pub fn spawn_archive_edit(archive: PathBuf, ops: Vec<ArchiveOp>) -> JobHandle {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase();
-        let temp = {
-            let dir = archive.parent().unwrap_or_else(|| Path::new("."));
-            dir.join(format!(".{name}.rcmd-{}", std::process::id()))
-        };
+        let temp = hidden_beside(&archive, &std::process::id().to_string());
         let result = if name.ends_with(".zip") {
             edit_zip(ctx, &archive, &ops, &temp)
         } else if is_tar_name(&name) {
@@ -387,11 +380,7 @@ pub fn spawn_pack_tar(
     spawn(move |ctx| {
         let (files, bytes) = scan(&sources);
         let _ = ctx.tx.send(JobEvent::Total { files, bytes });
-        let temp = {
-            let dir = archive.parent().unwrap_or_else(|| Path::new("."));
-            let name = archive.file_name().unwrap_or_default().to_string_lossy();
-            dir.join(format!(".{name}.rcmd-{}", std::process::id()))
-        };
+        let temp = hidden_beside(&archive, &std::process::id().to_string());
         let result = rewrite_tar(ctx, &sources, &archive, &inside, &temp, level);
         put_in_place(ctx, result, &temp, &archive).map(drop)
     })

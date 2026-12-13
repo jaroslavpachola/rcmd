@@ -521,10 +521,8 @@ fn copy_fresh(
 /// `mode` less the umask.
 fn staging_file(dst: &Path, mode: u32) -> io::Result<(fs::File, PathBuf)> {
     use std::os::unix::fs::OpenOptionsExt;
-    let dir = dst.parent().unwrap_or(Path::new("."));
-    let name = dst.file_name().unwrap_or_default().to_string_lossy();
     for n in 0..1000 {
-        let path = dir.join(format!(".{name}.rcmd-{}-{n}", std::process::id()));
+        let path = hidden_beside(dst, &format!("{}-{n}", std::process::id()));
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)

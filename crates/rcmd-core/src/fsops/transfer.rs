@@ -545,14 +545,12 @@ fn put_staged(writer: &dyn FsWrite, written: &Path, dst: &Path) -> io::Result<()
 /// A hidden name beside `dst` for the file a staged copy replaces, while
 /// the copy goes in.
 fn aside_name(dst: &Path) -> PathBuf {
-    let name = dst.file_name().unwrap_or_default().to_string_lossy();
-    dst.with_file_name(format!(".{name}.rcmd-old-{}", std::process::id()))
+    hidden_beside(dst, &format!("old-{}", std::process::id()))
 }
 
 /// A hidden name beside `dst` for a provider copy to be staged under.
 fn staging_name(dst: &Path) -> PathBuf {
-    let name = dst.file_name().unwrap_or_default().to_string_lossy();
-    dst.with_file_name(format!(".{name}.rcmd-{}", std::process::id()))
+    hidden_beside(dst, &std::process::id().to_string())
 }
 
 /// Have the source unpack what the job is about to read, where it can

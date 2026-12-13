@@ -243,6 +243,30 @@ impl Rename {
     }
 }
 
+/// The longest name a directory takes, in bytes: NAME_MAX on Linux and
+/// macOS alike.
+const NAME_MAX: usize = 255;
+
+/// A hidden name beside `target` for something on its way to becoming
+/// it, or out of its way: `.{name}.rcmd-{tag}`, so it is plain whose it
+/// is - or `.rcmd-{tag}` alone when that would pass [`NAME_MAX`], since
+/// a name that fits a directory must still be one a copy can be staged
+/// for. The name is used as bytes: one that is not UTF-8 stays as long.
+fn hidden_beside(target: &Path, tag: &str) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = target.file_name().unwrap_or_default().as_bytes();
+    let suffix = format!(".rcmd-{tag}");
+    let mut long = Vec::with_capacity(1 + name.len() + suffix.len());
+    long.push(b'.');
+    long.extend_from_slice(name);
+    long.extend_from_slice(suffix.as_bytes());
+    let hidden = match long.len() <= NAME_MAX {
+        true => std::ffi::OsStr::from_bytes(&long).to_os_string(),
+        false => suffix.into(),
+    };
+    target.with_file_name(hidden)
+}
+
 fn file_name_of(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
@@ -1374,6 +1398,57 @@ mod tests {
         assert!(!res.aborted);
         let copied = fs::read_to_string(tmp.path().join("status")).unwrap();
         assert!(copied.contains("Name:"), "{copied:?}");
+    }
+
+    /// A copy is staged under a hidden name beside its target, which
+    /// was the name and some 16 bytes more: a name of 252 bytes - 84
+    /// CJK characters - fits a directory, but its staging name did not,
+    /// and the copy failed with ENAMETOOLONG (PLAN11 D1.11).
+    #[test]
+    fn a_long_name_copies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out) = (tmp.path().join("src"), tmp.path().join("out"));
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&out).unwrap();
+        let names = ["日".repeat(84), format!("{}.txt", "a".repeat(251))];
+        for name in &names {
+            fs::write(src.join(name), b"long").unwrap();
+        }
+        let res = run(
+            spawn_copy(
+                names.iter().map(|n| src.join(n)).collect(),
+                out.clone(),
+                TransferOpts::default(),
+                None,
+            ),
+            vec![Reply::Skip, Reply::Skip],
+        );
+        assert!(res.asks.is_empty(), "{:?}", res.asks);
+        assert!(!res.aborted);
+        for name in &names {
+            assert_eq!(fs::read(out.join(name)).unwrap(), b"long", "{}", name.len());
+        }
+        assert_eq!(
+            fs::read_dir(&out).unwrap().count(),
+            2,
+            "nothing staged is left"
+        );
+    }
+
+    #[test]
+    fn hidden_names_fit_the_directory() {
+        use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+        let short = hidden_beside(Path::new("/d/notes.txt"), "7-0");
+        assert_eq!(short, Path::new("/d/.notes.txt.rcmd-7-0"));
+        let at_most = "x".repeat(NAME_MAX - ".".len() - ".rcmd-7-0".len());
+        let fits = hidden_beside(&Path::new("/d").join(&at_most), "7-0");
+        assert_eq!(fits.file_name().unwrap().len(), NAME_MAX);
+        let over = hidden_beside(&Path::new("/d").join(format!("{at_most}y")), "7-0");
+        assert_eq!(over, Path::new("/d/.rcmd-7-0"));
+        // a name that is not UTF-8 is kept byte for byte, not as U+FFFD
+        let raw = std::ffi::OsString::from_vec(b"caf\xe9".to_vec());
+        let hidden = hidden_beside(&Path::new("/d").join(&raw), "1");
+        assert_eq!(hidden.file_name().unwrap().as_bytes(), b".caf\xe9.rcmd-1");
     }
 
     /// Without Preserve a new file has the source's mode less the

@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -200,7 +200,14 @@ Each a patch release with its failing-first test.
   the hotlist with it in hand, and finds it on screen and in
   state.toml (all three failed on the old code); test_hotlist walks
   two rows to the group now the entry keeps its row.
-- **D1.11 staging names overflow NAME_MAX** [read].
+- **D1.11 staging names overflow NAME_MAX** [read] - DONE (2026-12-13,
+  4.74.9). `fsops::hidden_beside` builds `.{name}.rcmd-{tag}` from the
+  name's bytes and falls back to `.rcmd-{tag}` past 255 bytes; copy.rs's
+  staging file, transfer.rs's staging and aside names and both of
+  pack.rs's temp archives use it (the archive edit's had taken the
+  lowercased name). rcmd-edit's `temp_beside` had the same overflow on
+  save and takes the same fallback. The backup's `{name}~` can still
+  overflow by one byte: left to D1.20.
   fsops/copy.rs:513, transfer.rs:510, pack.rs:28: `.{name}.rcmd-{pid}-{n}`
   is ~16 bytes longer than the name, and a fresh copy is always staged:
   any name over ~239 bytes fails with ENAMETOOLONG (80 CJK characters).

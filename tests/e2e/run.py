@@ -5041,6 +5041,31 @@ def test_quit_uploads_a_remote_edit():
         server.wait()
     shutil.rmtree(root)
 
+def test_long_name_copies():
+    """A copy is staged under a hidden name beside its target, the name
+    and some 16 bytes more, so a file whose name fits the directory -
+    252 bytes, 84 CJK characters - failed to copy with "File name too
+    long" (PLAN11 D1.11)."""
+    root, play, home = sandbox()
+    other = os.path.join(root, "other")
+    os.makedirs(other)
+    name = "日" * 84
+    open(os.path.join(play, name), "w").write("long\n")
+    s = Session(play, home, args=(play, other))
+    s.send(DOWN, wait=STEP)
+    s.send(F5, wait=STEP)
+    s.send(b"\r", wait=STEP * 3)
+    copied = os.path.join(other, name)
+    ok = wait_until(s, lambda: os.path.isfile(copied))
+    check("long name: copied", ok and open(copied).read() == "long\n", s.screen())
+    check("long name: nothing asked", "too long" not in s.screen(), s.screen())
+    check("long name: nothing staged left", os.listdir(other) == [name], os.listdir(other))
+    if not ok:
+        s.send(b"\x1b", wait=STEP)                 # out of the error question
+        s.send(b"\x1b", wait=STEP)
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8912,6 +8937,7 @@ TESTS = [
         test_commands_refused_off_this_machine,
         test_f10_in_a_focused_pane_asks,
         test_quit_uploads_a_remote_edit,
+        test_long_name_copies,
         test_overwrite,
         test_copyform,
         test_copysafety,

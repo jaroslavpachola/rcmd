@@ -1525,10 +1525,14 @@ fn temp_beside(dir: &Path, name: &str, target: &Path) -> io::Result<(PathBuf, st
     }
     let pid = std::process::id();
     for n in 0.. {
-        let tmp = dir.join(match n {
-            0 => format!(".{name}.rcmd-{pid}"),
-            n => format!(".{name}.rcmd-{pid}-{n}"),
-        });
+        let tag = match n {
+            0 => format!(".rcmd-{pid}"),
+            n => format!(".rcmd-{pid}-{n}"),
+        };
+        // a name that fits the directory must still leave room for the
+        // save: past NAME_MAX (255 bytes, Linux and macOS) the tag alone
+        let long = format!(".{name}{tag}");
+        let tmp = dir.join(if long.len() <= 255 { long } else { tag });
         match options.open(&tmp) {
             Ok(file) => return Ok((tmp, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && n < 100 => {}
@@ -2110,6 +2114,21 @@ mod tests {
         e.save().unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
+    }
+
+    /// The save is written beside the file under `.{name}.rcmd-{pid}`,
+    /// some 12 bytes more than the name: a file named with 250 bytes
+    /// could be opened and edited but never saved (PLAN11 D1.11).
+    #[test]
+    fn a_long_name_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(format!("{}.txt", "a".repeat(246)));
+        std::fs::write(&path, "one\n").unwrap();
+        let mut e = Editor::open(&path).unwrap();
+        e.insert("two ");
+        e.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two one\n");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 
     #[test]

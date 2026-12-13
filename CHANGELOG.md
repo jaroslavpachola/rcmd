@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.74.9 - 2026-12-13
+
+- **A file with a very long name can be copied and saved.** A copy is
+  first written under a hidden name next to its target, made of the
+  file's name and some 16 bytes more, and the editor saves the same
+  way. A name that fits a directory but has less room than that to
+  spare - about 240 bytes, or 80 Chinese or Japanese characters -
+  failed with "File name too long". The hidden name is now short
+  whenever the long one would not fit, for copies, moves, packing into
+  an archive and the editor's save.
+
 ## 4.74.8 - 2026-12-13
 
 - **Quitting no longer loses an edit to a remote file.** A file on a
