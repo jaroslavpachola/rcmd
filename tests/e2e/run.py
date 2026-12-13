@@ -4967,6 +4967,33 @@ def test_commands_refused_off_this_machine():
     s.quit()
     shutil.rmtree(root)
 
+def test_f10_in_a_focused_pane_asks():
+    """F10 in a focused Quick View or Info pane quit there and then: no
+    "Quit rcmd?" with confirm_exit on, no word of an editor's unsaved
+    changes. It asks as F10 does anywhere else (PLAN11 D1.8)."""
+    root, play, home = sandbox()
+    cfgdir = os.path.join(home, ".config", "rcmd")
+    os.makedirs(cfgdir)
+    open(os.path.join(cfgdir, "config.toml"), "w").write("confirm_exit = true\n")
+    open(os.path.join(play, "a.txt"), "w").write("roses are red\n")
+    s = Session(play, home)
+    for toggle, shown in ((b"\x18q", "Quick view"), (b"\x18i", "Info")):
+        s.send(toggle, wait=STEP)
+        check("f10 pane: %s open" % shown, wait_for(s, shown))
+        s.send(b"\t", wait=STEP)                   # focus the pane
+        s.send(b"\x1b[21~", wait=STEP)             # F10
+        check("f10 pane: %s asks" % shown, wait_for(s, "Quit rcmd?"))
+        s.send(b"n", wait=STEP)
+        check("f10 pane: still running after No from %s" % shown,
+              os.waitpid(s.pid, os.WNOHANG) == (0, 0))
+        s.send(b"\t", wait=STEP)                   # back to the listing
+        s.send(toggle, wait=STEP)
+    s.send(b"\x1b[21~", wait=STEP)                 # F10, and Yes this time
+    wait_for(s, "Quit rcmd?")
+    s.send(b"y", wait=STEP)
+    s.quit()
+    shutil.rmtree(root)
+
 def test_overwrite():
     """PLAN4 S2: MC's overwrite prompt - both files on screen, and the
     Append / Reget / Update / Size-differs answers behind it."""
@@ -8836,6 +8863,7 @@ TESTS = [
         test_long_names_keep_their_end,
         test_title_carries_no_escapes,
         test_commands_refused_off_this_machine,
+        test_f10_in_a_focused_pane_asks,
         test_overwrite,
         test_copyform,
         test_copysafety,

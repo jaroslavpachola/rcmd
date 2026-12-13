@@ -2064,6 +2064,33 @@ mod tests {
         assert!(dir.path().join("README").exists());
     }
 
+    /// F10 in a focused Quick View or Info pane set `quit` itself: no
+    /// "Quit rcmd?", no word of an editor's unsaved changes, the
+    /// viewers' scratch files left behind. It asks as F10 does
+    /// anywhere else (PLAN11 D1.8).
+    #[test]
+    fn f10_in_a_focused_pane_asks_first() {
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "text").unwrap();
+        let mut app = app_in(dir.path(), &[dir.path().to_path_buf()]);
+        app.config.confirm_exit = true;
+        for action in [Action::QuickView, Action::InfoView] {
+            app.run_action(action);
+            app.active = app.active.other();
+            assert!(app.pane.is_some());
+            app.on_key(key(KeyCode::F(10)));
+            assert!(!app.quit, "{action:?} quit unasked");
+            assert!(
+                matches!(&app.dialog, Some(Dialog::Confirm(d)) if matches!(d.kind, ConfirmKind::Quit)),
+                "{action:?}"
+            );
+            app.dialog = None;
+            app.run_action(action);
+            app.active = app.active.other();
+        }
+    }
+
     /// A frame is owed when something changed or moves, or when the
     /// idle one is due - and not otherwise.
     #[test]

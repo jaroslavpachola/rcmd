@@ -3131,7 +3131,7 @@ dependencies = [
 
 [[package]]
 name = "rcmd-egui"
-version = "4.74.6"
+version = "4.74.7"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3150,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "rcmd-tui"
-version = "4.74.6"
+version = "4.74.7"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3171,7 +3171,7 @@ dependencies = [
 
 [[package]]
 name = "rcmd-tui-core"
-version = "4.74.6"
+version = "4.74.7"
 dependencies = [
  "bzip2",
  "crc32fast",
@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "rcmd-tui-edit"
-version = "4.74.6"
+version = "4.74.7"
 dependencies = [
  "encoding_rs",
  "regex",

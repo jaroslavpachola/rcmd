@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -160,7 +160,10 @@ Each a patch release with its failing-first test.
   name, so `rm %f` on `foo.zip://README` deletes a local README if
   there is one. Refuse as mc does ("cannot run commands on a non-local
   panel"), or run them in a local temp copy where a macro asks for one.
-- **D1.8 quit from a focused pane skips the question** [read].
+- **D1.8 quit from a focused pane skips the question** [read] - DONE
+  (2026-12-13, 4.74.7). Both F10s now run `Action::Quit`; the unit and
+  e2e tests focus each pane, press F10 and find the question (quit
+  unasked on the old code).
   app/panel.rs:2496 (quick view) and :2564 (info) set `self.quit =
   true` on F10: no "Quit rcmd?", no unsaved-editor warning, no temp
   cleanup. Route through `Action::Quit`.

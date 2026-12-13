@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.74.7 - 2026-12-13
+
+- **F10 in Quick View or the Info pane asks before quitting.** With
+  the cursor in one of those panes, F10 quit at once: no "Quit rcmd?"
+  even with "Ask before quitting" on, no warning about an editor with
+  unsaved changes on another screen, and the viewers' scratch files
+  left behind. It now asks and cleans up as F10 does everywhere else.
+
 ## 4.74.6 - 2026-12-13
 
 - **A command typed inside an archive no longer runs on your own

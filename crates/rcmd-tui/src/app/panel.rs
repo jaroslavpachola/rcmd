@@ -2519,7 +2519,7 @@ impl App {
                         qv.top = want.min(max_top);
                     }
                 }
-                KeyCode::F(10) => self.quit = true,
+                KeyCode::F(10) => self.run_action(Action::Quit),
                 _ => {}
             }
             return;
@@ -2587,7 +2587,7 @@ impl App {
         if self.info_side() == Some(self.active) {
             match key.code {
                 KeyCode::Tab | KeyCode::BackTab => self.active = self.active.other(),
-                KeyCode::F(10) => self.quit = true,
+                KeyCode::F(10) => self.run_action(Action::Quit),
                 _ => {}
             }
             return;
