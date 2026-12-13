@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.75.0 - 2026-12-13
+
+The first of the shell-integration fixes (PLAN11 D2); the rest follow
+in 4.75.x.
+
+- **Your bash prompt shows the real exit status again.** rcmd puts a
+  small hook in front of bash's `PROMPT_COMMAND` to follow the shell's
+  directory, and it reset `$?` to 0 on its way. Prompts that show
+  whether the last command failed - starship, liquidprompt,
+  bash-preexec, the terminal's vte.sh - always saw success. The hook
+  now hands the status back as it found it (in zsh too).
+
 ## 4.74.17 - 2026-12-13
 
 - **The editor's backup no longer writes through a link someone left

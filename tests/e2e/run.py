@@ -8882,6 +8882,12 @@ def test_subshell():
             # CI runners have group-writable zsh dirs; Ubuntu's global
             # compinit then blocks on an interactive security prompt
             open(os.path.join(home, ".zshenv"), "w").write("skip_global_compinit=1\n")
+        status_file = os.path.join(root, "status")
+        if name == "bash":
+            # a prompt of the user's own that shows the last status, as
+            # starship and liquidprompt do (PLAN11 D2.3)
+            open(os.path.join(home, ".bashrc"), "w").write(
+                "PROMPT_COMMAND='echo \"rc=$?\" >> %s'\n" % status_file)
         s = Session(play, home, shell=shell, subshell=True)
 
         # a typed command runs in the subshell, panels come right back
@@ -8898,6 +8904,15 @@ def test_subshell():
             f"subshell {name}: auto-returned to panels",
             at_panels(s, mark),
         )
+
+        if name == "bash":
+            mark = len(s.buf)
+            s.send(b"false\r")
+            check(f"subshell {name}: the user's prompt sees the command's status",
+                  wait_until(s, lambda: os.path.exists(status_file)
+                             and open(status_file).read().splitlines()[-1:] == ["rc=1"]),
+                  open(status_file).read() if os.path.exists(status_file) else "")
+            check(f"subshell {name}: back at the panels after false", at_panels(s, mark))
 
         # Ctrl+O into the shell, cd there, Ctrl+O back: the panel
         # follows. settle=0 waits the whole time on these: handing the

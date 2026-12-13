@@ -527,7 +527,7 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
                 &rc,
                 format!(
                     "[ -r ~/.bashrc ] && . ~/.bashrc\n\
-                     __rcmd_cwd() {{ builtin pwd >&{CTL_FD}; }}\n\
+                     __rcmd_cwd() {{ local s=$?; builtin pwd >&{CTL_FD}; return $s; }}\n\
                      PROMPT_COMMAND=\"__rcmd_cwd${{PROMPT_COMMAND:+;$PROMPT_COMMAND}}\"\n"
                 ),
             )?;
@@ -550,7 +550,7 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
                 format!(
                     "ZDOTDIR=\"$HOME\"\n\
                      [[ -r ~/.zshrc ]] && source ~/.zshrc\n\
-                     __rcmd_cwd() {{ builtin pwd >&{CTL_FD}; }}\n\
+                     __rcmd_cwd() {{ local s=$?; builtin pwd >&{CTL_FD}; return $s; }}\n\
                      precmd_functions+=(__rcmd_cwd)\n"
                 ),
             )?;
@@ -827,6 +827,29 @@ mod tests {
             "bash cwd did not follow cd, cwd={:?}",
             sub.cwd()
         );
+    }
+
+    /// The hook ran first in PROMPT_COMMAND, so whatever the user's own
+    /// prompt (starship, bash-preexec, vte.sh, liquidprompt) runs after
+    /// it saw the hook's status, always 0, not the command's. The hook
+    /// hands `$?` back as it found it (PLAN11 D2.3).
+    #[test]
+    fn bash_prompt_commands_see_the_commands_status() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(mut sub) = spawn_with("bash", tmp.path()) else {
+            return;
+        };
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+        let seen = tmp.path().join("seen");
+        sub.feed_line(&format!(
+            "PROMPT_COMMAND=\"$PROMPT_COMMAND;echo rc=\\$? >> {}\"",
+            seen.display()
+        ));
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+        sub.feed_line("false");
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+        let text = std::fs::read_to_string(&seen).unwrap_or_default();
+        assert_eq!(text.lines().last(), Some("rc=1"), "{text:?}");
     }
 
     #[test]
