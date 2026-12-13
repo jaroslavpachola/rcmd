@@ -490,18 +490,22 @@ impl App {
                 // (one line of the dialog's 50 columns: both kinds at
                 // once are counted as unsaved)
                 let unfinished = unsaved + not_uploaded;
+                // a shell running something goes with rcmd: asked, as mc
+                // does, whatever confirm_exit says
+                let shell_busy = self.subshell.as_ref().is_some_and(Subshell::active);
                 let message = match (unsaved, not_uploaded) {
+                    (0, 0) if shell_busy => "The shell is still active. Quit anyway?".to_string(),
                     (0, 0) => "Quit rcmd?".to_string(),
                     (0, 1) => "1 remote edit is not uploaded yet. Quit rcmd?".to_string(),
                     (0, n) => format!("{n} remote edits are not uploaded yet. Quit rcmd?"),
                     (1, 0) => "1 editor has unsaved changes. Quit rcmd?".to_string(),
                     _ => format!("{unfinished} editors have unsaved changes. Quit rcmd?"),
                 };
-                if self.config.confirm_exit || unfinished > 0 {
+                if self.config.confirm_exit || unfinished > 0 || shell_busy {
                     self.dialog = Some(Dialog::Confirm(ConfirmDialog {
                         title: " Quit ".into(),
                         message,
-                        yes: unfinished == 0,
+                        yes: unfinished == 0 && !shell_busy,
                         paths: Vec::new(),
                         permanent: false,
                         kind: ConfirmKind::Quit,

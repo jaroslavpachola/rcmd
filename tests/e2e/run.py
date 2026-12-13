@@ -8990,6 +8990,25 @@ def test_subshell():
         check(f"subshell {name}: the command runs once cat is gone",
               wait_until(s, lambda: os.path.exists(typed)), s.screen())
 
+        # a program left running behind Ctrl+O went with rcmd at quit,
+        # unasked; quit asks now, as mc does (PLAN11 D2.7)
+        s.send(b"\x0f", wait=STEP * 2, settle=0)
+        s.send(b"sleep 60\r", wait=STEP * 2, settle=0)
+        mark = len(s.buf)
+        s.send(b"\x0f", wait=STEP, settle=0)
+        check(f"subshell {name}: back at the panels over sleep", at_panels(s, mark))
+        s.send(F10, wait=STEP)
+        asked = wait_for(s, "still active")
+        check(f"subshell {name}: quit asks while the shell is busy", asked, s.screen())
+        if not asked:                           # it quit: nothing left to drive
+            s.quit()
+            shutil.rmtree(root, ignore_errors=True)
+            continue
+        s.send(b"n", wait=STEP)
+        s.send(b"\x0f", wait=STEP * 2, settle=0)
+        s.send(b"\x03", wait=STEP * 2, settle=0)  # ^C: sleep ends
+        check(f"subshell {name}: back at the panels after sleep", ensure_panels(s))
+
         # exit respawns the shell (with a note on the output screen)
         s.send(b"\x0f", wait=STEP * 2, settle=0)
         mark = len(s.buf)

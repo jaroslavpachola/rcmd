@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.75.3 - 2026-12-13
+
+- **Quitting asks when the shell is still running something.** F10
+  ended the shell behind Ctrl+O whatever it was doing: a build left
+  running there, or a job started with `&`, was killed without a word.
+  rcmd now asks "The shell is still active. Quit anyway?", as mc does,
+  even with "Ask before quitting" off. (Background jobs are noticed on
+  Linux; elsewhere only a program in the foreground.)
+
 ## 4.75.2 - 2026-12-13
 
 - **A command from the panels no longer picks up what you left typed

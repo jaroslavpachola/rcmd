@@ -321,6 +321,19 @@ impl Subshell {
         }
     }
 
+    /// Whether quitting would take something with it: a program the
+    /// shell started holds its terminal (`make` left running behind
+    /// Ctrl+O, an editor, ssh), or the shell has children of its own
+    /// still running (`cmd &`). The hangup at quit ends both, so quit
+    /// asks first, as mc does. Background jobs are seen where `/proc`
+    /// lists a process's children (Linux); elsewhere only the first.
+    pub fn active(&self) -> bool {
+        if self.failed || !self.ever_ready {
+            return false;
+        }
+        !self.fg_is_shell() || has_children(self.child.id())
+    }
+
     /// The shell's own prompt, as it drew it, while it sits at one: what
     /// mc puts in front of the command line. Colours and cursor moves
     /// are taken out; `None` when the shell is busy or said nothing.
@@ -522,6 +535,13 @@ impl Drop for Subshell {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
+}
+
+/// Whether process `pid` has children, by `/proc`'s list of them; never
+/// where there is no such list.
+fn has_children(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .is_ok_and(|list| !list.trim().is_empty())
 }
 
 /// The shell command line plus any rc scaffolding it needs so that the
@@ -883,6 +903,33 @@ mod tests {
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
             assert_eq!(names, ["made"], "{shell}");
+        }
+    }
+
+    /// Quit hung the shell up whatever it was doing: `make` left behind
+    /// Ctrl+O, a `cmd &` job, went with it unasked. The shell says when
+    /// it is not free to go (PLAN11 D2.7).
+    #[test]
+    fn a_shell_running_something_is_active() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(mut sub) = spawn_with("bash", tmp.path()) else {
+            return;
+        };
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+        assert!(!sub.active(), "idle at its prompt");
+        sub.feed(b"sleep 30\r");
+        assert!(
+            wait_until(&mut sub, false, 10, |s| s.active()),
+            "a program in front"
+        );
+        sub.feed(b"\x03");
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready() && !s.active()));
+        if std::path::Path::new("/proc/self/task").is_dir() {
+            sub.feed_line("sleep 30 &");
+            assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+            assert!(sub.active(), "a job in the background");
+            sub.feed_line("kill %1");
+            assert!(wait_until(&mut sub, false, 10, |s| s.ready() && !s.active()));
         }
     }
 
