@@ -486,6 +486,22 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   margin paints `header_fg` as a background, invisible in bw
   (ui/editor.rs:367); `screen_col`'s doc says 8-wide tabs, the size is
   configurable.
+- **D3.10 the editor draws tabs at the global width, not the file's**
+  [read; added 2026-12-16]. editorconfig.rs:34 puts a file's
+  `indent_size`, or else its `tab_width`, into `ed.prefs.tab_size`,
+  but the drawing and the cursor maths read the global `TAB_SIZE`
+  (`ui::tab_size()`: ui/editor.rs:9 and :138, app/mod.rs:1707), which
+  is `edit_tab_size` from the config. So a tab-indented file whose
+  `.editorconfig` says `tab_width = 4` still shows 8-wide tabs. And
+  Tab with fill on (rcmd-edit/lib.rs:987) pads to a stop worked out at
+  the file's width on a line drawn at the global one, so on a line
+  that holds a tab the spaces stop short of the visible column.
+  editorconfig keeps two numbers, `tab_width` (how wide a tab shows)
+  and `indent_size` (how far an indent goes), and Prefs has one field
+  for both. Give Prefs the display width as well, and draw and place
+  the cursor with the buffer's own width. That also retires the
+  `TAB_SIZE` global (ui/editor.rs:15), one of the per-App settings
+  CODE-GUIDE lists among the process-wide statics.
 
 ### D4 - state, config and stale indexes
 
@@ -595,6 +611,20 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   space and what that does to history; that Ctrl+O shadows nano's
   write-out; that `cd` on the command line is rcmd's (so `cd x && make`
   is not); that `exit` respawns the shell where mc quits.
+- **D6.13 extracting an archive takes any failed stat for a free
+  name** [read; added 2026-12-16]. app/panel.rs:2329 numbers the
+  target directory with `.find(|p| symlink_metadata(p).is_err())`,
+  which takes any error, not only `io::ErrorKind::NotFound` (against
+  CLAUDE.md's rule). Nothing is overwritten: the `create_dir` at
+  :2354 refuses a name that is there. But when the name is there and
+  its stat fails for another reason (EIO, a stale NFS handle), the
+  numbering stops at it, and the extract fails with "File exists"
+  where the next free number should have been taken. (EACCES on the
+  directory fails the `create_dir` too, with the right message.)
+  Number by trying `create_dir`
+  itself: next on `AlreadyExists`, report anything else. That also
+  closes the gap between the stat and the create, and drops the
+  `expect("some name is free")`.
 
 ### D7 - where mc does better
 
@@ -689,6 +719,19 @@ comes up in use.
 - Features from issue #1 beyond OSC 52 (kitty graphics, win32 input
   mode, far2l extensions, a Far keymap): a plan of their own.
 - notify 9 (MSRV 1.91) and a jwalk port: held as PLAN10 left them.
+- Per-App settings out of process-wide statics: the theme (`THEME`,
+  `SPEC`, `SYNTAX_THEME`, `HIGHLIGHT`), `SI_UNITS`, `TIME_FORMATS`,
+  the editor's `SHOW_WHITESPACE` and `MARGIN`, the clipboard flags,
+  and rcmd-edit's `CHOSEN` and `USER_SYNTAX`. They would move into a
+  looks struct the App owns and hands down to the renderers, so the
+  line renderers stay testable without an App. Tests in one binary
+  share these settings today. The done mark: parallel `App::new_in`
+  tests with different settings that keep out of each other's way.
+  `KITTY_KEYS` stays global, because the panic hook resets it without
+  an App. D3.10 takes `TAB_SIZE`. This goes in a plan of its own
+  after D3, which works in the same `ui/` files. (From a review of an
+  outside refactoring proposal, 2026-12-16; its other tasks were
+  already done in PLAN10 C4 and C6.)
 
 ## Sequencing
 
