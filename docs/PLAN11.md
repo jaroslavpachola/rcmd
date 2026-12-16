@@ -578,6 +578,16 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   window. Cache per directory.
 - **D5.7 find cannot stop inside a file** [read]. find.rs:582: cancel
   is checked between files, and each needle reads the file again.
+- **D5.8 Panelize from the find window is quadratic** [read; added
+  2026-12-16]. app/search.rs:129 drops repeated paths with
+  `paths.contains` on a `Vec`. That is rows times rows, and the window
+  keeps every row it is sent with no cap, so Panelize on a find that
+  matched 100,000 files makes billions of comparisons. Then it stats
+  every path on the UI thread (:138). A file's hits arrive one after
+  the other, as the listing branch at :44 already relies on, so
+  dropping a row equal to the one before it is enough; a `HashSet`
+  also works. The stats are the same work a listing load does, and
+  could go the same way.
 
 ### D6 - smaller and documentation
 
@@ -602,7 +612,10 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   for odd characters; `toml::Value::String(..).to_string()`.
 - **D6.10** dead code at app/mod.rs:1538/1519 (help handled earlier);
   `self.panels[0]`/`[1]` left at app/panel.rs:1596-1721 after C5.1;
-  Confirm takes `y`/`n`, RenamePreview `y`/`Y`/`n`/`N`.
+  Confirm takes `y`/`n`, RenamePreview `y`/`Y`/`n`/`N`. And
+  rcmd-core/entry.rs:267 is the last `#[cfg(all(test, unix))]`. It
+  passes the lint today, because its unwraps sit in `#[test]` fns, but
+  CLAUDE.md asks for `#[cfg(test)]` plus `#[cfg(unix)]`.
 - **D6.11** docs on the wrong item, missed by C2.5: app/hotlist.rs:64,
   app/du.rs:10, app/jobs.rs:150 (says half a second, is 0.25),
   ui/panel.rs:438 and :849, ui/editor.rs:51, ui/dialogs.rs:148.
@@ -730,7 +743,14 @@ comes up in use.
   `KITTY_KEYS` stays global, because the panic hook resets it without
   an App. D3.10 takes `TAB_SIZE`. This goes in a plan of its own
   after D3, which works in the same `ui/` files. (From a review of an
-  outside refactoring proposal, 2026-12-16; its other tasks were
+  outside refactoring proposal, 2026-12-16. Until that lands, a test
+  that changes one of these settings races every test in the same
+  binary that reads it. Today only rcmd-edit's
+  `a_new_theme_reaches_an_open_highlighter` changes one, the syntax
+  theme, and no other test reads colours from it. A D3 or D4 test that
+  changes a look, or builds an `App::new_in` from a config that sets
+  one, must restore it and keep clear of tests that read it. Its other
+  tasks were
   already done in PLAN10 C4 and C6.)
 
 ## Sequencing
