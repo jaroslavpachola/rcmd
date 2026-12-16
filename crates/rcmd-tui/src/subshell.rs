@@ -1191,7 +1191,11 @@ mod tests {
             assert!(wait_until(&mut sub, false, 20, |s| s.ready()), "{shell}");
             for name in [&b"two\nlines"[..], b"caf\xe9"] {
                 let dir = tmp.path().join(std::ffi::OsStr::from_bytes(name));
-                std::fs::create_dir(&dir).unwrap();
+                match std::fs::create_dir(&dir) {
+                    // APFS (macOS) refuses a name that is not UTF-8
+                    Err(e) if e.raw_os_error() == Some(libc::EILSEQ) => continue,
+                    r => r.unwrap(),
+                }
                 let dir = dir.canonicalize().unwrap();
                 sub.feed_cd(&dir);
                 assert!(

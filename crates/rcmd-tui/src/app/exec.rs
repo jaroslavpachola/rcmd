@@ -561,7 +561,9 @@ mod tests {
         assert_eq!(terminal_modes(slave).unwrap().c_lflag & libc::ICANON, 0);
         set_terminal_modes(slave, &before);
         let after = terminal_modes(slave).unwrap();
-        assert_eq!(after.c_lflag, before.c_lflag);
+        // BSD ttys (macOS) set PENDIN themselves when ICANON comes back
+        // on, to retype pending input; it is the kernel's, not ours
+        assert_eq!(after.c_lflag & !libc::PENDIN, before.c_lflag);
         assert_eq!(after.c_iflag, before.c_iflag);
         assert!(terminal_modes(-1).is_none());
         // SAFETY: both fds are ours and closed once
