@@ -459,7 +459,8 @@ fn ahead_behind(repo: &git2::Repository) -> Option<(usize, usize)> {
         .ok()
 }
 
-#[cfg(all(test, feature = "git"))]
+#[cfg(test)]
+#[cfg(feature = "git")]
 mod tests {
     use super::*;
     use std::ffi::OsStr;
@@ -590,7 +591,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "git"))]
+#[cfg(test)]
+#[cfg(feature = "git")]
 mod index_tests {
     use super::*;
 

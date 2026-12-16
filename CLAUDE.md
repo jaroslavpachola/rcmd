@@ -80,6 +80,17 @@ text with `wait_for(s, "...")` instead.
   on every push, so guard OS-specific `libc` calls and types with `#[cfg]`.
 - Narrow every `unsafe` block to the FFI call and put a `// SAFETY:`
   comment above it (`undocumented_unsafe_blocks` fails CI).
+- No `unwrap()` outside tests (`unwrap_used` fails CI). What can fail
+  is handled. An invariant is an `expect` that says why it holds:
+  `expect("piped")`, not a silent fallback that hides a broken one.
+  Gate a test module with `#[cfg(test)]` and a second `#[cfg(..)]`,
+  not `cfg(all(test, ..))`. clippy does not see the latter as test
+  code, so the module's helpers fail the lint.
+- A setting that belongs to one `App` lives on the `App`, not in a
+  `static`. A static is for what is the same for the whole process:
+  caches of system lookups, loaded syntax sets, constant tables, the
+  terminal's own modes. The settings that are statics today are listed
+  in PLAN11's "Not in this plan".
 - Flush `FsWrite::open_write` writers before treating an upload as done
   (`flush()` carries the remote verdict), treat a failed `stat` as a free
   target only on `io::ErrorKind::NotFound`, and strip control characters

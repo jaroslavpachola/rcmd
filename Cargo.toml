@@ -28,6 +28,10 @@ undocumented_unsafe_blocks = "warn"
 redundant_closure_for_method_calls = "warn"
 semicolon_if_nothing_returned = "warn"
 unnested_or_patterns = "warn"
+# no unwrap outside tests (clippy.toml lets tests have it): code that
+# can fail handles it, and an invariant is an `expect` that says why
+# it holds
+unwrap_used = "warn"
 # the house style: `match flag { true => .., false => .. }` reads as a
 # table, and an if/else is not always shorter
 match_bool = "allow"

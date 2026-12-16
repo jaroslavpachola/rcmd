@@ -7,11 +7,18 @@ pub fn user_name(uid: u32) -> String {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, String>>> =
         std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(&uid) {
+    if let Some(hit) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&uid)
+    {
         return hit.clone();
     }
     let name = lookup_name(uid, true).unwrap_or_else(|| uid.to_string());
-    cache.lock().unwrap().insert(uid, name.clone());
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(uid, name.clone());
     name
 }
 
@@ -19,11 +26,18 @@ pub fn group_name(gid: u32) -> String {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, String>>> =
         std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(&gid) {
+    if let Some(hit) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&gid)
+    {
         return hit.clone();
     }
     let name = lookup_name(gid, false).unwrap_or_else(|| gid.to_string());
-    cache.lock().unwrap().insert(gid, name.clone());
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(gid, name.clone());
     name
 }
 

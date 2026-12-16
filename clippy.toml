@@ -1,0 +1,4 @@
+# Tests unwrap freely: a panic there is the test failing, which is what
+# it should do. `unwrap_used` in Cargo.toml's lint table holds for the
+# rest.
+allow-unwrap-in-tests = true

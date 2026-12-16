@@ -1583,14 +1583,13 @@ fn expand_replacement(caps: &regex::Captures, replacement: &str) -> String {
             out.push(c);
             continue;
         }
-        match chars.peek() {
-            Some('$') => {
+        match chars.peek().map(|&d| (d, d.to_digit(10))) {
+            Some(('$', _)) => {
                 out.push('$');
                 chars.next();
             }
-            Some(d) if d.is_ascii_digit() => {
-                let group = d.to_digit(10).unwrap() as usize;
-                if let Some(m) = caps.get(group) {
+            Some((_, Some(group))) => {
+                if let Some(m) = caps.get(group as usize) {
                     out.push_str(m.as_str());
                 }
                 chars.next();
