@@ -48,7 +48,7 @@ stands, mc's variant added alongside · `Adopt`: parity work, PLAN4 ·
 | Lone Esc resolves after a 1 s meta-prefix timeout | **Change** | shorten to ~250 ms; `Esc Esc` stays the instant escape |
 | History on `C-p`/`C-n`; no `M-p`/`M-n`, no `M-h` list | Keep+ | add mc's aliases and the `M-h` history dialog |
 | Command history not persisted between sessions | Adopt | into the new state file |
-| Quick search is prefix-only, silently rejects non-matches | Adopt | mc-style substring/wildcard matching with its own input field |
+| Quick search is prefix-only, silently rejects non-matches | Adopt | wildcard matching with its own input field; mc matches the start of the name, and since 4.76.0 so does rcmd - anywhere in it is `quick_search_anywhere` (PLAN11 D7.7) |
 | No Learn keys dialog | Adopt | |
 | Only the panel context is rebindable | Adopt | `[keys.panel|editor|viewer|dialog]` + mc keymap import |
 | Missing chords `C-x l`, `C-x C-s`, `C-x a`, `C-x !` | Adopt | land with their features (§6, §5) |

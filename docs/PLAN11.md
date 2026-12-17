@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7), D2.8 (4.75.8), D2.16 (4.75.9), D2.2 (4.75.10), D2.10 (4.75.11), D2.9 (4.75.12).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7), D2.8 (4.75.8), D2.16 (4.75.9), D2.2 (4.75.10), D2.10 (4.75.11), D2.9 (4.75.12); D7.7 (4.76.0).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -726,6 +726,23 @@ comes up in use.
   code); squeeze is held to whole names, both ends, wide characters
   and widths 0 and 1; the e2e suite finds the same in both listings
   (failed on the old code).
+
+- **D7.7 quick search matches anywhere in the name** [run] - DONE
+  (2026-12-17, 4.76.0). Asked for at the keys: C-s took the typed
+  text anywhere in a name, so a few letters jumped to the middle of
+  some other name first. PLAN4 S8 (3.54.0) had adopted the substring
+  as mc's, but mc 4.8.33's `do_search` (panel.c) builds the glob
+  `text*` with `is_entire_line`, which anchors it at the start.
+  `Panel::find_match` takes `anywhere`: off, plain text matches the
+  start of the name; on, anywhere, as before. Globs were anchored
+  already. `quick_search_anywhere` (config, the state file and F9 >
+  Options) turns it on, default off. mc's case rule follows the
+  panel's sort; rcmd keeps its smartcase. Tests: a unit test finds
+  `lock` no match and `car` `cargo.lock` with it off, `lock` a match
+  with it on, and `*.lock` anchored either way; test_quicksearch finds
+  `eta` a miss and C-s from `beta.log` not stepping on to
+  `note-beta.md` (both failed on the old code), and with the key set
+  finds both.
 
 ## Not in this plan
 

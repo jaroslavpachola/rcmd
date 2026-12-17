@@ -294,7 +294,7 @@ window was left in is where the next terminal session starts.
 | Alt+T | Cycle listing format: brief (names in columns) / full / long (active long panel = full-width one-panel view) |
 | Ctrl+U | Swap panels |
 | Alt+. | Toggle hidden files |
-| Ctrl+S, Alt+S | Quick search: matches anywhere in the name, `*`/`?` glob, smartcase; Ctrl+S/Alt+S or ↓/↑ walks the matches; Enter closes it and opens the match, Esc just closes it |
+| Ctrl+S, Alt+S | Quick search: matches the start of the name as mc does (`quick_search_anywhere = true` or F9 > Options: anywhere in it), `*`/`?` glob, smartcase; Ctrl+S/Alt+S or ↓/↑ walks the matches; Enter closes it and opens the match, Esc just closes it |
 | Ctrl+F | Filter shown files by glob (`*` or empty clears) |
 | Alt+letter | In a dialog: press the button whose underlined letter it is |
 | Ctrl+\ | Directory hotlist: Enter goes (or walks into a group), `Ctrl+S` narrows the list by what you type, `a` adds this directory, `g` makes a group, `e` renames, `m` picks an entry up and `m` again puts it down in the group you are in (Esc leaves it where it was), `d` drops, Alt+↑/↓ reorders |
@@ -1315,6 +1315,8 @@ syntax_theme = "auto"  # editor/viewer syntax colours: auto follows the
 keymap = "mc"       # or "modern" (= lynx-like motion on by default)
 lynx = false        # Left/Right = parent/enter; in the options form
                     # (a listing in columns keeps them for the columns)
+quick_search_anywhere = false  # C-s matches anywhere in a name, not
+                    # only its start as mc's does; in the options form
 watch = true        # auto-reload panels on external changes
 restore_other_dir = true  # the other panel starts where it was left
 mouse = true        # click/double-click/wheel support

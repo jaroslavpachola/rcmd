@@ -28,6 +28,9 @@ pub struct Config {
     /// F9 > Options and persisted; unset follows the keymap preset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lynx: Option<bool>,
+    /// Quick search (C-s, M-s) matches anywhere in a name, not only at
+    /// its start as mc's does. Off by default; F9 > Options.
+    pub quick_search_anywhere: bool,
     pub show_hidden: bool,
     pub sort_key: String,
     pub sort_reverse: bool,
@@ -658,6 +661,7 @@ impl Default for Config {
             syntax_theme: "auto".into(),
             keymap: "mc".into(),
             lynx: None,
+            quick_search_anywhere: false,
             show_hidden: true,
             sort_key: "name".into(),
             sort_reverse: false,

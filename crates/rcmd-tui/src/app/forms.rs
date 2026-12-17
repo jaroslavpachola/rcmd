@@ -1648,6 +1648,7 @@ pub enum Opt {
     KeyBar,
     Hidden,
     Lynx,
+    QuickSearchAnywhere,
     Mouse,
     Watch,
     RestoreOtherDir,
@@ -1694,6 +1695,10 @@ pub const OPTION_ROWS: &[OptRow] = &[
     OptRow::Head("Panel"),
     OptRow::Check(Opt::Hidden, "Show hidden files"),
     OptRow::Check(Opt::Lynx, "Lynx-like motion"),
+    OptRow::Check(
+        Opt::QuickSearchAnywhere,
+        "Quick search anywhere in the name",
+    ),
     OptRow::Check(Opt::Mouse, "Mouse support"),
     OptRow::Check(Opt::Watch, "Auto-reload panels"),
     OptRow::Check(Opt::RestoreOtherDir, "Other panel starts where it was left"),

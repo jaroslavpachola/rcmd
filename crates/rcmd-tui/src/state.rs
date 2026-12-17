@@ -132,6 +132,8 @@ pub struct State {
     pub field_history: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore_other_dir: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_search_anywhere: Option<bool>,
     /// Where the *other* panel was when rcmd last closed. The active
     /// panel starts where the shell is, as mc's does; this is the one
     /// mc keeps in panels.ini, and it is what makes the second panel
@@ -517,6 +519,7 @@ pub fn apply(state: &State, config: &mut Config) {
         mouse,
         watch,
         restore_other_dir,
+        quick_search_anywhere,
         git,
         subshell,
         editor,

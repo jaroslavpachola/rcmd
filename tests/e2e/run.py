@@ -8802,8 +8802,9 @@ def test_macros():
 
 def test_quicksearch():
     """PLAN4 S8: mc's quick search - a field of its own, matching
-    anywhere in the name, with wildcards, and keeping what was typed
-    when nothing matches."""
+    from the start of the name as mc's does (PLAN11 D7.7), with
+    wildcards, and keeping what was typed when nothing matches;
+    quick_search_anywhere = true matches anywhere in the name."""
     root, play, home = sandbox()
     for name in ("alpha.txt", "beta.log", "gamma.txt", "note-beta.md"):
         open(os.path.join(play, name), "w").write(name + "\n")
@@ -8812,15 +8813,25 @@ def test_quicksearch():
     s.send(b"\x13", wait=STEP)                  # Ctrl+S opens the field
     check("quicksearch: the field opens", wait_for(s, "Search:"), s.screen())
 
-    # a substring, not a prefix: "beta" reaches beta.log...
+    # from the start of the name: "beta" reaches beta.log...
     s.send(b"beta", wait=STEP)
-    check("quicksearch: matched by substring", cursor_is(s, "beta.log"), s.screen())
+    check("quicksearch: matched by prefix", cursor_is(s, "beta.log"), s.screen())
     check("quicksearch: the field shows what was typed",
           wait_for(s, "Search: beta"), s.screen())
-    # ...and Ctrl+S again walks on to the next one
+    # ...and Ctrl+S again does not take note-beta.md, which only has
+    # it in the middle
     s.send(b"\x13", wait=STEP)
-    check("quicksearch: steps to the next match",
-          cursor_is(s, "note-beta.md"), s.screen())
+    check("quicksearch: a name with it in the middle is not a match",
+          cursor_is(s, "beta.log"), s.screen())
+    s.send(b"\x1b", wait=STEP)
+    s.send(HOME_K, wait=STEP)                   # off beta.log: a miss stays put
+    s.send(b"\x13", wait=STEP)
+    s.send(b"eta", wait=STEP)
+    check("quicksearch: the middle of a name is a miss",
+          not cursor_is(s, "beta.log") and not cursor_is(s, "note-beta.md"), s.screen())
+    s.send(b"\x1b", wait=STEP)
+    s.send(b"\x13", wait=STEP)
+    s.send(b"beta", wait=STEP)
 
     # a character that matches nothing is kept, and says so
     s.send(b"zz", wait=STEP)
@@ -8844,6 +8855,32 @@ def test_quicksearch():
     check("quicksearch: a capital means it", wait_for(s, "Search: GAMMA"), s.screen())
     check("quicksearch: ...and does not match the lowercase name",
           not cursor_is(s, "gamma.txt"), s.screen())
+    s.send(b"\x1b", wait=STEP)
+
+    # F9 > Options turns quick_search_anywhere on, into the state file
+    s.keys(b"\x1b[20~", b"o", b"p", wait=STEP)
+    label = "Quick search anywhere in the name"
+    check("quicksearch: the option is in the form", wait_for(s, label), s.screen())
+    for _ in range(option_downs(s.screen(), label)):
+        s.send(DOWN)
+    s.send(b" ")
+    check("quicksearch: the option checks", wait_for(s, "[x] " + label), s.screen())
+    s.send(b"\r")
+    state_path = os.path.join(home, ".local", "state", "rcmd", "state.toml")
+    check("quicksearch: the option is saved",
+          wait_until(s, lambda: os.path.isfile(state_path)
+                     and "quick_search_anywhere = true" in open(state_path).read()))
+    s.quit()
+
+    # ...and a new session has it: a substring, not a prefix
+    s = Session(play, home)
+    s.send(b"\x13", wait=STEP)
+    s.send(b"eta", wait=STEP)
+    check("quicksearch: anywhere matches the middle of a name",
+          cursor_is(s, "beta.log"), s.screen())
+    s.send(b"\x13", wait=STEP)
+    check("quicksearch: anywhere steps to the next match",
+          cursor_is(s, "note-beta.md"), s.screen())
     s.send(b"\x1b", wait=STEP)
     s.quit()
     shutil.rmtree(root)

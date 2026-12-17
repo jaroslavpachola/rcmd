@@ -100,8 +100,9 @@ impl App {
     /// Search for `text` from where the cursor is: the cursor moves if
     /// something matches, and the field remembers either way.
     fn search_to(&mut self, text: String, forward: bool) {
+        let anywhere = self.config.quick_search_anywhere;
         let panel = self.panel();
-        let found = panel.find_match(&text, panel.cursor, forward);
+        let found = panel.find_match(&text, panel.cursor, forward, anywhere);
         if let Some(pos) = found {
             panel.cursor = pos;
         }
@@ -114,12 +115,13 @@ impl App {
     /// ...and the next one after that, which is what C-s does once the
     /// text is typed.
     fn search_step(&mut self, text: &str, forward: bool) {
+        let anywhere = self.config.quick_search_anywhere;
         let panel = self.panel();
         let from = match forward {
             true => panel.cursor + 1,
             false => panel.cursor.saturating_sub(1),
         };
-        let found = panel.find_match(text, from, forward);
+        let found = panel.find_match(text, from, forward, anywhere);
         if let Some(pos) = found {
             panel.cursor = pos;
         }
@@ -594,6 +596,7 @@ impl App {
                 let mut values = [false; OPT_COUNT];
                 values[Opt::Hidden as usize] = self.panels[self.active].show_hidden;
                 values[Opt::Lynx as usize] = cfg.lynx_on();
+                values[Opt::QuickSearchAnywhere as usize] = cfg.quick_search_anywhere;
                 values[Opt::Mouse as usize] = cfg.mouse;
                 values[Opt::Watch as usize] = cfg.watch;
                 values[Opt::RestoreOtherDir as usize] = cfg.restore_other_dir;

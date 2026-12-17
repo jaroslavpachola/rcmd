@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.76.0 - 2026-12-17
+
+- **Quick search matches the start of a name, as mc's does, and
+  anywhere in it only if you ask.** C-s and M-s found the typed text
+  anywhere in a name, so a few letters often landed on a name that
+  only had them in the middle, not where someone used to mc expected.
+  They now match from the start of the name, as mc does; wildcards
+  and smartcase work as before. To match anywhere, turn on "Quick
+  search anywhere in the name" in F9 > Options, or set
+  `quick_search_anywhere = true` in config.toml.
+
 ## 4.75.12 - 2026-12-13
 
 - **The shell inside rcmd-egui knows what terminal it is in.** Started

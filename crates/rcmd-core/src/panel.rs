@@ -1114,16 +1114,20 @@ impl Panel {
         self.cursor = 0;
     }
 
-    /// Quick search: first entry whose name starts with `prefix`
-    /// (case-insensitive), scanning from `from` and wrapping around.
     /// mc's quick search: the row whose name matches `text`, looked for
-    /// from `from` and wrapping once. Two rules, chosen by what was
-    /// typed - a **glob** when the text has a `*` or a `?` in it (with
-    /// mc's trailing `*`, so typing narrows as you go), a **substring**
-    /// when it does not. Case is folded unless the text says otherwise
-    /// by carrying a capital, which is the same smartcase rule the
-    /// editor's replace uses.
-    pub fn find_match(&self, text: &str, from: usize, forward: bool) -> Option<usize> {
+    /// from `from` and wrapping once. A **glob** when the text has a
+    /// `*` or a `?` in it (with mc's trailing `*`, so typing narrows as
+    /// you go); otherwise the start of the name, as mc matches, or
+    /// anywhere in it when `anywhere` is set. Case is folded unless the
+    /// text says otherwise by carrying a capital, which is the same
+    /// smartcase rule the editor's replace uses.
+    pub fn find_match(
+        &self,
+        text: &str,
+        from: usize,
+        forward: bool,
+        anywhere: bool,
+    ) -> Option<usize> {
         if self.entries.is_empty() || text.is_empty() {
             return None;
         }
@@ -1150,7 +1154,8 @@ impl Panel {
             let name = if fold { name.to_lowercase() } else { name };
             match &pattern {
                 Some(pattern) => crate::glob::glob_match(pattern, &name),
-                None => name.contains(&needle),
+                None if anywhere => name.contains(&needle),
+                None => name.starts_with(&needle),
             }
         })
     }
@@ -1944,6 +1949,24 @@ mod tests {
         assert_eq!(panel.entries[hidden].name, ".hidden");
     }
 
+    /// mc matches from the start of the name; anywhere in it was rcmd's
+    /// own, and is now asked for (PLAN11 D7.7).
+    #[test]
+    fn quick_search_matches_the_start_unless_asked_for_anywhere() {
+        let tree = make_tree();
+        let panel = Panel::new(tree.path().to_path_buf()).unwrap();
+        let at = |text: &str, anywhere: bool| {
+            panel
+                .find_match(text, 0, true, anywhere)
+                .map(|i| panel.entries[i].name.to_string_lossy().into_owned())
+        };
+        assert_eq!(at("lock", false), None);
+        assert_eq!(at("car", false).as_deref(), Some("cargo.lock"));
+        assert_eq!(at("lock", true).as_deref(), Some("cargo.lock"));
+        // a glob is anchored at the start either way, as mc's is
+        assert_eq!(at("*.lock", false).as_deref(), Some("cargo.lock"));
+    }
+
     #[test]
     fn quick_search_matches_anywhere_in_the_name() {
         let tree = make_tree();
@@ -1951,10 +1974,10 @@ mod tests {
         // entries: .., Docs, src, .hidden, cargo.lock, README.md
         let at = |text: &str, from: usize| {
             panel
-                .find_match(text, from, true)
+                .find_match(text, from, true, true)
                 .map(|i| panel.entries[i].name.to_string_lossy().into_owned())
         };
-        // a substring, not just a prefix - this is the whole point
+        // a substring, not just a prefix, with quick_search_anywhere
         assert_eq!(at("lock", 0).as_deref(), Some("cargo.lock"));
         assert_eq!(at("read", 0).as_deref(), Some("README.md"));
         // case folded, unless the text carries a capital of its own
@@ -1972,12 +1995,12 @@ mod tests {
     fn quick_search_wraps_both_ways() {
         let tree = make_tree();
         let panel = Panel::new(tree.path().to_path_buf()).unwrap();
-        let dot = panel.find_match("hidden", 0, true).unwrap();
+        let dot = panel.find_match("hidden", 0, true, true).unwrap();
         // forwards from just past it wraps around to it again
-        assert_eq!(panel.find_match("hidden", dot + 1, true), Some(dot));
+        assert_eq!(panel.find_match("hidden", dot + 1, true, true), Some(dot));
         // and backwards finds it from the other side
         assert_eq!(
-            panel.find_match("hidden", dot.saturating_sub(1), false),
+            panel.find_match("hidden", dot.saturating_sub(1), false, true),
             Some(dot)
         );
     }
