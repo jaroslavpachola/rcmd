@@ -23,15 +23,17 @@ git = ["rcmd-tui/git"]
 screenshot = ["eframe/__screenshot"]
 
 [dependencies]
-rcmd-tui = { path = "../rcmd-tui", version = "4.76.2", default-features = false }
-rcmd-tui-edit = { path = "../rcmd-edit", version = "4.76.2" }
+rcmd-tui = { path = "../rcmd-tui", version = "4.76.3", default-features = false }
+rcmd-tui-edit = { path = "../rcmd-edit", version = "4.76.3" }
 ratatui.workspace = true
 vt100.workspace = true
 unicode-width.workspace = true
 anyhow.workspace = true
 # glow rather than the default wgpu: a cell grid is flat 2D drawing,
-# and glow is the smaller dependency tree and the wider driver support
+# and glow is the smaller dependency tree and the wider driver support.
+# Without `clipboard` egui copies into a string of its own, silently.
 eframe = { version = "0.38", default-features = false, features = [
+    "clipboard",
     "default_fonts",
     "glow",
     "persistence",

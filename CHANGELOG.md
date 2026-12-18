@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.76.3 - 2026-12-18
+
+- **Copy and paste in rcmd-egui reach other programs.** The window was
+  built without its link to the desktop clipboard, on Wayland and X11
+  alike, and kept copies to itself without a word: text copied from
+  the shell, the editor, the viewer or the panels never arrived
+  anywhere else, and Ctrl+V pasted only what the same window had
+  copied. Both now go through the desktop's clipboard.
+
 ## 4.76.2 - 2026-12-18
 
 - **Closing the subshell cannot hang rcmd.** When it closed its shell,

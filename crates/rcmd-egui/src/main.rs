@@ -258,3 +258,19 @@ The subshell runs on a pty of its own and Ctrl+O shows it in the
 window, as the terminal build does. With subshell = false, commands
 run in a terminal emulator instead.
 ";
+
+#[cfg(test)]
+mod tests {
+    /// eframe is taken without its default features, and without this
+    /// one egui keeps copies in a string of its own and says nothing:
+    /// no other program saw them, and Ctrl+V pasted only what this
+    /// window had copied.
+    #[test]
+    fn the_window_is_built_with_the_desktop_clipboard() {
+        let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+        let features = manifest["dependencies"]["eframe"]["features"]
+            .as_array()
+            .unwrap();
+        assert!(features.iter().any(|f| f.as_str() == Some("clipboard")));
+    }
+}
