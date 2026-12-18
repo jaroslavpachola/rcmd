@@ -47,7 +47,8 @@ mod ioctls {
 const CTL_FD: libc::c_int = 27;
 /// Keep at most this much hidden output for replay.
 const BUF_CAP: usize = 1024 * 1024;
-/// Plain shells: how long the pty must stay quiet to count as idle.
+/// Plain shells: how long the pty must stay quiet, and the shell hold
+/// its terminal, to count as idle.
 const QUIET: Duration = Duration::from_millis(100);
 /// Plain shells: minimum time after a feed before "idle" is believed
 /// (covers the window before the command's process group takes over).
@@ -126,6 +127,9 @@ pub struct Subshell {
     /// The script the last multi-line command was sourced from.
     script: Option<PathBuf>,
     last_output: Instant,
+    /// Since when every [`Subshell::pump`] has found the shell holding
+    /// its own terminal; `None` while a program has it.
+    in_front_since: Option<Instant>,
     fed_at: Option<Instant>,
     /// Output collected while the subshell screen is hidden.
     buf: Vec<u8>,
@@ -264,6 +268,7 @@ impl Subshell {
             headless,
             ever_ready: false,
             last_output: Instant::now(),
+            in_front_since: None,
             fed_at: None,
             buf: Vec::new(),
             pipe_acc: Vec::new(),
@@ -363,6 +368,11 @@ impl Subshell {
             self.unprompted_since = None;
             self.debug("prompt message");
         }
+        if self.fg_is_shell() {
+            self.in_front_since.get_or_insert_with(Instant::now);
+        } else {
+            self.in_front_since = None;
+        }
         if !self.ever_ready && self.ready() {
             self.ever_ready = true;
         }
@@ -386,7 +396,10 @@ impl Subshell {
         }
         match self.kind {
             Kind::Plain => {
+                // in front for a while, not only now: between two
+                // commands of one line it is in front for a moment
                 self.fg_is_shell()
+                    && self.in_front_since.is_some_and(|t| t.elapsed() >= QUIET)
                     && self.last_output.elapsed() >= QUIET
                     && self.fed_at.is_none_or(|t| t.elapsed() >= FED_GUARD)
             }
@@ -633,9 +646,6 @@ impl Subshell {
         };
         match Subshell::spawn_as(&self.shell, &dir, self.size.0, self.size.1, self.headless) {
             Ok(fresh) => {
-                // the fresh shell reuses the same rc dir - keep the old
-                // self's Drop (runs on assignment) from deleting it
-                self.rcdir = None;
                 let old_buf = std::mem::take(&mut self.buf);
                 let note = "[rcmd: the subshell exited - respawned]";
                 *self = fresh;
@@ -815,13 +825,13 @@ fn build_command(shell: &str, kind: Kind) -> Result<(Option<PathBuf>, Command)> 
 
 /// Inside the private scratch directory: the rc files are code the
 /// shell runs, so they must not sit where someone else could have put
-/// a directory of their own first.
+/// a directory of their own first. Each shell has one to itself, as
+/// closing the shell removes it.
 fn rc_dir() -> Result<PathBuf> {
-    let dir = crate::scratch::dir()?.join("subshell");
-    match std::fs::create_dir(&dir) {
-        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => Err(err.into()),
-        _ => Ok(dir),
-    }
+    Ok(tempfile::Builder::new()
+        .prefix("subshell-")
+        .tempdir_in(crate::scratch::dir()?)?
+        .keep())
 }
 
 fn open_pty(cols: u16, rows: u16) -> Result<(OwnedFd, OwnedFd)> {
@@ -1208,6 +1218,32 @@ mod tests {
         }
     }
 
+    /// Between two commands of a line a plain shell has its terminal
+    /// back for a moment, and after a quiet one that looked like its
+    /// prompt: the session ended with the rest still to run (PLAN11
+    /// D2.21).
+    #[test]
+    fn a_plain_shell_between_two_commands_is_busy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(mut sub) = spawn_with("sh", tmp.path()) else {
+            return;
+        };
+        assert!(wait_until(&mut sub, false, 10, |s| s.ready()));
+        let done = tmp.path().join("done");
+        sub.feed_line(&format!(
+            "{}touch {}",
+            "sleep 0.03; ".repeat(30),
+            done.display()
+        ));
+        // looked at without a pause, so that no gap goes unseen
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !sub.ready() && Instant::now() < deadline {
+            sub.pump(false);
+        }
+        assert!(sub.ready(), "never back at its prompt");
+        assert!(done.exists(), "ready with commands still to run");
+    }
+
     /// The hook ended its message with a newline, so a directory with
     /// one in its name came back as two (and the panel went nowhere);
     /// the cd sync went through to_string_lossy, so one that is not
@@ -1327,6 +1363,29 @@ mod tests {
                 "still closing after {line:?}"
             );
         }
+    }
+
+    /// Every shell's rc file was in one directory, and closing a shell
+    /// deleted it: a shell still starting found no rc file, so had no
+    /// hook, and never reported a prompt (PLAN11 D2.20).
+    #[test]
+    fn closing_a_shell_leaves_one_that_is_starting_its_hook() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(bash) = which("bash") else {
+            return;
+        };
+        // a bash that is slow to start, so the other is closed first
+        let slow = tmp.path().join("bash");
+        std::fs::write(&slow, format!("#!/bin/sh\nsleep 1\nexec {bash} \"$@\"\n")).unwrap();
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let other = Subshell::spawn_shell(&bash, tmp.path(), 80, 24).unwrap();
+        let mut sub = Subshell::spawn_shell(&slow.to_string_lossy(), tmp.path(), 80, 24).unwrap();
+        drop(other);
+        assert!(
+            wait_until(&mut sub, false, 10, |s| s.ready()),
+            "no prompt message: the hook went with the other shell"
+        );
     }
 
     #[test]

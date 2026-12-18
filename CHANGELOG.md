@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.77.1 - 2026-12-18
+
+- **With a plain sh, a line of several commands is waited for to its
+  end.** After a command that printed nothing, rcmd could take the
+  moment before the next one started for the shell's prompt, and go
+  back to the panels while the rest of the line still ran. The shell
+  now has to hold its terminal for a tenth of a second first. bash,
+  zsh and fish report their prompt themselves and were not affected.
+
 ## 4.77.0 - 2026-12-18
 
 - **rcmd-egui takes a terminal's copy and paste keys.** In the Ctrl+O

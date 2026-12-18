@@ -15,11 +15,18 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// A scratch directory, made on first use.
+type Slot = Mutex<Option<PathBuf>>;
+
+static DIR: Slot = Mutex::new(None);
 
 /// This process's scratch directory, made on first use.
 pub fn dir() -> io::Result<PathBuf> {
-    let mut dir = DIR
+    dir_of(&DIR)
+}
+
+fn dir_of(slot: &Slot) -> io::Result<PathBuf> {
+    let mut dir = slot
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(dir) = dir.as_ref()
@@ -40,6 +47,10 @@ pub fn dir() -> io::Result<PathBuf> {
 /// A new, empty file whose name ends in `name` - the extension is what
 /// an editor picks its syntax by - and where it is.
 pub fn create(name: &str) -> io::Result<(File, PathBuf)> {
+    create_in(&DIR, name)
+}
+
+fn create_in(slot: &Slot, name: &str) -> io::Result<(File, PathBuf)> {
     let name: String = name
         .chars()
         .map(|c| if c == '/' || c == '\0' { '_' } else { c })
@@ -47,14 +58,18 @@ pub fn create(name: &str) -> io::Result<(File, PathBuf)> {
     tempfile::Builder::new()
         .prefix("")
         .suffix(&format!("-{name}"))
-        .tempfile_in(dir()?)?
+        .tempfile_in(dir_of(slot)?)?
         .keep()
         .map_err(|err| err.error)
 }
 
 /// Remove the directory and whatever is still in it, on the way out.
 pub fn cleanup() {
-    if let Some(dir) = DIR
+    cleanup_of(&DIR);
+}
+
+fn cleanup_of(slot: &Slot) {
+    if let Some(dir) = slot
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take()
@@ -69,8 +84,11 @@ mod tests {
 
     #[test]
     fn scratch_files_are_private_and_never_reused() {
-        let (_, a) = create("notes.txt").unwrap();
-        let (_, b) = create("notes.txt").unwrap();
+        // a slot of its own: cleaning up the process's one would take
+        // the files of every test running beside this
+        let slot = Slot::new(None);
+        let (_, a) = create_in(&slot, "notes.txt").unwrap();
+        let (_, b) = create_in(&slot, "notes.txt").unwrap();
         assert_ne!(a, b, "two files of one name must not share a path");
         for path in [&a, &b] {
             let name = path.file_name().unwrap().to_string_lossy();
@@ -87,10 +105,10 @@ mod tests {
                 .contains(&std::process::id().to_string()),
             "the directory name is not guessable from the pid"
         );
-        let (_, odd) = create("a/b").unwrap();
+        let (_, odd) = create_in(&slot, "a/b").unwrap();
         assert_eq!(odd.parent(), Some(dir));
         let dir = dir.to_path_buf();
-        cleanup();
+        cleanup_of(&slot);
         assert!(!dir.exists(), "cleanup left the directory behind");
     }
 }
