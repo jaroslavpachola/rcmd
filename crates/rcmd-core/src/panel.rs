@@ -800,6 +800,15 @@ impl Panel {
         Ok(false)
     }
 
+    /// [`Panel::enter`] for a directory or `..` only: an archive, like
+    /// any file, stays where it is. mc's lynx-like Right.
+    pub fn enter_dir(&mut self) -> io::Result<bool> {
+        match self.selected() {
+            Some(entry) if entry.is_parent() || entry.is_dir() => self.enter(),
+            _ => Ok(false),
+        }
+    }
+
     /// Go to the parent directory, placing the cursor on the directory
     /// we came from (MC behavior). At an archive's root this leaves the
     /// archive. Returns true if the panel moved.

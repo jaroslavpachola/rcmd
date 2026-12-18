@@ -378,7 +378,7 @@ impl App {
             }
             Action::Filter => self.open_filter(),
             Action::UpDir => self.fallible(rcmd_core::panel::Panel::go_up),
-            Action::Enter => self.fallible(rcmd_core::panel::Panel::enter),
+            Action::Enter => self.fallible(rcmd_core::panel::Panel::enter_dir),
             Action::FindFile => self.open_find(),
             Action::FuzzyFind => self.open_fuzzy(),
             Action::Panelize => self.open_panelize(),
@@ -830,10 +830,6 @@ impl App {
         });
     }
 
-    /// Enter on the cursor entry: directories and archives first; a
-    /// plain file consults the [[open]] rules (local panels only, the
-    /// first matching glob wins, case-insensitive). The `enter` keymap
-    /// action (lynx-motion Right) stays dirs-only on purpose.
     /// Enter on an archive a panel cannot open where it lies - on a
     /// server, or inside the archive the panel is in: a local copy is
     /// made, as F3 makes one, and the panel goes into that. False = not
@@ -876,6 +872,10 @@ impl App {
         true
     }
 
+    /// Enter on the cursor entry: directories and archives first; a
+    /// plain file consults the [[open]] rules (local panels only, the
+    /// first matching glob wins, case-insensitive). The `enter` keymap
+    /// action (lynx-motion Right) stays dirs-only on purpose.
     pub(super) fn enter_or_open(&mut self) {
         if self.enter_user_vfs() {
             return;

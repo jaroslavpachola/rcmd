@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.76.1 - 2026-12-18
+
+- **Lynx-like Right enters directories only.** With lynx-like motion
+  on, Right on a `.tar.gz` or a `.zip` went into the archive, though
+  the help says it only enters directories, as mc's does. It now
+  leaves an archive alone, like any other file; Enter goes into it as
+  before.
+
 ## 4.76.0 - 2026-12-17
 
 - **Quick search matches the start of a name, as mc's does, and

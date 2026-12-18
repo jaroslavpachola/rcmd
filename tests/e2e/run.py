@@ -8800,6 +8800,41 @@ def test_macros():
     shutil.rmtree(root)
 
 
+def test_lynxarchive():
+    """PLAN11 D7.8: lynx-like Right enters directories only, as mc's
+    does - an archive is left to Enter."""
+    import tarfile
+
+    root, play, home = sandbox()
+    os.makedirs(os.path.join(play, "docs"))
+    inside = os.path.join(root, "inside.txt")
+    open(inside, "w").write("inside\n")
+    with tarfile.open(os.path.join(play, "pack.tar.gz"), "w:gz") as tar:
+        tar.add(inside, arcname="inside.txt")
+    cfg = os.path.join(home, ".config", "rcmd", "config.toml")
+    os.makedirs(os.path.dirname(cfg), exist_ok=True)
+    open(cfg, "w").write("lynx = true\n")
+    s = Session(play, home)
+    s.send(b"\x13pack", wait=STEP)
+    s.send(b"\x1b", wait=STEP)
+    check("lynxarchive: the cursor is on it", cursor_is(s, "pack.tar.gz"), s.screen())
+    s.send(b"\x1b[C", wait=STEP * 2)            # Right
+    check("lynxarchive: Right stays out of an archive",
+          "inside.txt" not in s.screen() and cursor_is(s, "pack.tar.gz"), s.screen())
+    s.send(b"\r")
+    check("lynxarchive: Enter goes in", wait_for(s, "inside.txt"), s.screen())
+    s.send(b"\x1b[D", wait=STEP * 2)            # Left, out of the archive
+    check("lynxarchive: Left comes out on it",
+          wait_until(s, lambda: cursor_is(s, "pack.tar.gz")), s.screen())
+    s.send(b"\x13docs", wait=STEP)
+    s.send(b"\x1b", wait=STEP)
+    s.send(b"\x1b[C")
+    check("lynxarchive: Right enters a directory",
+          wait_until(s, lambda: "/docs" in s.screen().split("\n")[0][:60]), s.screen())
+    s.quit()
+    shutil.rmtree(root)
+
+
 def test_quicksearch():
     """PLAN4 S8: mc's quick search - a field of its own, matching
     from the start of the name as mc's does (PLAN11 D7.7), with
@@ -9337,6 +9372,7 @@ TESTS = [
         test_hotlist,
         test_hotlist_move_then_esc_keeps_the_entry,
         test_macros,
+        test_lynxarchive,
         test_quicksearch,
         test_skins,
         test_wrapper,

@@ -1803,6 +1803,37 @@ mod tests {
         App::new_in(dirs, config, Vec::new(), &Startup::Panels, files).unwrap()
     }
 
+    /// Lynx-like Right enters a directory and leaves an archive alone,
+    /// as mc's does; Enter still goes into one (PLAN11 D7.8).
+    #[test]
+    fn lynx_right_leaves_an_archive_to_enter() {
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let dir = tempfile::tempdir().unwrap();
+        // two zero blocks: a tar with nothing in it
+        std::fs::write(dir.path().join("pack.tar"), [0; 1024]).unwrap();
+        let files = AppFiles {
+            state: Some(dir.path().join("state.toml")),
+            config: None,
+        };
+        let config = Config {
+            subshell: false,
+            lynx: Some(true),
+            ..Config::default()
+        };
+        let dirs = [dir.path().to_path_buf()];
+        let mut app = App::new_in(&dirs, config, Vec::new(), &Startup::Panels, files).unwrap();
+        let panel = app.panel();
+        panel.cursor = panel
+            .entries
+            .iter()
+            .position(|e| e.name == "pack.tar")
+            .unwrap();
+        app.on_key(key(KeyCode::Right));
+        assert!(app.panel().is_local(), "Right went into the archive");
+        app.on_key(key(KeyCode::Enter));
+        assert!(!app.panel().is_local(), "Enter goes into it");
+    }
+
     /// F9 s is the sort order, as in mc, and the menu it lives in fits
     /// a 24-line screen: an order's letter puts it in place and closes
     /// the list (F9 s s = by size, mc's letters), a switch's flips and
