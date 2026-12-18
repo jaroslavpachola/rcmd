@@ -6,8 +6,9 @@ rules of the repo; docs/PLAN11.md is the current plan.
 
 ## Where things stand
 
-The latest release is 4.76.2: tagged, its binaries built, all four
-crates on crates.io. On master since, neither tagged nor published:
+The latest release is 4.77.1 (875de49), tagged `v4.77.1`, all four
+crates on crates.io. New since 4.76.2; 4.76.3 and 4.77.0 were never
+tagged or published on their own:
 
 - 4.76.3 - rcmd-egui reaches the desktop clipboard (D7.9).
 - 4.77.0 - a terminal's copy and paste keys in rcmd-egui (D7.10).
@@ -41,7 +42,7 @@ D5.8 and D6.13 came out of the outside review of 2026-12-16
 
 ## Releasing
 
-The user decides when. 4.76.2 went: commit and push master,
+The user decides when. 4.76.2 and 4.77.1 went: commit and push master,
 `cargo publish --workspace` (it orders the four crates itself), then an
 annotated tag `vX.Y.Z` whose message is the version, pushed, which
 starts the Release workflow for the binaries. A crates.io version can
