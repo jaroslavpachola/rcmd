@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7), D2.8 (4.75.8), D2.16 (4.75.9), D2.2 (4.75.10), D2.10 (4.75.11), D2.9 (4.75.12); D7.7 (4.76.0), D7.8 (4.76.1).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7), D2.8 (4.75.8), D2.16 (4.75.9), D2.2 (4.75.10), D2.10 (4.75.11), D2.9 (4.75.12); D7.7 (4.76.0), D7.8 (4.76.1); D2.19 (4.76.2).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -440,6 +440,20 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   fish - against the README's "history survives". Where it is not
   ignored (zsh's default) the injected `cd '...'` lines fill it. Decide
   which is wanted, and say so in the README.
+- **D2.19 closing a shell can hang on macOS** [run in CI, for the test;
+  read for the app; added 2026-12-18] - DONE (2026-12-18, 4.76.2).
+  `the_windows_shell_has_a_term_of_its_own` hung the macOS job on all
+  four runs that reached it, from 4.75.12: it types `exit` and drops the
+  shell, and `Drop` ended in a `child.wait()` without a limit. A macOS
+  process does not finish exiting while its terminal holds unread
+  output, and by then nothing read it. `set_subshell_headless` drops a
+  shell just started the same way, so the window could have frozen as it
+  opened, and either build as it quit; neither was seen. `Subshell::reap`
+  reads the pty while it waits, for `HANGUP_GRACE` after the SIGHUP and
+  again after the kill. The CI test jobs have a 45-minute limit. Test:
+  a shell closed as it starts, after `exit`, and with output unread is
+  closed within 10 s. Linux has no such wait, so it passes on the old
+  code there; the macOS job is the check.
 
 ### D3 - text on the screen
 

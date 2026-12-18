@@ -57,7 +57,8 @@ const FED_GUARD: Duration = Duration::from_millis(200);
 /// they are let go.
 const FEED_DEADLINE: Duration = Duration::from_secs(2);
 
-/// How long a shell sent SIGHUP has to end before it is killed.
+/// How long a shell sent SIGHUP has to end before it is killed, and
+/// then again to be gone before it is left to itself.
 const HANGUP_GRACE: Duration = Duration::from_millis(300);
 /// How long a hook shell may hold its terminal without drawing a prompt
 /// before it counts as one whose hook is gone (`exec tmux` in an rc
@@ -690,6 +691,41 @@ impl Subshell {
     }
 }
 
+impl Subshell {
+    /// Wait for the shell to end, `grace` at most; whether it has. What
+    /// it wrote is read and dropped meanwhile: on macOS a process does
+    /// not finish exiting while its terminal holds output nobody has
+    /// read, not even killed (PLAN11 D2.19).
+    fn reap(&mut self, grace: Duration) -> bool {
+        let deadline = Instant::now() + grace;
+        loop {
+            while Instant::now() < deadline {
+                let mut chunk = [0u8; 4096];
+                // SAFETY: read writes at most `chunk.len()` bytes into
+                // it; the fd is the pty master this struct owns,
+                // non-blocking
+                let n = unsafe {
+                    libc::read(
+                        self.master.as_raw_fd(),
+                        chunk.as_mut_ptr().cast(),
+                        chunk.len(),
+                    )
+                };
+                if n <= 0 {
+                    break;
+                }
+            }
+            if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 impl Drop for Subshell {
     fn drop(&mut self) {
         // an already-reaped child means the pid may be recycled - don't
@@ -698,15 +734,12 @@ impl Drop for Subshell {
             // SAFETY: kill takes any pid; this one is our child, not yet
             // reaped, so not yet another process's
             unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGHUP) };
-            let deadline = Instant::now() + HANGUP_GRACE;
-            while Instant::now() < deadline {
-                if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
+            if !self.reap(HANGUP_GRACE) {
+                let _ = self.child.kill();
+                // never an open-ended wait: closing the pty, just after
+                // this, lets go of whatever still holds the shell
+                self.reap(HANGUP_GRACE);
             }
-            let _ = self.child.kill();
-            let _ = self.child.wait();
         }
         if let Some(dir) = &self.rcdir {
             let _ = std::fs::remove_dir_all(dir);
@@ -1264,6 +1297,35 @@ mod tests {
             );
             sub.feed_line("exit"); // the respawned shell is asked again
             std::fs::remove_file(&seen).unwrap();
+        }
+    }
+
+    /// Closing a shell whose output nobody has read waited for it with
+    /// no limit, and on macOS it never finished exiting (PLAN11 D2.19).
+    /// Closed on a thread, so a hang is a failure and not a hang.
+    #[test]
+    fn closing_a_shell_with_unread_output_does_not_hang() {
+        for line in [None, Some("exit"), Some("echo unread; exit"), Some("yes")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let Some(mut sub) = spawn_with("bash", tmp.path()) else {
+                return;
+            };
+            // None: closed as it starts, as the window does with the
+            // shell App::new gave it
+            if let Some(line) = line {
+                assert!(wait_until(&mut sub, false, 10, |s| s.ready()), "{line}");
+                sub.feed_line(line);
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let (closed, done) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                drop(sub);
+                let _ = closed.send(());
+            });
+            assert!(
+                done.recv_timeout(Duration::from_secs(10)).is_ok(),
+                "still closing after {line:?}"
+            );
         }
     }
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.76.2 - 2026-12-18
+
+- **Closing the subshell cannot hang rcmd.** When it closed its shell,
+  rcmd waited for it to end for as long as that took. On macOS a shell
+  does not finish exiting while its terminal holds output nobody has
+  read, so rcmd could have frozen as it quit, and `rcmd-egui` as it
+  started, where it closes one shell and starts another (since
+  4.75.12). rcmd now reads what is left while it waits, and waits well
+  under a second.
+
 ## 4.76.1 - 2026-12-18
 
 - **Lynx-like Right enters directories only.** With lynx-like motion

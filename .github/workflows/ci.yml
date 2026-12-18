@@ -25,6 +25,9 @@ jobs:
           - os: macos-latest
             flags: "--features vendored"
     runs-on: ${{ matrix.os }}
+    # a hang fails here, not at GitHub's six hours; the Linux job takes
+    # about a quarter of an hour
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
