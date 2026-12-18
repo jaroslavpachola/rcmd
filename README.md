@@ -207,7 +207,14 @@ is still drawn.
   `wl-copy` or `xclip`.
 - **Selecting text**: Shift+drag over the panels, as Shift does in a
   terminal, or a plain drag in the Ctrl+O pane, selects the screen's
-  text row after row, and letting go copies it to the clipboard.
+  text row after row, and letting go copies it to the clipboard and
+  the primary selection.
+- **The terminal's copy and paste keys**, in the Ctrl+O pane, the
+  panels and the editor alike: Ctrl+Shift+V and Shift+Insert paste
+  beside Ctrl+V, Ctrl+Shift+C copies what is selected on the screen
+  again (Ctrl+C stays the shell's interrupt), and a middle click pastes
+  the primary selection on Wayland and X11. The window keeps these for
+  itself, as a terminal does, so `[keys]` cannot bind them there.
 - **Where the window was and how big** is remembered.
 - **An input method** composes into the command line and the editor,
   and is told where the cursor is.

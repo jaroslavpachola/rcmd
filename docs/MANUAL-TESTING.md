@@ -540,7 +540,10 @@ container.
 - [ ] **12.6** The menu bar: F9, arrows, hotkey letters, greyed under a
   dialog.
 - [ ] **12.7** Shift+drag selects screen text and copies it; the
-  editor's copy/paste through the system clipboard.
+  editor's copy/paste through the system clipboard. Always with another
+  program on the other side, on Wayland and on X11: a drag in the
+  Ctrl+O pane, Ctrl+Shift+C, Ctrl+V, Ctrl+Shift+V, Shift+Insert, and a
+  middle click each way.
 - [ ] **12.8** An input method (ibus/fcitx) composes into the command
   line and the editor.
 - [ ] **12.9** Change the theme in Appearance: known: base colours stay

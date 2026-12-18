@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.77.0 - 2026-12-18
+
+- **rcmd-egui takes a terminal's copy and paste keys.** In the Ctrl+O
+  shell, Ctrl+Shift+C interrupted the running program as Ctrl+C does,
+  Ctrl+Shift+V and Shift+Insert pasted nothing, and neither did a
+  middle click. Now Ctrl+Shift+V and Shift+Insert paste, in the shell,
+  the panels and the editor, Ctrl+Shift+C copies what is selected on
+  the screen, and a middle click pastes what was last selected, here
+  or in another program. Text selected with the mouse can be pasted
+  into other programs with a middle click too. The window keeps these
+  keys for itself, so a `[keys]` binding for one no longer works there.
+
 ## 4.76.3 - 2026-12-18
 
 - **Copy and paste in rcmd-egui reach other programs.** The window was

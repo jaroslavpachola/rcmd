@@ -181,8 +181,7 @@ impl Gui {
         let (input, done) = self.pane_select.filter(input, true);
         if let Some(sel) = done {
             let sel = sel.clamp(cols, rows);
-            ui.ctx()
-                .copy_text(sel.text(cols, |col, row| pane.symbol(col, row)));
+            copy_selected(ui.ctx(), sel.text(cols, |col, row| pane.symbol(col, row)));
         }
         // Ctrl+O closes it; everything typed before that still reaches
         // the shell, the way the terminal build feeds the bytes ahead
@@ -508,6 +507,11 @@ impl eframe::App for Gui {
             ctx.request_repaint();
         }
 
+        // the clipboard's text comes back as a paste on the next frame
+        if input.iter().any(|event| matches!(event, Input::AskPaste)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+
         // With the pane open the shell owns the window: the panels are
         // neither drawn nor given any input, exactly as they are not in
         // the terminal build while the output screen is up.
@@ -526,7 +530,8 @@ impl eframe::App for Gui {
         if let Some(sel) = done {
             let (cols, rows) = self.size;
             let backend = self.terminal.backend();
-            ctx.copy_text(
+            copy_selected(
+                &ctx,
                 sel.clamp(cols, rows)
                     .text(cols, |col, row| backend.symbol(col, row)),
             );
@@ -543,6 +548,12 @@ impl eframe::App for Gui {
                     Input::Key(key) => self.app.on_key(key),
                     Input::Mouse(mouse) => self.app.on_mouse(mouse),
                     Input::Paste(text) => self.app.on_paste(&text),
+                    // nothing is selected on the screen: the app's own
+                    // key, if it has a use for one
+                    Input::Copy => self
+                        .app
+                        .on_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::CONTROL)),
+                    Input::AskPaste => {}
                     // the cursor goes to what was clicked, and the menu
                     // is about that
                     Input::Context { pos, column, row } => {
@@ -613,6 +624,13 @@ impl eframe::App for Gui {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_once();
     }
+}
+
+/// Text selected with the mouse, on the clipboard and, where there is
+/// one, in the primary selection, which a middle click pastes.
+fn copy_selected(ctx: &egui::Context, text: String) {
+    ctx.copy_text(text.clone());
+    ctx.send_cmd(egui::OutputCommand::TextSelectionSettled(text));
 }
 
 /// The size a Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 asks for, from the

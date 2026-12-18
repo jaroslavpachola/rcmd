@@ -29,9 +29,15 @@ use crate::grid::Metrics;
 pub enum Input {
     Key(KeyEvent),
     Mouse(MouseEvent),
-    /// Ctrl+V (Shift+Insert on Windows), with the clipboard's text:
-    /// egui-winit has already read it.
+    /// The clipboard's text, which egui-winit has already read for
+    /// Ctrl+V, or the primary selection's, for a middle click.
     Paste(String),
+    /// Ctrl+Shift+V or Shift+Insert: the window is to ask for the
+    /// clipboard, which comes back as a `Paste`.
+    AskPaste,
+    /// Ctrl+Shift+C: copy what is selected on the screen. A key of its
+    /// own, because Ctrl+C is the shell's interrupt.
+    Copy,
     /// The right button went down: the window's context menu, at this
     /// point and over this cell.
     Context {
@@ -108,14 +114,24 @@ pub fn collect(
                     KeyCode::Tab if mods.shift => (KeyCode::BackTab, mods_ct - KeyModifiers::SHIFT),
                     _ => (code, mods_ct),
                 };
-                out.push(Input::Key(KeyEvent::new(code, mods_ct)));
+                // a terminal emulator keeps these for itself, and the
+                // window is one: passed on, Ctrl+Shift+C would be the
+                // same byte as Ctrl+C and interrupt the shell
+                out.push(match (code, mods_ct) {
+                    (KeyCode::Char('C'), KeyModifiers::CONTROL) => Input::Copy,
+                    (KeyCode::Char('V'), KeyModifiers::CONTROL)
+                    | (KeyCode::Insert, KeyModifiers::SHIFT) => Input::AskPaste,
+                    _ => Input::Key(KeyEvent::new(code, mods_ct)),
+                });
             }
             // egui-winit turns the clipboard shortcuts into these and
             // returns before it pushes the Key event, so without this
             // arm Ctrl+X - and with it every mc `C-x` chord - and Ctrl+C
             // never reach the app at all. A paste is text, which is
             // what the terminal build's bracketed paste delivers too.
-            egui::Event::Paste(text) => out.push(Input::Paste(text.clone())),
+            egui::Event::Paste(text) | egui::Event::MiddleClickPaste { text, .. } => {
+                out.push(Input::Paste(text.clone()));
+            }
             egui::Event::Cut | egui::Event::Copy => {
                 out.push(Input::Key(clipboard_key(event, &input.modifiers)));
             }
@@ -416,7 +432,7 @@ mod tests {
             .into_iter()
             .filter_map(|i| match i {
                 Input::Key(key) => Some(key),
-                Input::Mouse(_) | Input::Paste(_) | Input::Context { .. } => None,
+                _ => None,
             })
             .collect()
     }
@@ -529,6 +545,43 @@ mod tests {
         input.events = vec![egui::Event::Paste("some text".into())];
         let got = collect(&input, egui::Pos2::ZERO, Metrics::estimate(10.0), &mut 0.0);
         assert!(matches!(got.as_slice(), [Input::Paste(text)] if text == "some text"));
+    }
+
+    #[test]
+    fn a_terminals_copy_and_paste_keys_are_the_windows_own() {
+        let both = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+        let one = |event, modifiers| {
+            let mut input = egui::InputState::default();
+            input.events = vec![event];
+            input.modifiers = modifiers;
+            collect(&input, egui::Pos2::ZERO, Metrics::estimate(10.0), &mut 0.0)
+        };
+        // not Ctrl+C: the shell would be interrupted
+        let got = one(key(egui::Key::C, both), both);
+        assert!(matches!(got.as_slice(), [Input::Copy]));
+        let got = one(key(egui::Key::V, both), both);
+        assert!(matches!(got.as_slice(), [Input::AskPaste]));
+        let shift = egui::Modifiers::SHIFT;
+        let got = one(key(egui::Key::Insert, shift), shift);
+        assert!(matches!(got.as_slice(), [Input::AskPaste]));
+        // Insert marks a file, and Ctrl+Insert copies names
+        let none = egui::Modifiers::NONE;
+        let got = one(key(egui::Key::Insert, none), none);
+        assert!(matches!(got.as_slice(), [Input::Key(_)]));
+        let ctrl = egui::Modifiers::CTRL;
+        let got = one(key(egui::Key::Insert, ctrl), ctrl);
+        assert!(matches!(got.as_slice(), [Input::Key(_)]));
+    }
+
+    #[test]
+    fn a_middle_click_pastes_the_primary_selection() {
+        let mut input = egui::InputState::default();
+        input.events = vec![egui::Event::MiddleClickPaste {
+            pos: egui::Pos2::ZERO,
+            text: "selected elsewhere".into(),
+        }];
+        let got = collect(&input, egui::Pos2::ZERO, Metrics::estimate(10.0), &mut 0.0);
+        assert!(matches!(got.as_slice(), [Input::Paste(text)] if text == "selected elsewhere"));
     }
 
     #[test]

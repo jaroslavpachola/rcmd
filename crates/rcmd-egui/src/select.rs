@@ -6,7 +6,8 @@
 //! a drag in the shell pane (which takes no mouse of its own), or a
 //! Shift+drag over the panels, selects cells the way a terminal does -
 //! from where the button went down to where it is, row after row - and
-//! letting go copies them to the clipboard.
+//! letting go copies them to the clipboard and the primary selection.
+//! Ctrl+Shift+C copies them again while they are shown.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -124,7 +125,9 @@ impl Selecting {
     /// Take out of a frame's input what belongs to a selection, and
     /// hand back the rest. `always`: every left drag selects (the shell
     /// pane); otherwise only one that started with Shift held. Returns
-    /// a finished selection, ready to copy, when the button came up.
+    /// a selection to copy: a finished one, when the button came up, or
+    /// the one still shown, for Ctrl+Shift+C. With none shown that key is
+    /// handed back.
     pub fn filter(&mut self, input: Vec<Input>, always: bool) -> (Vec<Input>, Option<Selection>) {
         let mut rest = Vec::with_capacity(input.len());
         let mut done = None;
@@ -163,6 +166,9 @@ impl Selecting {
                         _ => rest.push(event),
                     }
                 }
+                Input::Copy if self.shown.is_some() => done = self.shown,
+                // pasting ends it when the text arrives
+                Input::Copy | Input::AskPaste => rest.push(event),
                 // anything else ends the showing of the last one
                 Input::Key(_) | Input::Paste(_) | Input::Context { .. } => {
                     self.shown = None;
@@ -289,6 +295,23 @@ mod tests {
         assert!(rest.is_empty());
         assert_eq!(done.unwrap().text(14, symbol), "second");
         assert!(panels.shown.is_some());
+    }
+
+    #[test]
+    fn ctrl_shift_c_copies_what_is_shown_and_leaves_it_shown() {
+        let mut pane = Selecting::default();
+        let (rest, done) = pane.filter(vec![Input::Copy], true);
+        assert!(matches!(rest.as_slice(), [Input::Copy]));
+        assert!(done.is_none());
+
+        pane.shown = Some(Selection {
+            anchor: (0, 0),
+            head: (4, 0),
+        });
+        let (rest, done) = pane.filter(vec![Input::Copy], true);
+        assert!(rest.is_empty());
+        assert_eq!(done.unwrap().text(14, symbol), "hello");
+        assert!(pane.shown.is_some());
     }
 
     #[test]

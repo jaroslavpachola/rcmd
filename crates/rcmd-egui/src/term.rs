@@ -226,7 +226,8 @@ impl TerminalPane {
                     MouseEventKind::ScrollDown => self.scroll(false, WHEEL_LINES),
                     _ => {}
                 },
-                Input::Mouse(_) | Input::Context { .. } => {}
+                // the window has dealt with the last two
+                Input::Mouse(_) | Input::Context { .. } | Input::Copy | Input::AskPaste => {}
             }
         }
         match bytes.iter().position(|&b| b == CTRL_O) {
