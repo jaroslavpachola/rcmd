@@ -2189,7 +2189,9 @@ def test_diskusage():
     check("diskusage: the biggest has the whole bar", "[##########]" in names[0] if names else False,
           "\n".join(names))
     s.send(b"\x1bx", wait=STEP)
-    s.send(b"disk-usage\r", wait=STEP * 2)
+    s.send(b"disk-usage\r")
+    wait_until(s, lambda: "Command palette" not in s.screen()
+               and any("Modify time" in l[:COLS // 2] for l in s.screen().split("\n")))
     left = [line[:COLS // 2] for line in s.screen().split("\n")]
     names = [l for l in left if ("zzz-big" in l or "aaa-small" in l) and "bytes in" not in l]
     check("diskusage: off, the order it replaced is back",
