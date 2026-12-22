@@ -43,11 +43,12 @@ pub struct Config {
     pub listing_format: String,
     /// Auto-reload panels when their directory changes on disk.
     pub watch: bool,
-    /// Start the *other* panel where it was when rcmd last closed, as
-    /// mc does from panels.ini. The active panel always starts where
-    /// the shell is, and a directory given on the command line always
-    /// wins.
+    /// Start the right panel where it was when rcmd last closed. A
+    /// directory given on the command line always wins.
     pub restore_other_dir: bool,
+    /// The same for the left panel, which otherwise starts where the
+    /// shell is.
+    pub restore_left_dir: bool,
     /// Mouse support (click, double-click, wheel). Additive only -
     /// hold Shift to select terminal text while it is on.
     pub mouse: bool,
@@ -669,6 +670,7 @@ impl Default for Config {
             listing_format: crate::format::DEFAULT.into(),
             watch: true,
             restore_other_dir: true,
+            restore_left_dir: false,
             mouse: true,
             git: false,
             editor: "internal".into(),

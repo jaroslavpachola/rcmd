@@ -1662,6 +1662,123 @@ def test_restore_other_dir():
     check("restore: an argument beats the saved directory",
           away not in s.screen(), s.screen())
     s.quit()
+
+    # quit from the right panel: each directory is kept for its own side
+    s = Session(play, home, args=(play, away))
+    s.send(b"\t", wait=STEP)
+    s.quit()
+    s = Session(root, home)
+    check("restore: the right panel's directory stays on the right",
+          away in s.screen(), s.screen())
+    s.quit()
+
+    # and the left one comes back too when asked
+    s = Session(play, home, args=(away, play))
+    s.quit()
+    cfg = os.path.join(home, ".config", "rcmd", "config.toml")
+    text = open(cfg).read()
+    open(cfg, "w").write("restore_left_dir = true\n" + text)
+    s = Session(root, home)
+    check("restore: the left panel comes back when set to",
+          away in s.screen(), s.screen())
+    s.quit()
+    shutil.rmtree(root)
+
+
+def ended_by(s, timeout=10):
+    """The signal rcmd died of, 0 for an exit of its own, None if it is
+    still there after `timeout` (it is killed then)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        pid, status = os.waitpid(s.pid, os.WNOHANG)
+        if pid:
+            return os.WTERMSIG(status) if os.WIFSIGNALED(status) else 0
+        time.sleep(0.05)
+    os.kill(s.pid, signal.SIGKILL)
+    os.waitpid(s.pid, 0)
+    return None
+
+
+def test_termination_saves_the_session():
+    """SIGTERM, SIGHUP and a closed terminal end rcmd as F10 does: the
+    state is saved, -P written, the terminal put back - at the panels,
+    on the shell's screen and while a command runs."""
+    def state_of(home):
+        path = os.path.join(home, ".local", "state", "rcmd", "state.toml")
+        return open(path).read() if os.path.exists(path) else ""
+
+    for how in ("term", "hup", "close"):
+        root, play, home = sandbox()
+        away = os.path.join(play, "away")
+        os.makedirs(away)
+        pwd = os.path.join(root, "pwd")
+        s = Session(play, home, args=("-P", pwd, play, away))
+        s.buf = b""
+        if how == "close":
+            os.close(s.fd)
+        else:
+            os.kill(s.pid, signal.SIGTERM if how == "term" else signal.SIGHUP)
+            s.drain(STEP * 4, settle=0)
+        died = ended_by(s)
+        want = signal.SIGTERM if how == "term" else signal.SIGHUP
+        check(f"end {how}: rcmd dies of the signal", died == want, str(died))
+        check(f"end {how}: the state is saved", away in state_of(home), state_of(home))
+        check(f"end {how}: -P is written",
+              os.path.exists(pwd) and open(pwd).read() == play)
+        if how != "close":
+            check(f"end {how}: the alternate screen is left", b"\x1b[?1049l" in s.buf)
+            os.close(s.fd)
+        shutil.rmtree(root)
+
+    # a command has the terminal: it is hung up on, and rcmd leaves too,
+    # even when the command does not listen
+    for how, cmd in (("a command", "echo up; sleep 60"),
+                     ("a deaf command", "trap '' HUP TERM; echo up; sleep 6; sleep 6")):
+        root, play, home = sandbox()
+        away = os.path.join(play, "away")
+        os.makedirs(away)
+        s = Session(play, home, args=(play, away))
+        s.buf = b""
+        s.send(cmd.encode() + b"\r")
+        deadline = time.time() + 10
+        while b"\nup" not in s.buf and time.time() < deadline:
+            s.drain(STEP)
+        os.kill(s.pid, signal.SIGTERM)
+        s.drain(STEP * 4, settle=0)
+        died = ended_by(s, timeout=8)
+        check(f"end under {how}: rcmd dies of the signal", died == signal.SIGTERM, str(died))
+        check(f"end under {how}: the state is saved", away in state_of(home), state_of(home))
+        os.close(s.fd)
+        shutil.rmtree(root)
+
+    # ...and at "Press Enter", with no subshell to run the command in
+    root, play, home = sandbox()
+    away = os.path.join(play, "away")
+    os.makedirs(away)
+    s = Session(play, home, args=(play, away), subshell=False)
+    s.send(b"true\r")
+    deadline = time.time() + 10
+    while b"Press Enter" not in s.buf and time.time() < deadline:
+        s.drain(STEP)
+    os.kill(s.pid, signal.SIGTERM)
+    s.drain(STEP * 4, settle=0)
+    died = ended_by(s)
+    check("end at Press Enter: rcmd dies of the signal", died == signal.SIGTERM, str(died))
+    check("end at Press Enter: the state is saved", away in state_of(home))
+    os.close(s.fd)
+    shutil.rmtree(root)
+
+    # nohup's ignored hangup stays ignored
+    root, play, home = sandbox()
+    s = Session(play, home, exec_argv=["/bin/sh", "-c", "trap '' HUP; exec rcmd"])
+    os.kill(s.pid, signal.SIGHUP)
+    s.drain(STEP * 4, settle=0)
+    check("end: an ignored hangup stays ignored", os.waitpid(s.pid, os.WNOHANG)[0] == 0)
+    # ...but with its terminal gone there is nobody to stay for: it used
+    # to spin on reading it
+    os.close(s.fd)
+    died = ended_by(s)
+    check("end: rcmd leaves a terminal that has closed", died == 0, str(died))
     shutil.rmtree(root)
 
 
@@ -9281,6 +9398,7 @@ TESTS = [
         test_selectsize,
         test_visits,
         test_restore_other_dir,
+        test_termination_saves_the_session,
         test_ftp,
         test_ftp_failed_transfer_keeps_the_source,
         test_connections,

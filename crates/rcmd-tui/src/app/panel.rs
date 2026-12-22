@@ -600,6 +600,7 @@ impl App {
                 values[Opt::Mouse as usize] = cfg.mouse;
                 values[Opt::Watch as usize] = cfg.watch;
                 values[Opt::RestoreOtherDir as usize] = cfg.restore_other_dir;
+                values[Opt::RestoreLeftDir as usize] = cfg.restore_left_dir;
                 values[Opt::Git as usize] = cfg.git;
                 values[Opt::ConfirmDelete as usize] = cfg.confirm_delete;
                 values[Opt::ConfirmOverwrite as usize] = cfg.confirm_overwrite;

@@ -1,5 +1,26 @@
 # Changelog
 
+## 4.78.0 - 2026-12-22
+
+- **Closing the terminal window no longer loses the session.** When
+  rcmd was ended by a closed terminal, a logout or a plain `kill`,
+  nothing was saved: the panels' directories and sort orders, the
+  command history and the visited directories were as the last F10 had
+  left them, and a remote file saved in the editor was not uploaded.
+  Now it leaves as F10 does, without asking: the state is saved, the
+  `-P` file written, edits uploaded and the terminal put back, also
+  from the Ctrl+O shell and while a command runs. Running copies are
+  cancelled and unsaved text in an editor is still lost. rcmd-egui does
+  the same. Under `nohup`, a closed terminal left rcmd running at full
+  CPU; it ends now.
+- **Each panel's directory comes back on its own side.** After quitting
+  from the right panel, the left panel's directory came back on the
+  right and the right one's was forgotten. The right panel now starts
+  where the right panel was. The left one still starts where your shell
+  is; `restore_left_dir = true`, or "Left panel starts where it last
+  was" in the options, brings it back too. `rcedit`, `rcview` and
+  `rcdiff` leave the remembered directories alone.
+
 ## 4.77.1 - 2026-12-18
 
 - **With a plain sh, a line of several commands is waited for to its

@@ -76,3 +76,69 @@ pub fn set_mouse_capture(on: bool) {
         ratatui::crossterm::execute!(out, DisableMouseCapture)
     };
 }
+
+/// The terminal the keys come from: stdin, or `/dev/tty` when stdin is
+/// something else (`cmd | rcview -`) - crossterm's own rule.
+pub(super) struct Tty(Option<std::fs::File>);
+
+/// What a wait on the terminal ended with.
+enum TtyWait {
+    /// Input, a signal, or the time was up.
+    Look,
+    /// The terminal has closed.
+    Gone,
+    /// This system cannot poll it (macOS's `/dev/tty`).
+    Unknown,
+}
+
+impl Tty {
+    pub(super) fn open() -> Tty {
+        use std::io::IsTerminal as _;
+        Tty(match std::io::stdin().is_terminal() {
+            true => None,
+            false => std::fs::File::open("/dev/tty").ok(),
+        })
+    }
+
+    /// The next event, waiting up to `timeout` for it. A terminal that
+    /// has closed is an error, and is looked for before crossterm is
+    /// asked: its read loop takes the end of the terminal for "try
+    /// again" and never comes back.
+    pub(super) fn next_event(&self, timeout: Duration) -> std::io::Result<Option<event::Event>> {
+        // what crossterm has read already does not show on the terminal
+        for wait in [Duration::ZERO, timeout] {
+            let ready = match self.wait(wait) {
+                TtyWait::Look => event::poll(Duration::ZERO)?,
+                TtyWait::Unknown => event::poll(wait)?,
+                TtyWait::Gone => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "the terminal has closed",
+                    ));
+                }
+            };
+            if ready {
+                return event::read().map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    fn wait(&self, timeout: Duration) -> TtyWait {
+        let mut fd = libc::pollfd {
+            fd: self
+                .0
+                .as_ref()
+                .map_or(libc::STDIN_FILENO, std::os::fd::AsRawFd::as_raw_fd),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll reads and writes the one pollfd `fd` is
+        let rc = unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as libc::c_int) };
+        match rc > 0 {
+            true if fd.revents & libc::POLLNVAL != 0 => TtyWait::Unknown,
+            true if fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 => TtyWait::Gone,
+            _ => TtyWait::Look,
+        }
+    }
+}

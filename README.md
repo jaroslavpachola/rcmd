@@ -134,9 +134,10 @@ rc                                            # rcmd, and cd where it ended
 ```
 
 Both are the same idea: rcmd writes its last active directory to a file
-on exit (`-P`), the function reads it and `cd`s there. A run that ends
-in a crash, or in a directory that has since gone away, leaves the shell
-exactly where it was.
+on exit (`-P`), the function reads it and `cd`s there. Being closed with
+its terminal or ended by a `kill` is an exit too, and saves the state as
+F10 does. A run that ends in a crash, or in a directory that has since
+gone away, leaves the shell exactly where it was.
 
 ## In a window
 
@@ -1325,7 +1326,9 @@ lynx = false        # Left/Right = parent/enter; in the options form
 quick_search_anywhere = false  # C-s matches anywhere in a name, not
                     # only its start as mc's does; in the options form
 watch = true        # auto-reload panels on external changes
-restore_other_dir = true  # the other panel starts where it was left
+restore_other_dir = true  # the right panel starts where it last was
+restore_left_dir = false  # so does the left one, instead of where the
+                    # shell is; both are in the options form
 mouse = true        # click/double-click/wheel support
 git = false         # git status column + branch in panel titles (off by
                     # default since 4.10: it is a column on every row)

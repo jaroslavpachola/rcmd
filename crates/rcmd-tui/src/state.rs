@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use std::path::Path;
 
+use crate::app::Side;
 use crate::config::{Config, HotEntry};
 
 /// Every field optional: `None` = "rcmd never changed this", so the
@@ -134,12 +135,17 @@ pub struct State {
     pub restore_other_dir: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quick_search_anywhere: Option<bool>,
-    /// Where the *other* panel was when rcmd last closed. The active
-    /// panel starts where the shell is, as mc's does; this is the one
-    /// mc keeps in panels.ini, and it is what makes the second panel
-    /// worth something on the first keystroke.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_left_dir: Option<bool>,
+    /// Where the panel that was not active was when rcmd last closed.
+    /// Read only when there is no `panel_dirs`, and still written, for
+    /// an older rcmd reading the same file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other_dir: Option<String>,
+    /// Where each panel was when rcmd last closed, left then right;
+    /// empty = nowhere known. See [`State::panel_dir`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panel_dirs: Vec<String>,
     /// Files opened in the viewer or the editor, newest last. Far
     /// keeps this on Alt+F11 and it is the one history you want right
     /// after closing a screen.
@@ -169,6 +175,18 @@ pub struct State {
     /// mc's "save file position".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edit_positions: Vec<EditPosition>,
+}
+
+impl State {
+    /// Where the panel on `side` was left, if that is still a directory.
+    pub fn panel_dir(&self, side: Side) -> Option<PathBuf> {
+        let dir = match (self.panel_dirs.get(side.index()), side) {
+            (Some(dir), _) => Some(dir),
+            (None, Side::Right) => self.other_dir.as_ref(),
+            (None, Side::Left) => None,
+        };
+        dir.map(PathBuf::from).filter(|dir| dir.is_dir())
+    }
 }
 
 /// One file's place in the editor.
@@ -464,12 +482,16 @@ pub fn save_session(app: &crate::app::App) -> Result<()> {
     // the visit log is merged rather than written: another instance has
     // been going places too, and its counts are as real as ours
     let visits: Vec<Visit> = app.visit_log().to_vec();
-    // where the panel that is not active ended up, for the next start.
-    // Only a local directory: reconnecting an sftp:// panel unasked, at
-    // startup, is not a favour
-    let other = &app.panels[app.active.other()];
-    let other_dir = (other.is_local() && other.archive.is_none())
-        .then(|| other.local_cwd().display().to_string());
+    // where the panels ended up, for the next start. Only a local
+    // directory: reconnecting an sftp:// panel unasked, at startup, is
+    // not a favour. An editor on its own has no panels to speak for
+    let dir_of = |side: Side| {
+        let panel = &app.panels[side];
+        (!app.is_standalone() && panel.is_local() && panel.archive.is_none())
+            .then(|| panel.local_cwd().display().to_string())
+    };
+    let dirs = Side::BOTH.map(dir_of);
+    let other_dir = dir_of(app.active.other());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -484,6 +506,15 @@ pub fn save_session(app: &crate::app::App) -> Result<()> {
         s.cmd_history = history;
         if let Some(dir) = other_dir {
             s.other_dir = Some(dir);
+        }
+        // a side with nothing to say keeps what it said before
+        for (side, dir) in dirs.into_iter().enumerate() {
+            if let Some(dir) = dir {
+                if s.panel_dirs.len() <= side {
+                    s.panel_dirs.resize(side + 1, String::new());
+                }
+                s.panel_dirs[side] = dir;
+            }
         }
         for visit in &visits {
             match s.visits.iter().any(|v| v.path == visit.path) {
@@ -519,6 +550,7 @@ pub fn apply(state: &State, config: &mut Config) {
         mouse,
         watch,
         restore_other_dir,
+        restore_left_dir,
         quick_search_anywhere,
         git,
         subshell,

@@ -4,7 +4,7 @@
 4.72.0, after PLAN10 closed: four independent read-throughs (the core,
 the application layer, the drawing/editor/window, the shell
 integration), the worst of each checked again by hand.
-Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7), D2.8 (4.75.8), D2.16 (4.75.9), D2.2 (4.75.10), D2.10 (4.75.11), D2.9 (4.75.12); D7.7 (4.76.0), D7.8 (4.76.1); D2.19 (4.76.2); D7.9 (4.76.3), D7.10 (4.77.0); D2.20 and D2.21 (4.77.1).
+Built: D1.1 (4.72.1), D1.2 (4.72.2), D1.3 (4.72.3), D1.6 (4.72.4), D7.1 (4.72.5), D7.2 (4.73.0), D7.3 (4.73.1), D7.4 (4.73.2), D7.5 (4.74.0), D1.14 (4.74.1), D1.10 (4.74.2), D7.6 (4.74.3), D1.4 (4.74.4), D1.5 (4.74.5), D1.7 (4.74.6), D1.8 (4.74.7), D1.9 (4.74.8), D1.11 (4.74.9), D1.12 (4.74.10), D1.13 (4.74.11), D1.15 (4.74.12), D1.16 (4.74.13), D1.17 (4.74.14), D1.18 (4.74.15), D1.19 (4.74.16), D1.20 (4.74.17) - D1 done; D2.3 (4.75.0), D2.11 (4.75.1), D2.5 (4.75.2), D2.7 (4.75.3), D2.6 and D2.14 (4.75.4), D2.13 (4.75.5), D2.12 (4.75.6), D2.4 (4.75.7), D2.8 (4.75.8), D2.16 (4.75.9), D2.2 (4.75.10), D2.10 (4.75.11), D2.9 (4.75.12); D7.7 (4.76.0), D7.8 (4.76.1); D2.19 (4.76.2); D7.9 (4.76.3), D7.10 (4.77.0); D2.20 and D2.21 (4.77.1); D2.22 and D4.12 (4.78.0).
 **Baseline:** 4.72.0 (tag v4.72.0).
 
 No features. PLAN10 made the code say what it means; this one is about
@@ -478,6 +478,23 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   the gap too rarely to fail on demand. A builtin that runs silently in
   sh itself (a long `while` loop) still looks idle.
 
+- **D2.22 a signal ends rcmd with nothing saved** [run; added
+  2026-12-22, asked for by the user] - DONE (2026-12-22, 4.78.0).
+  SIGTERM and SIGHUP had their default action: no state, no `-P` file,
+  no upload of a remote edit, the terminal left in rcmd's modes.
+  `signals.rs` notes the signal; the panels' loop, the subshell session,
+  a running command and "Press Enter" look at it on every pass, the
+  window in `logic`, which a hidden window runs too. The way out saves
+  first, uploads after, prints nothing with a macro that panics on a
+  closed terminal, and ends by the same signal. A running command is
+  hung up on and left after a second if it does not listen. crossterm's
+  read loop never returns once the terminal has closed, so `Tty` looks
+  for the hangup before asking it; and a thread ends the process if no
+  loop has noticed the signal in five seconds. An ignored SIGHUP stays
+  ignored. Left as they are: unsaved editor text is lost, running jobs
+  are cancelled and not waited for. Tests: e2e, each way and place on
+  the old code first (the state was not saved in any).
+
 ### D3 - text on the screen
 
 - **D3.1 pick lists panic below 24 columns** [run]. ui/dialogs.rs:94,
@@ -588,6 +605,16 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   app/panel.rs:2447, keymap.rs:110: C-x, Tab, Enter, Home/End, PgUp/Dn,
   Backspace are handled before the keymap; a binding on them is taken
   without a word and never fires. Warn.
+
+- **D4.12 a panel's directory comes back on the other side** [run;
+  added 2026-12-22, asked for by the user] - DONE (2026-12-22, 4.78.0).
+  The state kept one directory, of the panel that was not active, and
+  the right panel always took it. `panel_dirs` keeps both by side
+  (`other_dir` is still written, for an older rcmd, and read where there
+  is no `panel_dirs`); `restore_left_dir`, off by default, brings the
+  left one back as well. A remote panel or one in an archive leaves its
+  side's entry as it was, and an editor, viewer or diff on its own
+  writes none. Tests: a unit test and e2e, failing on the old code.
 
 ### D5 - blocking and memory
 

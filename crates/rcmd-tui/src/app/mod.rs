@@ -40,7 +40,7 @@ use rcmd_core::view::{FileView, Search, SearchKind};
 use crate::config::{Config, HotEntry, UserCommand};
 use crate::keymap::Keymap;
 use crate::subshell::Subshell;
-use crate::{config, git, keymap, state, ui};
+use crate::{config, git, keymap, signals, state, ui};
 
 /// How long an idle rcmd goes without repainting: long enough that the
 /// terminal is left alone, short enough that a state change nobody
@@ -187,6 +187,7 @@ pub use jobs::*;
 pub use macros::{Expanded, Macros, expand_template, names_other_panel};
 pub use menus::*;
 pub use side::Side;
+use term::Tty;
 pub use term::*;
 pub use viewer::*;
 use viewer::{viewer_scroll, viewer_search};
@@ -897,19 +898,22 @@ impl App {
                 None => Ok(cwd.clone()),
             }
         };
-        let left_dir = dir_at(0)?;
-        // With no second directory named, the right panel picks up
-        // where it was left - mc's panels.ini rule. A directory that
-        // has since gone away is no reason to refuse to start.
+        // A panel no directory was named for can pick up where it was
+        // left: the right one does, the left one when asked - it is the
+        // one that starts where the shell is. A directory that has since
+        // gone away is no reason to refuse to start.
+        let left_dir = match config.restore_left_dir && dirs.is_empty() && startup.is_panels() {
+            true => saved.panel_dir(Side::Left),
+            false => None,
+        };
+        let left_dir = left_dir.map_or_else(|| dir_at(0), Ok)?;
         let right_dir = if dirs.len() > 1 {
             dir_at(1)?
         } else {
             config
                 .restore_other_dir
-                .then(|| saved.other_dir.clone())
+                .then(|| saved.panel_dir(Side::Right))
                 .flatten()
-                .map(PathBuf::from)
-                .filter(|dir| dir.is_dir())
                 .unwrap_or_else(|| left_dir.clone())
         };
         let mut left = Panel::new(left_dir.clone())
@@ -1162,6 +1166,12 @@ impl App {
         self.esc_at.is_some() || SOURCES.iter().any(|(_, going)| going(self))
     }
 
+    /// Brought up on an editor, a viewer or a diff, with no panels
+    /// underneath it.
+    pub fn is_standalone(&self) -> bool {
+        self.standalone
+    }
+
     /// The session is over: quit was asked for, or the last screen of a
     /// standalone editor/viewer/diff closed with nothing underneath it.
     pub fn exiting(&self) -> bool {
@@ -1405,7 +1415,8 @@ impl App {
 
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let mut last_frame = Instant::now();
-        while !self.exiting() {
+        let tty = Tty::open();
+        while !self.exiting() && !signals::ended() {
             let busy = self.tick();
             if self.frame_due(busy, last_frame) {
                 if self.take_repaint() {
@@ -1417,11 +1428,11 @@ impl App {
                 self.dirty = false;
                 last_frame = Instant::now();
             }
-            if event::poll(App::poll_interval(busy))? {
+            if let Some(event) = tty.next_event(App::poll_interval(busy))? {
                 // whatever the event turns out to be, the screen may
                 // answer it
                 self.dirty = true;
-                match event::read()? {
+                match event {
                     Event::Key(key) if key.kind == KeyEventKind::Press => self.on_key(key),
                     Event::Paste(text) => self.on_paste(&text),
                     Event::Mouse(mouse) => self.on_mouse(mouse),
@@ -2311,6 +2322,71 @@ mod tests {
         assert!(warning.is_none(), "{warning:?}");
         assert_eq!(saved.cmd_history, ["echo kept"]);
         assert_eq!(app.load_state().cmd_history, ["echo kept"]);
+    }
+
+    /// Each panel's directory is kept for its own side, whichever was
+    /// active: quit from the right one, and the left one's directory
+    /// used to come back on the right.
+    #[test]
+    fn each_panel_comes_back_on_its_own_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let (left, right) = (root.join("left"), root.join("right"));
+        std::fs::create_dir(&left).unwrap();
+        std::fs::create_dir(&right).unwrap();
+        let start = |dirs: &[PathBuf], restore_left_dir: bool, startup: &Startup| {
+            let files = AppFiles {
+                state: Some(root.join("state.toml")),
+                config: None,
+            };
+            let config = Config {
+                subshell: false,
+                restore_left_dir,
+                ..Config::default()
+            };
+            App::new_in(dirs, config, Vec::new(), startup, files).unwrap()
+        };
+        let cwds = |app: &App| (app.panels[0].cwd.clone(), app.panels[1].cwd.clone());
+        let here = std::env::current_dir().unwrap();
+
+        let mut app = start(&[left.clone(), right.clone()], false, &Startup::Panels);
+        app.active = Side::Right;
+        crate::state::save_session(&app).unwrap();
+        assert_eq!(
+            cwds(&start(&[], false, &Startup::Panels)),
+            (here.clone(), right.clone())
+        );
+        assert_eq!(
+            cwds(&start(&[], true, &Startup::Panels)),
+            (left.clone(), right.clone())
+        );
+        // a directory named on the command line wins
+        assert_eq!(
+            cwds(&start(std::slice::from_ref(&root), true, &Startup::Panels)),
+            (root.clone(), right.clone())
+        );
+
+        // an editor on its own has no panels to remember
+        let edit = Startup::Edit(vec![root.join("notes.txt")]);
+        let app = start(&[], true, &edit);
+        assert_eq!(app.panels[0].cwd, root, "the file's directory");
+        crate::state::save_session(&app).unwrap();
+        assert_eq!(
+            cwds(&start(&[], true, &Startup::Panels)),
+            (left.clone(), right.clone())
+        );
+
+        // a directory that has gone is passed over
+        std::fs::remove_dir(&left).unwrap();
+        assert_eq!(cwds(&start(&[], true, &Startup::Panels)), (here, right));
+
+        // a state file from before the sides were kept
+        std::fs::write(
+            root.join("state.toml"),
+            format!("other_dir = {:?}\n", root.display().to_string()),
+        )
+        .unwrap();
+        assert_eq!(start(&[], true, &Startup::Panels).panels[1].cwd, root);
     }
 
     /// Every setting must have a row, or it exists in the config and in

@@ -1,9 +1,10 @@
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
 use rcmd_tui::app::Startup;
-use rcmd_tui::{app, config, mcimport, remote, state};
+use rcmd_tui::{app, config, mcimport, remote, signals, state};
 
 struct Args {
     printwd: Option<PathBuf>,
@@ -81,6 +82,7 @@ fn main() -> Result<()> {
     }
     let mouse = cfg.mouse;
     let title = cfg.terminal_title;
+    signals::install();
     let mut terminal = ratatui::init();
     // ratatui's panic hook leaves raw mode and the alternate screen; the
     // modes turned on below are ours to turn off, or a panic hands the
@@ -107,11 +109,20 @@ fn main() -> Result<()> {
     // after run(): the App, and the subshell in it, are gone by now
     rcmd_tui::scratch::cleanup();
     release_terminal(title);
-    ratatui::restore();
+    // not ratatui::restore(): that prints its failure, and printing to a
+    // terminal that has closed is a panic
+    let _ = ratatui::try_restore();
     for note in notes {
-        eprintln!("rcmd: {note}");
+        say(&note);
     }
+    signals::pass_on();
     result
+}
+
+/// A line on stderr - which may be a terminal that has closed, where
+/// `eprintln!` would panic.
+fn say(note: &str) {
+    let _ = writeln!(std::io::stderr(), "rcmd: {note}");
 }
 
 /// Turn off what main turned on, and put the title back.
@@ -121,9 +132,13 @@ fn release_terminal(title: bool) {
     app::set_mouse_capture(false);
     app::set_bracketed_paste(false);
     app::set_keyboard_protocol(false);
+    // not print!, which panics when the terminal has closed; flushed,
+    // as a process that ends by a signal flushes nothing
+    let mut out = std::io::stdout();
     if title {
-        print!("\x1b[23;0t");
+        let _ = out.write_all(b"\x1b[23;0t");
     }
+    let _ = out.flush();
 }
 
 fn run(
@@ -139,19 +154,21 @@ fn run(
         app.status = Some(format!(" {warning} "));
     }
     let result = app.run(terminal);
-    // a way out that skipped quit_now (an error, a lost terminal) still
-    // owes the servers their edits
-    app.finish_remote_edits();
-    notes.extend(app.take_exit_notes());
-
+    // before the uploads below: whoever sent a SIGTERM may not wait for
+    // a slow server
     if let Err(err) = state::save_session(&app) {
-        eprintln!("rcmd: could not save state: {err}");
+        notes.push(format!("could not save state: {err}"));
     }
 
     if let Some(path) = &args.printwd {
         let cwd = &app.panels[app.active].cwd;
         let _ = std::fs::write(path, cwd.as_os_str().as_encoded_bytes());
     }
+
+    // a way out that skipped quit_now (an error, a lost terminal, a
+    // signal) still owes the servers their edits
+    app.finish_remote_edits();
+    notes.extend(app.take_exit_notes());
     result
 }
 

@@ -1,3 +1,5 @@
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+
 use super::*;
 
 impl App {
@@ -60,11 +62,34 @@ impl App {
                 // SAFETY: setpgid takes any pid; idempotent with pre_exec's
                 unsafe { libc::setpgid(pid, pid) };
                 give_terminal_to(pid);
+                let statuses = watch_child(pid);
+                let mut hung_up = None;
                 loop {
-                    let mut status: libc::c_int = 0;
-                    // SAFETY: `status` is the int waitpid writes
-                    let rc = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
-                    if rc < 0 {
+                    let status = match statuses.recv_timeout(SIGNAL_POLL) {
+                        Ok(status) => status,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                        // told to end: the command is hung up on, as a
+                        // closing terminal would, and not waited for long
+                        Err(RecvTimeoutError::Timeout) if signals::ended() => {
+                            let since = *hung_up.get_or_insert_with(|| {
+                                for signal in [libc::SIGHUP, libc::SIGCONT] {
+                                    // SAFETY: kill takes any pid; -pid is the group
+                                    unsafe { libc::kill(-pid, signal) };
+                                }
+                                Instant::now()
+                            });
+                            if since.elapsed() > COMMAND_GRACE {
+                                break;
+                            }
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Timeout) => continue,
+                    };
+                    if signals::ended() {
+                        // nothing to say, and maybe no terminal to say it on
+                        if libc::WIFSTOPPED(status) {
+                            continue;
+                        }
                         break;
                     }
                     if libc::WIFSTOPPED(status) {
@@ -93,14 +118,20 @@ impl App {
         if let Some(modes) = &saved_modes {
             set_terminal_modes(libc::STDIN_FILENO, modes);
         }
-        if matches!(exec, Exec::Command(_)) {
+        if matches!(exec, Exec::Command(_)) && !signals::ended() {
             print!("Press Enter to return to rcmd...");
             let _ = std::io::stdout().flush();
-            let mut sink = String::new();
-            let _ = std::io::stdin().read_line(&mut sink);
+            if wait_for_input() {
+                let mut sink = String::new();
+                let _ = std::io::stdin().read_line(&mut sink);
+            }
         }
         for (signal, old) in JOB_SIGNALS.into_iter().zip(old) {
             restore_disposition(signal, &old);
+        }
+        if signals::ended() {
+            // the terminal is as main would leave it, or gone
+            return Ok(());
         }
         reenter_terminal()?;
         if self.config.mouse {
@@ -392,6 +423,12 @@ impl App {
         let mut size = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
         self.resize_subshell(size.0, size.1); // no-op unless it drifted
         loop {
+            if signals::ended() {
+                // the panels are not coming back, and the terminal may
+                // be gone: only what the session leaves behind is kept
+                self.end_subshell();
+                return Ok(());
+            }
             match self.step_subshell(&mut session) {
                 SubshellStep::Output(bytes) => {
                     out.write_all(&bytes)?;
@@ -437,6 +474,12 @@ impl App {
                     self.feed_subshell(keys);
                 }
             }
+            if fds[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+                // closed, and no SIGHUP came of it (nohup): the panels'
+                // loop finds the same and ends the session
+                self.end_subshell();
+                return Ok(());
+            }
             let now = ratatui::crossterm::terminal::size().unwrap_or(size);
             if now != size {
                 size = now;
@@ -462,6 +505,49 @@ impl App {
 /// for it: a cold-start compinit can take a long while, and the user
 /// watches the shell boot and can Ctrl+O out.
 const START_WAIT: Duration = Duration::from_secs(30);
+
+/// How often a wait for something else looks whether rcmd was told to end.
+const SIGNAL_POLL: Duration = Duration::from_millis(100);
+
+/// How long a command hung up on has to end before rcmd leaves it.
+const COMMAND_GRACE: Duration = Duration::from_secs(1);
+
+/// Wait for `pid` on a thread of its own and send on every status it
+/// reports, until the one it ends with: `waitpid` has no timeout, and
+/// the caller has a signal to look out for as well.
+fn watch_child(pid: libc::pid_t) -> Receiver<libc::c_int> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        loop {
+            let mut status: libc::c_int = 0;
+            // SAFETY: `status` is the int waitpid writes
+            let rc = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
+            if rc < 0 || tx.send(status).is_err() || !libc::WIFSTOPPED(status) {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// Wait until stdin has something to read, its end included; false when
+/// rcmd was told to end first.
+fn wait_for_input() -> bool {
+    loop {
+        if signals::ended() {
+            return false;
+        }
+        let mut fd = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll reads and writes the one pollfd `fd` is
+        if unsafe { libc::poll(&mut fd, 1, SIGNAL_POLL.as_millis() as libc::c_int) } > 0 {
+            return true;
+        }
+    }
+}
 
 /// The terminal's job-control signals rcmd ignores while a command it
 /// runs has the terminal: Ctrl+C and Ctrl+Z are the command's, and

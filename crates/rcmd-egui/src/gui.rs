@@ -10,13 +10,14 @@
 //! `request_repaint_after`, so an idle window sleeps exactly as an idle
 //! terminal does.
 
+use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, FontId, Popup, Vec2};
 use ratatui::Terminal;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rcmd_tui::app::{App, Exec};
-use rcmd_tui::{state, ui};
+use rcmd_tui::{signals, state, ui};
 
 use crate::dialog::{FontDialog, Verdict};
 use crate::exec;
@@ -394,14 +395,19 @@ impl Gui {
             return;
         }
         self.saved = true;
+        // stderr may be a terminal that has closed, where eprintln!
+        // would panic
+        let mut stderr = std::io::stderr();
+        self.app.cancel_background();
+        // before the uploads: whoever sent a SIGTERM may not wait for a
+        // slow server
+        if let Err(err) = state::save_session(&self.app) {
+            let _ = writeln!(stderr, "rcmd-egui: could not save state: {err}");
+        }
         // closing the window skips quit_now: the edits still go up
         self.app.finish_remote_edits();
         for note in self.app.take_exit_notes() {
-            eprintln!("rcmd-egui: {note}");
-        }
-        self.app.cancel_background();
-        if let Err(err) = state::save_session(&self.app) {
-            eprintln!("rcmd-egui: could not save state: {err}");
+            let _ = writeln!(stderr, "rcmd-egui: {note}");
         }
     }
 }
@@ -419,6 +425,19 @@ impl eframe::App for Gui {
             bg.b() as f32 / 255.0,
             1.0,
         ]
+    }
+
+    /// Told to end by a signal: leave as F10 does, but unasked. Here
+    /// rather than in `ui`, which a hidden window does not run - and
+    /// which returns early while the shell has the window.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if signals::ended() {
+            self.save_once();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        // hidden, nothing else asks for the next look
+        ctx.request_repaint_after(App::poll_interval(false));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

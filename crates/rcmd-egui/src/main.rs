@@ -105,6 +105,7 @@ fn main() -> Result<()> {
         persist_window: true,
         ..Default::default()
     };
+    rcmd_tui::signals::install();
     let result = eframe::run_native(
         "rcmd-egui",
         options,
@@ -119,6 +120,7 @@ fn main() -> Result<()> {
         }),
     );
     rcmd_tui::scratch::cleanup();
+    rcmd_tui::signals::pass_on();
     result.map_err(|err| anyhow::anyhow!("{err}"))
 }
 

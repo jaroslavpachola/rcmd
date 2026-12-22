@@ -2014,6 +2014,7 @@ impl App {
         self.config.show_cmdline = d.get(Opt::CommandLine);
         self.config.show_keybar = d.get(Opt::KeyBar);
         self.config.restore_other_dir = d.get(Opt::RestoreOtherDir);
+        self.config.restore_left_dir = d.get(Opt::RestoreLeftDir);
         self.config.quick_search_anywhere = d.get(Opt::QuickSearchAnywhere);
         self.config.confirm_delete = d.get(Opt::ConfirmDelete);
         self.config.confirm_overwrite = d.get(Opt::ConfirmOverwrite);
@@ -2056,6 +2057,7 @@ impl App {
                 mouse,
                 watch,
                 restore_other_dir,
+                restore_left_dir,
                 quick_search_anywhere,
                 git,
                 subshell,
