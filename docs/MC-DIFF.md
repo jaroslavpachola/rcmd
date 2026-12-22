@@ -84,6 +84,8 @@ stands, mc's variant added alongside · `Adopt`: parity work, PLAN4 ·
 | "Recent directories" merged into the hotlist | Keep | rcmd-only |
 | Bare `cd` → home; `cd`/`cd ~` on a remote panel drops back to local | Keep | documented rule |
 | No `cd -`, no CDPATH, no `M-a` | Adopt | cheap; `M-a` aliases `C-x p` |
+| In a listing of several columns, Left/Right move the cursor on the command line when it has text (mc: always a column) | Keep | compared with mc 4.8.33's `panel.c`; nobody has asked for mc's way |
+| Backspace on an empty command line goes to the parent directory (mc: nothing) | Keep | the same |
 
 ## 5. Marking, filtering, finding
 

@@ -35,6 +35,19 @@ The e2e suite runs its tests in parallel, each in a process of its own
 after a fixed wait fails now and then under that load: wait for the
 text with `wait_for(s, "...")` instead.
 
+The SFTP and `fish://` tests are skipped where Python has no `paramiko`,
+which is so on the development machine: for a change there, make a venv
+in a scratch directory (`uv venv`, `uv pip install paramiko`) and put
+its `bin` first on PATH.
+
+Before a push that touches code, check the older toolchains CI builds
+with:
+
+```sh
+cargo +1.88 check --locked -p rcmd-tui --all-targets
+cargo +1.95 check --locked --workspace --all-targets
+```
+
 ## How a change is made
 
 - **A test that fails first.** A bug fix starts with a unit test that
@@ -62,6 +75,15 @@ text with `wait_for(s, "...")` instead.
   the message.
 - **Defects found on the way** go in the commit that meets them if they
   are small and in the same place, or into the plan if not.
+
+## Releasing
+
+The user decides when. Commit and push master and let CI finish, then
+`cargo publish --workspace` (it orders the four crates itself), then
+push an annotated tag `vX.Y.Z` whose message is the version, which
+starts the Release workflow for the binaries. A release can also be
+tagged and not published. A crates.io version can only be yanked, never
+replaced.
 
 ## Code
 

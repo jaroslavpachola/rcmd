@@ -307,7 +307,9 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   `$HOME`. XDG setups (`ZDOTDIR=~/.config/zsh` in `~/.zshenv`) get a
   shell with none of their config; one set in `/etc/zsh/zshenv` never
   reads the stubs, so no hook and every command waits 30 s. Save the
-  inherited value and source from it.
+  inherited value and source from it. zsh is not installed on the
+  development machine: install it first, or the test cannot be seen to
+  fail.
 - **D2.2 fish on macOS has no hook** [read] - DONE (2026-12-13,
   4.75.10). The fish hook writes `>&27`; a unit test holds the hook
   free of /proc and fish reporting through it here. Not run on macOS
@@ -439,7 +441,8 @@ shell is where rcmd left it. Each with an e2e test in `test_subshell`
   `HISTCONTROL=ignoreboth` (Debian/Ubuntu's default) and always in
   fish - against the README's "history survives". Where it is not
   ignored (zsh's default) the injected `cd '...'` lines fill it. Decide
-  which is wanted, and say so in the README.
+  which is wanted, and say so in the README. Waits on the user's
+  decision.
 - **D2.19 closing a shell can hang on macOS** [run in CI, for the test;
   read for the app; added 2026-12-18] - DONE (2026-12-18, 4.76.2).
   `the_windows_shell_has_a_term_of_its_own` hung the macOS job on all
